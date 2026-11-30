@@ -75,8 +75,7 @@ export const ROUTE_ACCESS = Object.freeze({
   // Read-only operational record. The server further scopes Supervisor and
   // Technician access to dispatches they are assigned to.
   "/job-cards": [...operationalRoles, ROLES.TECHNICIAN, ROLES.SALES],
-  // A commercial, read-only explanation of the server's invoice gate. It is
-  // intentionally not navigation: it opens from Invoice Ready records.
+  // The index and individual invoice readiness records share the commercial access gate.
   "/invoice-readiness": [ROLES.ADMIN, ROLES.MANAGEMENT, ROLES.FINANCE, ROLES.SALES],
   "/operational-data": [...operationalRoles, ROLES.TECHNICIAN, ROLES.SALES, ROLES.FINANCE],
   "/documents": [...operationalRoles, ROLES.TECHNICIAN, ROLES.SALES, ROLES.FINANCE, ROLES.CLIENT_VIEWER],
@@ -193,10 +192,10 @@ export function canAccessRoute(role, path) {
     return ["/", "/inventory", "/procurement", "/internal-requests", "/operational-data", "/documents"].includes(path);
   }
   if (role === "Fleet & Facilities") {
-    return ["/", "/fleet", "/job-cards", "/internal-requests", "/operational-data", "/documents"].includes(path);
+    return ["/", "/fleet", "/internal-requests", "/operational-data", "/documents"].includes(path);
   }
   if (role === "HSE & Quality") {
-    return ["/", "/hse", "/job-cards", "/internal-requests", "/operational-data", "/documents"].includes(path);
+    return ["/", "/hse", "/internal-requests", "/operational-data", "/documents"].includes(path);
   }
   if (role === "Human Resources") {
     return ["/", "/artisans", "/admin", "/internal-requests", "/operational-data", "/documents"].includes(path);

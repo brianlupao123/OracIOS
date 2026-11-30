@@ -52,3 +52,23 @@ test("compact screens keep labelled primary navigation and a route-safe More men
   assert.match(src, /navGroups\.slice\(0, 4\)/);
   assert.match(src, /<span>More<\/span>/);
 });
+
+test("all twelve roles see only registered sidebar index routes", async () => {
+  const { sidebarGroups } = await import("../src/navModel.js");
+  const { canAccessRoute } = await import("../src/accessPolicy.js");
+  const app = readFileSync(new URL("../src/App.jsx", import.meta.url), "utf8");
+  const signedInRoutes = app.slice(app.indexOf('<Route path="/*"'));
+  const paths = new Set(Array.from(signedInRoutes.matchAll(/<Route path="([^"]+)"/g), ([, path]) => path));
+  const roles = [...Object.values(ROLES), "Procurement & Stores", "Fleet & Facilities", "HSE & Quality", "Human Resources"];
+
+  for (const role of roles) {
+    const links = sidebarGroups(role).flatMap((group) => group.items);
+    for (const link of links) {
+      assert.ok(canAccessRoute(role, link.path), `${role}: ${link.path} is not allowed`);
+      assert.ok(paths.has(link.path), `${role}: ${link.path} has no index route`);
+    }
+    for (const path of ["/job-cards", "/invoice-readiness"]) {
+      assert.equal(links.some((link) => link.path === path), canAccessRoute(role, path), `${role}: ${path}`);
+    }
+  }
+});

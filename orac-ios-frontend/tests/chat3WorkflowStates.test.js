@@ -4,12 +4,13 @@ import { readFileSync } from "node:fs";
 
 const read = (file) => readFileSync(new URL(`../${file}`, import.meta.url), "utf8");
 
-test("Chat 3 uses a visible restricted state for unauthorised deep links", () => {
+test("Unauthorised deep links return to the signed-in dashboard", () => {
   const app = read("src/App.jsx");
   const denied = read("src/pages/AccessDeniedPage.jsx");
   assert.match(app, /GuardedRoute/);
   assert.match(app, /path="\/reports" element={<GuardedRoute/);
-  assert.match(denied, /data-evidence="forbidden-state"/);
+  assert.match(denied, /<Navigate to="\/" replace/);
+  assert.doesNotMatch(denied, /Access restricted/);
 });
 
 test("Chat 3 displays a session-expiry state on the sign-in route", () => {
