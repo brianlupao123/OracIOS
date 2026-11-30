@@ -58,9 +58,15 @@ function makeDb() {
       { id: "u-sales", role: "Sales", name: "Sales Rep", is_active: true },
       { id: "u-tech", role: "Technician", name: "Technician", is_active: true }
     ],
+    quotes: [
+      { id: "q-001", client_id: "c-north" },
+      { id: "q-002", client_id: "c-north" },
+      { id: "q-south", client_id: "c-south" }
+    ],
     dispatch_cards: [
       { id: "disp-001", quotation_id: "q-001", status: "Active" },
-      { id: "disp-002", quotation_id: "q-002", status: "Active" }
+      { id: "disp-002", quotation_id: "q-002", status: "Active" },
+      { id: "disp-south", quotation_id: "q-south", status: "Active" }
     ],
     dispatch_card_grants: [],
     audit_logs: []
@@ -441,4 +447,23 @@ test("G-15: Second non-overlapping grant for same user/dispatch succeeds", () =>
   });
   assert.equal(r2.ok, true);
   assert.equal(db.dispatch_card_grants.length, 2);
+});
+
+// ── G-16: Cross-tenant grant creation refused ───────────────────────────────
+
+test("G-16: Admin cannot grant access to a dispatch belonging to another client", () => {
+  const db = makeDb();
+  const store = createMockStore();
+
+  // u-client belongs to c-north, disp-south belongs to c-south
+  const result = createDispatchCardGrant(db, store, admin, {
+    user_id: "u-client",
+    dispatch_card_id: "disp-south",
+    grant_start: "2026-12-01",
+    grant_end: "2026-12-15"
+  });
+
+  assert.equal(result.ok, false);
+  assert.equal(result.errors.includes("Dispatch card does not belong to the target Client Viewer's client."), true);
+  assert.equal(db.dispatch_card_grants.length, 0);
 });

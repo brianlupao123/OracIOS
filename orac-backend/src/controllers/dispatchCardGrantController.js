@@ -112,6 +112,17 @@ export const clientViewerDispatchGate = (req, res, next) => {
     });
   }
 
+  // Tenant validation on target dispatch card (defense-in-depth)
+  const dispatchCard = (req.db.dispatch_cards || []).find((d) => d.id === req.params.id);
+  const quote = dispatchCard && (req.db.quotes || []).find((q) => q.id === dispatchCard.quotation_id);
+  const dispatchClientId = dispatchCard?.client_id || quote?.client_id || null;
+  if (!dispatchClientId || dispatchClientId !== actor.client_id) {
+    return res.status(403).json({
+      success: false,
+      message: "Dispatch card does not match your client."
+    });
+  }
+
   // Mark request so the response can be filtered for the Client Viewer
   req._dispatchCardGrant = grant;
   next();

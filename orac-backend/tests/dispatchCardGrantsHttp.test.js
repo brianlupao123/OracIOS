@@ -588,3 +588,32 @@ test("H-16: dispatch_card_grants is NOT in the offline sync allow-list", async (
   assert.ok(PROTECTED_ENTITY_TYPES.includes("users"), "users must remain protected");
   assert.ok(PROTECTED_ENTITY_TYPES.includes("invoices"), "invoices must remain protected");
 });
+
+// ── H-17: Cross-tenant grant creation via controller refused ────────
+test("H-17: Admin cannot create grant for dispatch belonging to a different client", () => {
+  const db = makeDb();
+  const store = createMockStore();
+
+  // Add a dispatch card and quote for a different client (c-south)
+  db.quotes.push({ id: "q-south", client_id: "c-south", status: "Dispatched" });
+  db.dispatch_cards.push({ id: "disp-south", quotation_id: "q-south", status: "Active" });
+
+  const admin = { id: "u-admin", role: "Admin", is_active: true };
+  const req = makeReq({
+    user: admin,
+    body: {
+      user_id: "u-cv", // u-cv is for c-north
+      dispatch_card_id: "disp-south",
+      grant_start: "2026-12-01",
+      grant_end: "2026-12-20"
+    },
+    db, store
+  });
+  const res = makeRes();
+
+  createGrant(req, res);
+
+  assert.equal(res.statusCode, 400);
+  assert.equal(res.body.success, false);
+  assert.ok(res.body.message.includes("Dispatch card does not belong to the target Client Viewer's client."));
+});

@@ -86,6 +86,14 @@ export function createDispatchCardGrant(db, store, actor, input) {
     return { ok: false, errors };
   }
 
+  // Tenant validation: Dispatch card must belong to the target Client Viewer's client
+  const quote = (db.quotes || []).find((q) => q.id === dispatchCard.quotation_id);
+  const dispatchClientId = dispatchCard.client_id || quote?.client_id || null;
+  if (!dispatchClientId || dispatchClientId !== user.client_id) {
+    errors.push("Dispatch card does not belong to the target Client Viewer's client.");
+    return { ok: false, errors };
+  }
+
   // G3: Validate dates as Africa/Harare business dates
   if (!isValidDate(input.grant_start)) {
     errors.push("grant_start must be a valid YYYY-MM-DD date.");
