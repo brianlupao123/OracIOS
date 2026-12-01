@@ -7,11 +7,13 @@ on:
   push:
     paths:
       - 'orac-backend/**'
-    branches: [main, develop]
+      - '.github/workflows/backend-ci.yml'
+    branches: [main, develop, batch-7-production-reconciliation-handover, staging]
   pull_request:
     paths:
       - 'orac-backend/**'
-    branches: [main]
+      - '.github/workflows/backend-ci.yml'
+    branches: [main, batch-7-production-reconciliation-handover, staging]
 
 defaults:
   run:
