@@ -18,6 +18,21 @@ export const SetAttendancePinSchema = z.object({
 
 export const ClearAttendancePinSchema = z.object({ reason });
 
+// U1: accountless-worker kiosk PIN-enrolment challenge. The code and the pin are format-checked in the
+// handler (never echoed), same discipline as the PIN schemas above.
+export const IssueAttendancePinEnrolmentChallengeSchema = z.object({
+  technician_id: z.string().min(1, "Technician is required").max(100)
+});
+
+export const RevokeAttendancePinEnrolmentChallengeSchema = z.object({ reason });
+
+export const RedeemAttendancePinEnrolmentChallengeSchema = z.object({
+  technician_id: z.string().min(1, "Technician is required").max(100),
+  badge_token: z.string().min(1, "Badge is required").max(128, "Badge not accepted"),
+  code: z.string().min(1, "Enrolment code is required").max(128, "Enrolment code not accepted"),
+  pin: z.string().max(32, "Invalid PIN")
+});
+
 // Clock action body. No time, sequence, hash, channel, hours or location field exists: zod strips anything extra.
 // The PIN is format-checked in the handler (never echoed). client_event_id is the retry-safe UUID v4 the event store uses.
 export const ClockActionSchema = z.object({

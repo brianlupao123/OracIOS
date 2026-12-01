@@ -23,7 +23,7 @@ test("the unauthenticated route allowlist includes only the reviewed routes and 
   const before = lines.slice(0, authLine).join("\n");
   const found = [...before.matchAll(/^router\.(get|post|put|patch|delete)\(\s*"([^"]+)"/gm)].map((m) => `${m[1].toUpperCase()} ${m[2]}`).sort();
   assert.deepEqual(found, [
-    "POST /access-requests", "POST /auth/google", "POST /auth/login", "POST /auth/request-password-reset", "POST /auth/reset-password",
+    "POST /access-requests", "POST /attendance/pin-enrolment/redeem", "POST /auth/google", "POST /auth/login", "POST /auth/request-password-reset", "POST /auth/reset-password",
     "POST /auth/totp/enrollment/start", "POST /auth/totp/enrollment/confirm", "POST /auth/totp/verify", "POST /leads"
   ].sort());
 });

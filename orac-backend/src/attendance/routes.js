@@ -6,10 +6,14 @@
  */
 import { Router } from "express";
 import { validate } from "../middleware/validate.js";
-import { IssueAttendanceBadgeSchema, WithdrawAttendanceBadgeSchema, SetAttendancePinSchema, ClearAttendancePinSchema, ClockActionSchema, AttendanceReviewSchema } from "./schemas.js";
+import {
+  IssueAttendanceBadgeSchema, WithdrawAttendanceBadgeSchema, SetAttendancePinSchema, ClearAttendancePinSchema, ClockActionSchema, AttendanceReviewSchema,
+  IssueAttendancePinEnrolmentChallengeSchema, RevokeAttendancePinEnrolmentChallengeSchema
+} from "./schemas.js";
 import {
   getAttendanceStatus, issueAttendanceBadge, listAttendanceBadges, withdrawAttendanceBadge,
-  getOwnPinStatus, setOwnAttendancePin, clearAttendancePin
+  getOwnPinStatus, setOwnAttendancePin, clearAttendancePin,
+  issueAttendancePinEnrolmentChallenge, revokeAttendancePinEnrolmentChallenge
 } from "./credentialController.js";
 import { clockIn, clockOut } from "./clockController.js";
 import {
@@ -34,6 +38,10 @@ attendanceRouter.post("/attendance/badges/:id/withdraw", validate(WithdrawAttend
 attendanceRouter.get("/attendance/pin/status", getOwnPinStatus);
 attendanceRouter.post("/attendance/pin", validate(SetAttendancePinSchema), setOwnAttendancePin);
 attendanceRouter.post("/attendance/technicians/:id/pin/clear", validate(ClearAttendancePinSchema), clearAttendancePin);
+// U1: accountless-worker kiosk PIN-enrolment challenge, issued/revoked by Operations/HR only. The matching
+// redemption endpoint is PUBLIC (no session) and lives in router.js, not here -- see credentialController.js.
+attendanceRouter.post("/attendance/pin-enrolment/challenges", validate(IssueAttendancePinEnrolmentChallengeSchema), issueAttendancePinEnrolmentChallenge);
+attendanceRouter.post("/attendance/pin-enrolment/challenges/:id/revoke", validate(RevokeAttendancePinEnrolmentChallengeSchema), revokeAttendancePinEnrolmentChallenge);
 attendanceRouter.post("/attendance/clock-in", validate(ClockActionSchema), clockIn);
 attendanceRouter.post("/attendance/clock-out", validate(ClockActionSchema), clockOut);
 

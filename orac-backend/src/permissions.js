@@ -199,8 +199,17 @@ const NEW_PERMISSIONS = {
   // Technician attendance (QR badge + six-digit PIN). Dark behind ORAC_ATTENDANCE_ENABLED; evidence only.
   viewAttendanceStatus: [A, O, V, T],
   manageAttendanceBadges: [A, O],
-  clearAttendancePin: [A, O],
+  // U1, 1 December 2026: this flat list is a gate only. Clearing an ACCOUNTLESS worker's PIN is credential
+  // recovery and the controller further restricts it to Operations/HR, refusing Admin, to match
+  // manageAttendancePinEnrolment below -- no role may start recovery it cannot finish. A technician WITH a
+  // portal account keeps the unchanged Admin/Operations authority; HR is refused for that case.
+  clearAttendancePin: [A, O, roles.HR],
   setOwnAttendancePin: [T],
+  // U1, 1 December 2026: issue/revoke an accountless-worker kiosk PIN-enrolment challenge. Deliberately
+  // HR/Operations only -- Admin is excluded, the same kind of narrowing RATE-1 established for
+  // manageDispatchScheduleWindow. The controller additionally refuses to issue one for a technician who
+  // already has a portal account (that case uses setOwnAttendancePin instead).
+  manageAttendancePinEnrolment: [roles.HR, O],
   // Clock in/out with a badge + PIN: a Technician on their own session, or a Supervisor presenting a badge at a shared device. OWNER DECISION.
   clockAttendance: [T, V],
   // Role-scoped evidence history, Supervisor review notes (never mutates raw events), and Timesheet evidence bridge.

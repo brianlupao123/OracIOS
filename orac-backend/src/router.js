@@ -15,6 +15,8 @@ import { loginDemoUser, requestPasswordReset, resetPassword, loginWithGoogle } f
 import { verifyTotpLogin, beginTotpEnrollment, confirmTotpEnrollment } from "./controllers/totpController.js";
 import { createAccessRequest } from "./controllers/accessRequestsController.js";
 import { createLead } from "./controllers/coreController.js";
+import { redeemAttendancePinEnrolmentChallenge } from "./attendance/credentialController.js";
+import { RedeemAttendancePinEnrolmentChallengeSchema } from "./attendance/schemas.js";
 
 // Module routes
 import publicRoutes from "./modules/public/routes.js";
@@ -54,6 +56,10 @@ router.post("/leads", idempotencyKeyMiddleware, validate(CreateLeadSchema), crea
 router.post("/auth/request-password-reset", requestPasswordReset);
 router.post("/auth/reset-password", resetPassword);
 router.post("/access-requests", createAccessRequest);
+// U1: accountless-worker kiosk PIN-enrolment redemption. Deliberately public (no authMiddleware) -- the
+// worker redeeming it has no account and no session; it is gated entirely by the challenge + badge pair.
+// Still dark behind ORAC_ATTENDANCE_ENABLED, checked first inside the handler. See credentialController.js.
+router.post("/attendance/pin-enrolment/redeem", validate(RedeemAttendancePinEnrolmentChallengeSchema), redeemAttendancePinEnrolmentChallenge);
 
 // Public website module (enquiry forms, booking, schedule)
 router.use(publicRoutes);

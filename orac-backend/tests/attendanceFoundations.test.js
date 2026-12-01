@@ -266,7 +266,11 @@ test("attendance permissions: defined, flag-independent in the table, minimal ro
   const expected = {
     viewAttendanceStatus: [roles.ADMIN, roles.OPERATIONS, roles.SUPERVISOR, roles.TECHNICIAN],
     manageAttendanceBadges: [roles.ADMIN, roles.OPERATIONS],
-    clearAttendancePin: [roles.ADMIN, roles.OPERATIONS],
+    // U1, 1 December 2026: Human Resources was added so HR can clear an ACCOUNTLESS worker's PIN (credential
+    // recovery kept with the same authority that issues the replacement enrolment challenge); the controller
+    // further narrows this per-technician -- HR is refused for a technician who has a portal account, and
+    // Admin is refused for one who does not. See credentialController.js's clearAttendancePin.
+    clearAttendancePin: [roles.ADMIN, roles.OPERATIONS, roles.HR],
     setOwnAttendancePin: [roles.TECHNICIAN]
   };
   for (const [key, list] of Object.entries(expected)) {
@@ -277,7 +281,10 @@ test("attendance permissions: defined, flag-independent in the table, minimal ro
   assert.equal(hasPermission({ is_active: true, role: roles.TECHNICIAN }, "manageAttendanceBadges"), false);
   assert.equal(hasPermission({ is_active: false, role: roles.ADMIN }, "manageAttendanceBadges"), false);
   for (const role of [roles.CLIENT_VIEWER, roles.SALES, roles.FINANCE, roles.MANAGEMENT, roles.HR]) {
-    for (const key of Object.keys(expected)) assert.equal(hasPermission({ is_active: true, role }, key), false, `${role} ${key}`);
+    for (const key of Object.keys(expected)) {
+      if (role === roles.HR && key === "clearAttendancePin") continue; // U1: HR now legitimately holds this one, narrowed further inside the controller
+      assert.equal(hasPermission({ is_active: true, role }, key), false, `${role} ${key}`);
+    }
   }
 });
 
@@ -299,15 +306,22 @@ test("store: attendance collections exist after normalise and are NOT exposed by
   assert.equal(/attendance_/.test(admin), false, "PIN hashes must never be reachable through a generic GET /:collection");
 });
 
-test("router: attendance routes are mounted after the auth wall and the unauthenticated allowlist is unchanged", () => {
+test("router: attendance routes are mounted after the auth wall, except the one deliberate U1 public enrolment-redeem route", () => {
   const lines = readFileSync(new URL("../src/router.js", import.meta.url), "utf8").replace(/\r/g, "").split("\n");
   const authLine = lines.findIndex((l) => /^router\.use\(authMiddleware\);/.test(l));
   const mountLine = lines.findIndex((l) => /^router\.use\(attendanceRoutes\);/.test(l));
   assert.ok(authLine > 0 && mountLine > authLine);
   const before = lines.slice(0, authLine).join("\n");
-  assert.equal(/attendance/i.test(before.replace(/^import .*attendance.*$/gim, "")), false);
+  // U1, 1 December 2026: exactly one public attendance route is now deliberately allowed here -- accountless-
+  // worker PIN-enrolment redemption, which by design must work with no session (see router.js's own comment
+  // and credentialController.js). Strip its import, comment and route line before checking that no OTHER
+  // attendance route leaked into the public section.
+  const withoutDeliberateException = before
+    .replace(/^import .*attendance.*$/gim, "")
+    .replace(/\/\/ U1:[\s\S]*?router\.post\("\/attendance\/pin-enrolment\/redeem"[^\n]*\n/m, "");
+  assert.equal(/attendance/i.test(withoutDeliberateException), false, "no OTHER attendance route may be mounted before the auth wall");
   const found = [...before.matchAll(/^router\.(get|post|put|patch|delete)\(\s*"([^"]+)"/gm)].map((m) => `${m[1].toUpperCase()} ${m[2]}`).sort();
-  assert.deepEqual(found, ["POST /access-requests", "POST /auth/google", "POST /auth/login", "POST /auth/request-password-reset", "POST /auth/reset-password",
+  assert.deepEqual(found, ["POST /access-requests", "POST /attendance/pin-enrolment/redeem", "POST /auth/google", "POST /auth/login", "POST /auth/request-password-reset", "POST /auth/reset-password",
     "POST /auth/totp/enrollment/confirm", "POST /auth/totp/enrollment/start", "POST /auth/totp/verify", "POST /leads"].sort());
   const routes = readFileSync(new URL("../src/attendance/routes.js", import.meta.url), "utf8");
   assert.equal(/router\.use\(authMiddleware\)|app\./.test(routes), false);

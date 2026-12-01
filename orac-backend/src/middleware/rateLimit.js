@@ -120,7 +120,11 @@ export const PUBLIC_WRITE_ROUTES = [
   "POST /auth/totp/enrollment/start",
   "POST /auth/totp/enrollment/confirm",
   "POST /access-requests",
-  "POST /auth/google"
+  "POST /auth/google",
+  // U1, 1 December 2026: accountless-worker PIN-enrolment redemption. Public by design (see router.js);
+  // rate-limited here like every other unauthenticated write, which also protects the enrolment code
+  // against brute-force guessing on top of its own 256-bit entropy.
+  "POST /attendance/pin-enrolment/redeem"
 ];
 const PER_EMAIL_ROUTES = new Set([
   "POST /auth/request-password-reset",
