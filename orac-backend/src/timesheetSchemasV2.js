@@ -52,6 +52,7 @@ const shared = {
   client_request_id: z.string().min(8, "Submission reference is too short").max(100, "Submission reference is too long").optional(),
   captured_offline_at: z.string().max(40).optional(),
   submit: z.boolean().optional(),
+  attendance_evidence_ids: z.array(z.string().trim().min(1).max(100)).max(20, "At most 20 attendance events may be linked").optional(),
   ...PaperEntryFields
 };
 

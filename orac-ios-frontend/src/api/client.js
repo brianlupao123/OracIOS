@@ -1162,5 +1162,41 @@ export const communications = {
   }
 };
 
+// Role-scoped attendance credential management, history, Supervisor review, and Timesheet evidence.
+export const attendancePortal = {
+  dispatches() { return request("/attendance/dispatches"); },
+  technicians() { return request("/attendance/technicians"); },
+  events(params = {}) {
+    const entries = Object.entries(params).filter(([, v]) => Boolean(v));
+    const q = new URLSearchParams(entries).toString();
+    return request(`/attendance/events${q ? `?${q}` : ""}`);
+  },
+  reviewEvent(eventId, payload) {
+    return request(`/attendance/events/${encodeURIComponent(eventId)}/review`, { method: "POST", body: JSON.stringify(payload) });
+  },
+  listBadges(technicianId = "") {
+    const q = technicianId ? `?technician_id=${encodeURIComponent(technicianId)}` : "";
+    return request(`/attendance/badges${q}`);
+  },
+  issueBadge(payload) { return request("/attendance/badges", { method: "POST", body: JSON.stringify(payload) }); },
+  withdrawBadge(badgeId, reason) {
+    return request(`/attendance/badges/${encodeURIComponent(badgeId)}/withdraw`, { method: "POST", body: JSON.stringify({ reason }) });
+  },
+  pinStatus() { return request("/attendance/pin/status"); },
+  setPin(payload) { return request("/attendance/pin", { method: "POST", body: JSON.stringify(payload) }); },
+  clearPin(technicianId, reason) {
+    return request(`/attendance/technicians/${encodeURIComponent(technicianId)}/pin/clear`, { method: "POST", body: JSON.stringify({ reason }) });
+  },
+  timesheetEvidence(params = {}) {
+    const entries = Object.entries({
+      dispatch_card_id: params.dispatchCardId || params.dispatch_card_id || "",
+      work_date: params.workDate || params.work_date || "",
+      technician_id: params.technicianId || params.technician_id || ""
+    }).filter(([, v]) => Boolean(v));
+    const q = new URLSearchParams(entries).toString();
+    return request(`/attendance/timesheet-evidence${q ? `?${q}` : ""}`);
+  }
+};
+
 
 

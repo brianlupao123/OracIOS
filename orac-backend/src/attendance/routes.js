@@ -6,16 +6,25 @@
  */
 import { Router } from "express";
 import { validate } from "../middleware/validate.js";
-import { IssueAttendanceBadgeSchema, WithdrawAttendanceBadgeSchema, SetAttendancePinSchema, ClearAttendancePinSchema, ClockActionSchema } from "./schemas.js";
+import { IssueAttendanceBadgeSchema, WithdrawAttendanceBadgeSchema, SetAttendancePinSchema, ClearAttendancePinSchema, ClockActionSchema, AttendanceReviewSchema } from "./schemas.js";
 import {
   getAttendanceStatus, issueAttendanceBadge, listAttendanceBadges, withdrawAttendanceBadge,
   getOwnPinStatus, setOwnAttendancePin, clearAttendancePin
 } from "./credentialController.js";
 import { clockIn, clockOut } from "./clockController.js";
+import {
+  listAttendanceDispatches, listAttendanceTechnicians, listAttendanceHistory, reviewAttendanceEvent, getAttendanceTimesheetEvidence
+} from "./historyController.js";
 
 const attendanceRouter = Router();
 
 attendanceRouter.get("/attendance/status", getAttendanceStatus);
+attendanceRouter.get("/attendance/dispatches", listAttendanceDispatches);
+attendanceRouter.get("/attendance/technicians", listAttendanceTechnicians);
+attendanceRouter.get("/attendance/events", listAttendanceHistory);
+attendanceRouter.get("/attendance/history", listAttendanceHistory);
+attendanceRouter.post("/attendance/events/:id/review", validate(AttendanceReviewSchema), reviewAttendanceEvent);
+attendanceRouter.get("/attendance/timesheet-evidence", getAttendanceTimesheetEvidence);
 attendanceRouter.post("/attendance/badges", validate(IssueAttendanceBadgeSchema), issueAttendanceBadge);
 attendanceRouter.get("/attendance/badges", listAttendanceBadges);
 attendanceRouter.post("/attendance/badges/:id/withdraw", validate(WithdrawAttendanceBadgeSchema), withdrawAttendanceBadge);

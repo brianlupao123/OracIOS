@@ -1,9 +1,12 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import Modal from "./Modal.jsx";
+import Button from "./ui/Button.jsx";
+import Notice from "./ui/Notice.jsx";
 import SearchableSelect from "./SearchableSelect.jsx";
 import PaperPhotoField from "./PaperPhotoField.jsx";
 import { hasPaperEvidence } from "../lib/paperPhoto.js";
-import { dispatch, worksheets, technicianProfiles } from "../api/client.js";
+import { attendancePortal, dispatch, worksheets, technicianProfiles } from "../api/client.js";
+import { formatDateTime } from "../lib/format.js";
 import { saveDraft, loadDraft, clearDraft } from "../offlineDraftModel.js";
 import { enqueueTimesheet, isNetworkError, loadDispatchOptions, cacheTechnicianOptions, loadTechnicianOptions } from "../offlineTimesheetOutbox.js";
 import { notifyOutboxChanged } from "../offlineOutboxSync.js";
@@ -37,6 +40,7 @@ export default function TimesheetFormModal({ isOpen, onClose, user, dispatches, 
   const canPick = canPickTechnician(user.role);
   const [technicians, setTechnicians] = useState([]);
   const [techStatus, setTechStatus] = useState("idle"); // idle | loading | live | cached | error
+  const [clockEvidence, setClockEvidence] = useState([]);
 
   const dispatchOptions = useMemo(() => {
     const live = (dispatches || []).map((d) => ({ id: d.id, label: d.dispatch_number || d.title || d.id }));
@@ -83,6 +87,26 @@ export default function TimesheetFormModal({ isOpen, onClose, user, dispatches, 
       saveDraft(storage(), user.id, "timesheet", "new", { form: text });
     }
   }, [form, isOpen, editing]);
+
+  const evidenceTechId = form.worker_type === "contractor"
+    ? ""
+    : (user.role === "Technician" ? user.id : form.technician_id);
+
+  useEffect(() => {
+    if (!isOpen || !online || !form.dispatch_card_id || !/^\d{4}-\d{2}-\d{2}$/.test(form.work_date || "") || !evidenceTechId) {
+      setClockEvidence([]);
+      return undefined;
+    }
+    let cancelled = false;
+    attendancePortal.timesheetEvidence({
+      dispatchCardId: form.dispatch_card_id,
+      workDate: form.work_date,
+      technicianId: evidenceTechId
+    })
+      .then((res) => { if (!cancelled) setClockEvidence(Array.isArray(res?.sessions) ? res.sessions : []); })
+      .catch(() => { if (!cancelled) setClockEvidence([]); });
+    return () => { cancelled = true; };
+  }, [isOpen, online, form.dispatch_card_id, form.work_date, evidenceTechId]);
 
   const set = (patch) => setForm((p) => ({ ...p, ...patch }));
   const pickTechnician = (id) => set(identityFromTechnician(technicians, id));
@@ -186,6 +210,34 @@ export default function TimesheetFormModal({ isOpen, onClose, user, dispatches, 
               <input id="ts-end" type="time" value={form.end_time} onChange={(e) => set({ end_time: e.target.value })} className={inputCls} />
             </div>
           </div>
+          {clockEvidence.length > 0 && (
+            <Notice variant="info" data-evidence="timesheet-attendance-evidence">
+              <div className="space-y-2 text-ux-body">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="font-semibold">Clock attendance evidence on file ({clockEvidence.length} session{clockEvidence.length === 1 ? "" : "s"})</span>
+                  <Button
+                    type="button"
+                    variant="secondary"
+                    onClick={() => {
+                      const allIds = [...new Set(clockEvidence.flatMap((s) => s.event_ids || []))];
+                      const firstClosed = clockEvidence.find((s) => s.suggested_start_time && s.suggested_end_time);
+                      set({
+                        attendance_evidence_ids: allIds,
+                        ...(firstClosed ? { start_time: firstClosed.suggested_start_time, end_time: firstClosed.suggested_end_time } : {})
+                      });
+                    }}
+                  >
+                    {form.attendance_evidence_ids?.length ? "Attendance linked" : "Attach evidence & prefill clock window"}
+                  </Button>
+                </div>
+                {clockEvidence.map((s, idx) => (
+                  <div key={s.event_ids?.join("-") || idx}>
+                    {s.clock_in ? `In: ${formatDateTime(s.clock_in.server_time)}` : "In: missing"} · {s.clock_out ? `Out: ${formatDateTime(s.clock_out.server_time)}` : "Out: open"} · Reference only — enter and confirm hours manually below.
+                  </div>
+                ))}
+              </div>
+            </Notice>
+          )}
         </fieldset>
 
         <fieldset className="space-y-4">

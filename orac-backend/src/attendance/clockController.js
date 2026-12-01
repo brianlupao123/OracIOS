@@ -6,6 +6,7 @@ import { validatePinFormat } from "./pin.js";
 import { authenticateBadgeAndPin, INVALID } from "./credentials.js";
 import { appendEvent, findByClientEventId, eventsOf } from "./eventStore.js";
 import { clockState } from "./sessions.js";
+import { validateClockDispatch } from "./dispatchScope.js";
 
 // Clock-in / clock-out. Evidence only: each accepted action appends ONE raw event through appendEvent(), the single
 // writer of the immutable chain. Nothing here computes, stores or returns hours, and nothing else in ORAC reads the
@@ -110,10 +111,10 @@ function clockAction(eventType) {
       return guarded(() => { const { event } = appendEvent(req.db, input, { nowMs }); return respondOk(event, true); });
     }
 
-    // 2. A dispatch reference must be a real dispatch card. Whether this technician is assigned to it is NOT checked
-    // (the assignment record is outside this packet): owner decision.
-    if (dispatchCardId && !(req.db.dispatch_cards || []).some((card) => card.id === dispatchCardId)) {
-      return refuse(res, 400, "ATTENDANCE_DISPATCH_UNKNOWN", "That dispatch could not be found.");
+    // 2. Active dispatch + roster + Supervisor assignment validation.
+    const dispatchCheck = validateClockDispatch({ db: req.db, dispatchCardId, technician, actor });
+    if (!dispatchCheck.ok) {
+      return refuse(res, dispatchCheck.status, dispatchCheck.code, dispatchCheck.message);
     }
 
     // 3. State guard.

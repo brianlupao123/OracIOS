@@ -25,6 +25,7 @@ export const EMPTY_TIMESHEET_FORM = () => ({
   employee_name: "",
   employee_attest: false,
   signed_copy_image: "",
+  attendance_evidence_ids: [],
   client_request_id: ""
 });
 
@@ -114,6 +115,9 @@ export function buildTimesheetPayload(form, { submit = false, capturedOfflineAt 
     } };
   }
   if (form.signed_copy_image) body.signed_copy_image = form.signed_copy_image;
+  if (Array.isArray(form.attendance_evidence_ids) && form.attendance_evidence_ids.length > 0) {
+    body.attendance_evidence_ids = form.attendance_evidence_ids;
+  }
   if (capturedOfflineAt) body.captured_offline_at = capturedOfflineAt;
   return body;
 }
@@ -128,7 +132,8 @@ export function formFromTimesheet(ws) {
     activity: ws.activity || "", outcomes: ws.outcomes || "", start_time: ws.start_time || "", end_time: ws.end_time || "",
     normal: b.normal ? String(b.normal) : "", ot_15: b.ot_15 ? String(b.ot_15) : "", ot_20: b.ot_20 ? String(b.ot_20) : "",
     materials: (ws.materials_used || []).map((m) => ({ description: m.description || "", quantity: String(m.quantity ?? ""), unit: m.unit || "" })),
-    employee_name: ws.signatures?.employee?.name || ""
+    employee_name: ws.signatures?.employee?.name || "",
+    attendance_evidence_ids: Array.isArray(ws.attendance_evidence_ids) ? ws.attendance_evidence_ids : []
   };
 }
 

@@ -20,14 +20,22 @@ let clockNow = T0;
 
 async function world() {
   const db = {
+    dispatch_cards: [
+      { id: "d1", status: "active", assigned_technician_ids: ["u_tech"], assigned_supervisor_id: "u_supervisor" },
+      { id: "d2", status: "active", assigned_technician_ids: ["u_tech"], assigned_supervisor_id: "u_supervisor" },
+      { id: "d3_other_team", status: "active", assigned_technician_ids: ["u_tech2"], assigned_supervisor_id: "u_sup2" },
+      { id: "d4_completed", status: "completed", assigned_technician_ids: ["u_tech"], assigned_supervisor_id: "u_supervisor" },
+      { id: "d5_invoiced", status: "active", assigned_technician_ids: ["u_tech"], assigned_supervisor_id: "u_supervisor" }
+    ],
+    invoices: [{ id: "inv_5", dispatch_card_id: "d5_invoiced", status: "Issued" }],
     users: [
       { id: "u_tech", name: "Tech One", role: "Technician", is_active: true },
       { id: "u_tech2", name: "Tech Two", role: "Technician", is_active: true },
       { id: "u_supervisor", name: "Sup", role: "Supervisor", is_active: true },
+      { id: "u_sup2", name: "Sup Two", role: "Supervisor", is_active: true },
       { id: "u_ops", name: "Ops", role: "Operations", is_active: true },
       { id: "u_admin", name: "Admin", role: "Admin", is_active: true }
     ],
-    dispatch_cards: [{ id: "d1" }, { id: "d2" }],
     attendance_events: [], audit_logs: [],
     attendance_badges: [
       { id: "bdg_techone001", technician_id: "u_tech", status: "active", expires_at: new Date(T0 + 30 * 86400000).toISOString() },
@@ -163,10 +171,24 @@ test("server clock behind the last event: refused, nothing recorded", async () =
   assert.equal(db.attendance_events.length, 1);
 });
 
-test("dispatch reference: must be a real dispatch card; none is allowed", async () => {
+test("dispatch reference: must be active, assigned on roster, and assigned to kiosk Supervisor when applicable", async () => {
   const { db, tech } = await world();
-  const r = await call(clockIn, db, "u_tech", { badge_token: tech, pin: PIN, dispatch_card_id: "nope" });
-  assert.deepEqual([r.status, r.body.code], [400, "ATTENDANCE_DISPATCH_UNKNOWN"]);
+  const unknown = await call(clockIn, db, "u_tech", { badge_token: tech, pin: PIN, dispatch_card_id: "nope" });
+  assert.deepEqual([unknown.status, unknown.body.code], [400, "ATTENDANCE_DISPATCH_UNKNOWN"]);
+
+  const unrostered = await call(clockIn, db, "u_tech", { badge_token: tech, pin: PIN, dispatch_card_id: "d3_other_team" });
+  assert.deepEqual([unrostered.status, unrostered.body.code], [403, "ATTENDANCE_NOT_ON_DISPATCH_ROSTER"]);
+
+  const completed = await call(clockIn, db, "u_tech", { badge_token: tech, pin: PIN, dispatch_card_id: "d4_completed" });
+  assert.deepEqual([completed.status, completed.body.code], [409, "ATTENDANCE_DISPATCH_INACTIVE"]);
+
+  const invoiced = await call(clockIn, db, "u_tech", { badge_token: tech, pin: PIN, dispatch_card_id: "d5_invoiced" });
+  assert.deepEqual([invoiced.status, invoiced.body.code], [409, "ATTENDANCE_DISPATCH_INACTIVE"]);
+
+  db.dispatch_cards[2].assigned_technician_ids.push("u_tech");
+  const wrongSup = await call(clockIn, db, "u_sup2", { badge_token: tech, pin: PIN, dispatch_card_id: "d1" });
+  assert.deepEqual([wrongSup.status, wrongSup.body.code], [403, "ATTENDANCE_SUPERVISOR_NOT_ASSIGNED"]);
+
   assert.equal(db.attendance_events.length, 0);
   assert.equal((await call(clockIn, db, "u_tech", { badge_token: tech, pin: PIN })).body.data.event.dispatch_card_id, null);
 });

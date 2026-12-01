@@ -290,17 +290,53 @@ test("newClientEventId yields a UUID v4 with or without randomUUID", () => {
 
 // ---------- safe errors ----------
 test("every backend attendance refusal code has fixed, safe client wording", { skip: !backendPresent }, () => {
-  const sources = ["clockController.js", "credentials.js", "eventStore.js"].map(backend).join("\n");
-  // Not HTTP refusals shown to a clocking person: config names, the audit action, and codes the UI can never trigger
-  // because it sends no dispatch_card_id and a well-formed UUID.
-  const notShown = ["ATTENDANCE_POLICY", "ATTENDANCE_SECRET", "ATTENDANCE_BAD_EVENT", "ATTENDANCE_PIN_FAILED", "ATTENDANCE_DISPATCH_UNKNOWN", "ATTENDANCE_DISPATCH_MISMATCH"];
+  const sources = ["clockController.js", "credentials.js", "eventStore.js", "dispatchScope.js"].map(backend).join("\n");
+  // Config names, audit actions, and schema-bad-UUID internal codes stay internal.
+  const notShown = ["ATTENDANCE_POLICY", "ATTENDANCE_SECRET", "ATTENDANCE_BAD_EVENT", "ATTENDANCE_PIN_FAILED"];
   const codes = [...new Set(sources.match(/ATTENDANCE_[A-Z]+(?:_[A-Z]+)*/g))].filter((c) => !notShown.includes(c));
-  assert.ok(codes.length >= 8, `found ${codes.join(",")}`);
+  assert.ok(codes.length >= 10, `found ${codes.join(",")}`);
   for (const code of codes) {
     const info = model.describeAttendanceError(Object.assign(new Error("server text"), { status: 409, code }));
     assert.notEqual(info.message, "The attendance action could not be completed.", `${code} has specific wording`);
     assert.doesNotMatch(info.message, /server text/);
   }
+});
+
+test("dispatchCardId is passed when explicitly chosen, while forged snake_case fields are still dropped", () => {
+  const withDispatch = model.buildClockPayload({ badgeToken: TOKEN, pin: PIN, clientEventId: "id-2", dispatchCardId: "job_123" });
+  assert.deepEqual(withDispatch, { badge_token: TOKEN, pin: PIN, client_event_id: "id-2", dispatch_card_id: "job_123" });
+  assert.equal(model.isWeakAttendancePin("123456", 6), true);
+  assert.equal(model.isWeakAttendancePin("482915", 6), false);
+});
+
+test("attendancePortal client, credential screens, history panel, and Timesheet evidence bridge stay privacy-safe", async () => {
+  const { attendancePortal } = await loadClient();
+  const { buildTimesheetPayload, EMPTY_TIMESHEET_FORM } = await import("../src/lib/timesheetFormLogic.js");
+  assert.deepEqual(Object.keys(attendancePortal).sort(), [
+    "clearPin", "dispatches", "events", "issueBadge", "listBadges", "pinStatus", "reviewEvent", "setPin", "technicians", "timesheetEvidence", "withdrawBadge"
+  ]);
+
+  const pinPanel = read("../src/components/AttendancePinPanel.jsx");
+  const histPanel = read("../src/components/AttendanceHistoryPanel.jsx");
+  const adminTab = read("../src/pages/AdminAttendanceTab.jsx");
+  const adminPage = read("../src/pages/AdminPage.jsx");
+  const tsModal = read("../src/components/TimesheetFormModal.jsx");
+
+  assert.match(adminPage, /const canManageAttendance = user\.role === "Admin" \|\| user\.role === "Operations"/);
+  assert.match(adminTab, /Shown once only/);
+  assert.doesNotMatch(adminTab, /localStorage|sessionStorage|console\./);
+  assert.doesNotMatch(pinPanel, /localStorage|sessionStorage|console\.|<form/);
+  assert.match(histPanel, /reviewEvent/);
+  assert.match(tsModal, /timesheetEvidence/);
+
+  const body = buildTimesheetPayload({
+    ...EMPTY_TIMESHEET_FORM(),
+    dispatch_card_id: "d1",
+    activity: "Pump maintenance",
+    normal: "8",
+    attendance_evidence_ids: ["aev_1"]
+  });
+  assert.deepEqual(body.attendance_evidence_ids, ["aev_1"]);
 });
 
 test("unknown codes, 403, 400 and 429 use fixed wording and never echo the server message", () => {

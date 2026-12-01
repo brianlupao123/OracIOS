@@ -259,12 +259,12 @@ export default function QrToolsPage({ user }) {
 
         {activeTab === "badges" && (
           <div className="rounded-xl border border-gray-200 dark:border-gray-800 bg-white dark:bg-gray-900 p-6 space-y-4">
-            <SectionTitle title="Artisan Kiosk Badges & Security Badging" />
+            <SectionTitle title="Technician Attendance Badges &amp; Private PINs" />
             <p className="text-sm leading-relaxed text-gray-700 dark:text-gray-300">
-              Artisans and technicians hold physical PVC security badges encoded with cryptographically verified QR tokens. Scanning at workshop or field kiosks logs shift start, verification of S-10 mine induction validity, and automated attendance registers.
+              Active Technicians receive cryptographically signed QR badges issued once by Admin or Operations under Administration (Attendance Badges &amp; PINs), paired with a self-set 6-digit private PIN. Scans at Attendance record evidence-only clock timestamps on assigned active dispatches.
             </p>
             <div className="rounded-lg border border-gray-200 dark:border-gray-800 bg-gray-50 dark:bg-gray-950 p-4 font-mono text-xs text-gray-700 dark:text-gray-300">
-              Token Protocol: orac://kiosk/clockin/ART-001?site=ZIMPLATS_SMC&gate=S10_VERIFIED
+              Badge Token Format: ORAC-B1.&lt;badge_id&gt;.&lt;expiry&gt;.&lt;hmac&gt; (Evidence only; worker confirmation and Supervisor approval remain required on Timesheets)
             </div>
           </div>
         )}

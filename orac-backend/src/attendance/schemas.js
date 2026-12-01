@@ -26,3 +26,8 @@ export const ClockActionSchema = z.object({
   client_event_id: z.string().regex(/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i, "client_event_id must be a UUID version 4"),
   dispatch_card_id: z.string().trim().min(1).max(100).optional()
 });
+
+export const AttendanceReviewSchema = z.object({
+  status: z.enum(["acknowledged", "exception_noted", "resolved"]),
+  note: reason
+});

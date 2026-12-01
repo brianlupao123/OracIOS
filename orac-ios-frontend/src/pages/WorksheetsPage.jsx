@@ -338,6 +338,11 @@ export default function WorksheetsPage({ user }) {
                       <span>Dispatch {dispatchLabel(ws.dispatch_card_id)}</span>
                     )}
                     <PaperEvidenceBadge worksheet={ws} onOpen={setPaperView} />
+                    {Array.isArray(ws.attendance_evidence_ids) && ws.attendance_evidence_ids.length > 0 && (
+                      <span className="rounded border border-orac-info-border bg-orac-info-bg px-2 py-0.5 text-orac-info-text">
+                        Attendance linked ({ws.attendance_evidence_ids.length})
+                      </span>
+                    )}
                   </div>
                   
                   <div className="flex flex-wrap gap-x-6 gap-y-2 text-sm text-gray-500 mb-3">

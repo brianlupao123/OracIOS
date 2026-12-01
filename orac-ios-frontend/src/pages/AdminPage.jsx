@@ -7,6 +7,7 @@ import StatusBadge from "../components/StatusBadge.jsx";
 import IconStatCard from "../components/IconStatCard.jsx";
 import AdminAccessRequestsPage from "./AdminAccessRequestsPage.jsx";
 import AdminAnalyticsPage from "./AdminAnalyticsPage.jsx";
+import AdminAttendanceTab from "./AdminAttendanceTab.jsx";
 import AdminEntitiesTab from "./AdminEntitiesTab.jsx";
 import Modal from "../components/Modal.jsx";
 import PageHeaderBanner from "../components/PageHeaderBanner.jsx";
@@ -83,6 +84,7 @@ export default function AdminPage({ user }) {
   const canManageClients = user.role === "Admin" || user.role === "Management";
   const canManageProfile = user.role === "Admin" || user.role === "Management";
   const canManageEntities = user.role === "Admin" || user.role === "Management" || user.role === "Operations";
+  const canManageAttendance = user.role === "Admin" || user.role === "Operations";
 
   async function load() {
     setLoading(true);
@@ -228,6 +230,7 @@ export default function AdminPage({ user }) {
     canManageUsers && { id: "access-requests", label: "Access requests" },
     (canManageUsers || canManageProfile) && { id: "analytics", label: "Analytics" },
     canManageEntities && { id: "entities", label: "Entity management" },
+    canManageAttendance && { id: "attendance", label: "Attendance Badges & PINs" },
     canManageProfile && { id: "profile", label: "Company profile" },
   ].filter(Boolean);
 
@@ -604,6 +607,12 @@ export default function AdminPage({ user }) {
         {activeTab === "entities" && canManageEntities && (
           <div className="pt-4 animate-in fade-in">
             <AdminEntitiesTab user={user} />
+          </div>
+        )}
+
+        {activeTab === "attendance" && canManageAttendance && (
+          <div className="pt-4 animate-in fade-in">
+            <AdminAttendanceTab user={user} />
           </div>
         )}
       </div>

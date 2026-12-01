@@ -17,6 +17,9 @@ import {
   PAPER_SOURCE, paperEntryCreateRefusal, stampPaperEntry, salesOwnPaperEntryRefusal, paperEntryUpdateRefusal, applyPaperEntryUpdate
 } from "../paperEntry.js";
 
+import { isAssignedToDispatch } from "../dispatchAssignment.js";
+export { isAssignedToDispatch };
+
 const STAFF_ROLES = [roles.ADMIN, roles.OPERATIONS, roles.SUPERVISOR];
 const normName = (v) => String(v || "").toLowerCase().replace(/\s+/g, " ").trim();
 
@@ -25,12 +28,31 @@ const normName = (v) => String(v || "").toLowerCase().replace(/\s+/g, " ").trim(
 const sameWorker = (a, b) => (a.technician_id && b.technician_id ? a.technician_id === b.technician_id
   : !a.technician_id && !b.technician_id && normName(a.worker_name) !== "" && normName(a.worker_name) === normName(b.worker_name));
 
+function validateAttendanceEvidenceLinks(db, evidenceIds, { technicianId, dispatchId, isContractor }) {
+  if (evidenceIds === undefined) return { ok: true, ids: undefined };
+  const unique = [...new Set((evidenceIds || []).map((id) => String(id).trim()).filter(Boolean))];
+  if (unique.length === 0) return { ok: true, ids: [] };
+  if (isContractor || !technicianId) {
+    return { ok: false, message: "Attendance badge events can only be linked to a Timesheet for a Technician account." };
+  }
+  const events = db.attendance_events || [];
+  for (const evId of unique) {
+    const ev = events.find((item) => item.id === evId);
+    if (!ev) return { ok: false, message: `Attendance event ${evId} could not be found.` };
+    if (ev.technician_id !== technicianId || ev.dispatch_card_id !== dispatchId) {
+      return { ok: false, message: `Attendance event ${evId} does not belong to this technician and dispatch.` };
+    }
+  }
+  return { ok: true, ids: unique };
+}
+
 // Content fingerprint for idempotent replay (offline sync): same key + same
 // content returns the original record; same key + different content is a 409.
 function timesheetFingerprint(dispatchId, technicianId, body) {
   return createHash("sha256").update(JSON.stringify([
     dispatchId, technicianId, body.worker_name || "", body.work_date || "", body.activity, body.hours_breakdown || body.hours, body.quote_line_id || "",
     body.start_time || "", body.end_time || "", body.materials_used || [], body.outcomes || "", body.signatures || {}, body.signed_copy_image ? "img" : "", body.submit === true,
+    body.attendance_evidence_ids || [],
     ...(body.source ? [body.source, body.client_paper_reference || "", body.signatory_name_on_paper || "", body.scan_reference || "", body.scan_hash || ""] : [])
   ])).digest("hex");
 }
@@ -73,24 +95,6 @@ function applyTimesheetFields(record, body, actor, { creating }) {
 }
 function getActor(req) {
   return req.db.users.find((u) => u.id === req.user.id);
-}
-
-export function isAssignedToDispatch(actor, dispatch, db) {
-  if ([roles.ADMIN, roles.OPERATIONS].includes(actor.role)) return true;
-  const linkedWorksheets = (db.field_worksheets || []).filter((worksheet) => worksheet.dispatch_card_id === dispatch.id);
-  if (actor.role === roles.TECHNICIAN) {
-    return dispatch.assigned_technician_id === actor.id ||
-      dispatch.technician_id === actor.id ||
-      dispatch.assigned_to === actor.id ||
-      (dispatch.assigned_technician_ids || []).includes(actor.id) ||
-      linkedWorksheets.some((worksheet) => worksheet.technician_id === actor.id);
-  }
-  if (actor.role === roles.SUPERVISOR) {
-    return dispatch.assigned_supervisor_id === actor.id ||
-      dispatch.supervisor_id === actor.id ||
-      linkedWorksheets.some((worksheet) => worksheet.supervisor_id === actor.id);
-  }
-  return false;
 }
 
 const safePerson = (user) => user ? { id: user.id, name: user.name || null, trade: user.trade || null } : null;
@@ -680,6 +684,8 @@ export const createWorksheet = (req, res) => {
   if (!technician && !isContractorOnBehalf) return res.status(400).json({ success: false, message: "A valid Technician is required for a timesheet." });
   const quoteLine = v5QuoteLineForWorksheet(req.db, job, body.quote_line_id);
   if (quoteLine.error) return res.status(400).json({ success: false, message: quoteLine.error });
+  const attendanceCheck = validateAttendanceEvidenceLinks(req.db, body.attendance_evidence_ids, { technicianId, dispatchId, isContractor: isContractorOnBehalf });
+  if (!attendanceCheck.ok) return res.status(400).json({ success: false, message: attendanceCheck.message });
 
   // Offline sync: a retried create with the same reference never makes a second record.
   const requestId = body.client_request_id ? String(body.client_request_id) : null;
@@ -737,6 +743,7 @@ export const createWorksheet = (req, res) => {
     worksheet.client_payload_hash = requestId ? fingerprint : null;
     worksheet.captured_offline_at = body.captured_offline_at || null;
     worksheet.synced_at = body.captured_offline_at ? worksheet.created_at : null;
+    if (attendanceCheck.ids !== undefined) worksheet.attendance_evidence_ids = attendanceCheck.ids;
     worksheet.server_checks = classifyTimesheet(worksheet);
   }
 
@@ -784,6 +791,15 @@ export const updateWorksheet = (req, res) => {
   if (body.tools_used !== undefined) worksheet.tools_used = String(body.tools_used || "").trim();
   if (body.outcomes !== undefined) worksheet.outcomes = String(body.outcomes || "").trim();
   if (body.challenges !== undefined) worksheet.challenges = String(body.challenges || "").trim();
+  if (body.attendance_evidence_ids !== undefined) {
+    const attendanceCheck = validateAttendanceEvidenceLinks(req.db, body.attendance_evidence_ids, {
+      technicianId: worksheet.technician_id,
+      dispatchId: worksheet.dispatch_card_id,
+      isContractor: worksheet.worker_type === "contractor"
+    });
+    if (!attendanceCheck.ok) return res.status(400).json({ success: false, message: attendanceCheck.message });
+    worksheet.attendance_evidence_ids = attendanceCheck.ids;
+  }
   
   worksheet.updated_at = new Date().toISOString();
   req.store.audit(req.db, actor, "field_worksheet", worksheet.id, "WORKSHEET_UPDATED", before, worksheet);

@@ -41,6 +41,16 @@ export function isValidPin(pin, length = DEFAULT_PIN_LENGTH) {
   return typeof pin === "string" && new RegExp(`^[0-9]{${length}}$`).test(pin);
 }
 
+const COMMON_WEAK_PINS = new Set(["123123", "121212", "112233", "654321", "159753", "696969", "123321", "246810", "000123", "202020"]);
+export function isWeakAttendancePin(pin, length = DEFAULT_PIN_LENGTH) {
+  if (!isValidPin(pin, length)) return false;
+  if (/^(\d)\1+$/.test(pin)) return true;
+  const digits = [...pin].map(Number);
+  const steps = digits.slice(1).map((d, i) => d - digits[i]);
+  if (steps.every((s) => s === 1) || steps.every((s) => s === -1)) return true;
+  return COMMON_WEAK_PINS.has(pin);
+}
+
 export function sanitizePinInput(raw, length = DEFAULT_PIN_LENGTH) {
   return String(raw ?? "").replace(/\D/g, "").slice(0, length);
 }
@@ -76,14 +86,14 @@ export function newClientEventId(cryptoImpl = globalThis.crypto) {
   throw new Error("This browser cannot create a secure submission reference.");
 }
 
-// One client_event_id per intent (action + badge). A retry after "no answer from the server" reuses the id, so the
+// One client_event_id per intent (action + badge + dispatch). A retry after "no answer from the server" reuses the id, so the
 // backend returns the original event instead of recording twice. Any definite server answer ends the intent.
 // Held in memory only; never written anywhere.
 export function createAttemptTracker(makeId = newClientEventId) {
   let current = null;
   return {
-    idFor(action, badgeToken) {
-      const key = `${action}\u0000${badgeToken}`;
+    idFor(action, badgeToken, dispatchCardId = "") {
+      const key = `${action}\u0000${badgeToken}\u0000${dispatchCardId || ""}`;
       if (!current || current.key !== key) current = { key, id: makeId() };
       return current.id;
     },
@@ -91,12 +101,16 @@ export function createAttemptTracker(makeId = newClientEventId) {
   };
 }
 
-export function buildClockPayload({ badgeToken, pin, clientEventId, pinLength = DEFAULT_PIN_LENGTH }) {
+export function buildClockPayload({ badgeToken, pin, clientEventId, dispatchCardId, pinLength = DEFAULT_PIN_LENGTH }) {
   const token = normalizeBadgeToken(badgeToken);
   if (!token) throw new Error("A badge is required.");
   if (!isValidPin(pin, pinLength)) throw new Error(`The PIN must be exactly ${pinLength} digits.`);
   if (typeof clientEventId !== "string" || !clientEventId) throw new Error("A submission reference is required.");
-  return { badge_token: token, pin, client_event_id: clientEventId };
+  const payload = { badge_token: token, pin, client_event_id: clientEventId };
+  if (typeof dispatchCardId === "string" && dispatchCardId.trim()) {
+    payload.dispatch_card_id = dispatchCardId.trim();
+  }
+  return payload;
 }
 
 const MESSAGES = Object.freeze({
@@ -108,7 +122,12 @@ const MESSAGES = Object.freeze({
   ATTENDANCE_NOT_CLOCKED_IN: "This technician is not clocked in.",
   ATTENDANCE_OPEN_SHIFT_OVERDUE: "The open shift is older than the allowed maximum and cannot be closed here. Ask a Supervisor to review it.",
   ATTENDANCE_SERVER_CLOCK_BEHIND: "Nothing was recorded because the server clock is behind the last recorded event.",
-  ATTENDANCE_EVENT_ID_REUSED: "That submission could not be accepted. Please try again."
+  ATTENDANCE_EVENT_ID_REUSED: "That submission could not be accepted. Please try again.",
+  ATTENDANCE_DISPATCH_UNKNOWN: "The selected dispatch could not be found.",
+  ATTENDANCE_DISPATCH_INACTIVE: "This dispatch is no longer active for attendance.",
+  ATTENDANCE_NOT_ON_DISPATCH_ROSTER: "You are not assigned to this dispatch's roster.",
+  ATTENDANCE_SUPERVISOR_NOT_ASSIGNED: "You are not assigned as Supervisor for this dispatch.",
+  ATTENDANCE_DISPATCH_MISMATCH: "The open shift was started on a different dispatch."
 });
 const GENERIC = "The attendance action could not be completed.";
 const NETWORK = "No confirmation was received, so this action may or may not have been recorded. Check your connection and try again; retrying will not record it twice. Clock actions are never saved offline.";
@@ -149,12 +168,18 @@ export function summarizeClockResult(data, operator) {
 }
 
 // The whole clock call in one place so it can be tested without React. `api` is the attendance client.
-export async function performClockAction({ api, action, badgeToken, pin, tracker, pinLength = DEFAULT_PIN_LENGTH, operator }) {
+export async function performClockAction({ api, action, badgeToken, pin, dispatchCardId = "", tracker, pinLength = DEFAULT_PIN_LENGTH, operator }) {
   if (!CLOCK_ACTIONS.includes(action)) throw new Error("Unknown attendance action.");
   const token = normalizeBadgeToken(badgeToken);
   let payload;
   try {
-    payload = buildClockPayload({ badgeToken: token, pin, clientEventId: tracker.idFor(action, token), pinLength });
+    payload = buildClockPayload({
+      badgeToken: token,
+      pin,
+      clientEventId: tracker.idFor(action, token, dispatchCardId),
+      dispatchCardId,
+      pinLength
+    });
   } catch (error) {
     return { ok: false, info: { kind: "invalid", message: error.message, definite: true }, local: true };
   }

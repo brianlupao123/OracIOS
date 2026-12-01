@@ -198,7 +198,11 @@ const NEW_PERMISSIONS = {
   clearAttendancePin: [A, O],
   setOwnAttendancePin: [T],
   // Clock in/out with a badge + PIN: a Technician on their own session, or a Supervisor presenting a badge at a shared device. OWNER DECISION.
-  clockAttendance: [T, V]
+  clockAttendance: [T, V],
+  // Role-scoped evidence history, Supervisor review notes (never mutates raw events), and Timesheet evidence bridge.
+  viewAttendanceHistory: [A, O, V, T],
+  reviewAttendanceSession: [V],
+  viewAttendanceTimesheetEvidence: [A, O, V, T, S]
 };
 const OVERLAYS = [
   { flag: "TIMESHEET_SALES_ACCESS",

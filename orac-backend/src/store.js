@@ -227,6 +227,10 @@ function seedData() {
     dispatch_card_grants: [],
     // Internal Work Requests: controlled staff-to-staff requests (never client-facing).
     internal_work_requests: [],
+    attendance_badges: [],
+    attendance_pin_credentials: [],
+    attendance_events: [],
+    attendance_reviews: [],
     // Subsystem 3: Supply Chain & Procurement collections
     procurement_requests: [],
     supplier_pos: [],
@@ -283,7 +287,7 @@ export const SCHEMA_COLLECTIONS = [
   "jsa_records", "client_prs",
   "virtual_technical_surveys", "client_job_feedbacks", "qr_optical_tokens",
   "iot_sensor_telemetries", "iot_threshold_alerts", "offline_sync_journal",
-  "attendance_badges", "attendance_pin_credentials", "attendance_events",
+  "attendance_badges", "attendance_pin_credentials", "attendance_events", "attendance_reviews",
   "dispatch_card_grants"
 ];
 
