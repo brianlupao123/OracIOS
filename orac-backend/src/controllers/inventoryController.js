@@ -1,4 +1,4 @@
-import { requirePermission } from "../permissions.js";
+import { requirePermission, hasPermission, roles } from "../permissions.js";
 import {
   applyStockChange, buildMovementRecord, decorateMovementForDisplay, buildReconciliation,
   validateManualMovement, readIdempotencyKey, requestFingerprint, findIdempotentRecord, publicMovement, newestFirst
@@ -6,6 +6,13 @@ import {
 
 function getActor(req) {
   return req.db.users.find((u) => u.id === req.user.id);
+}
+
+function requireReadInventory(actor) {
+  if (hasPermission(actor, "manageInventory") || actor?.role === roles.PROCUREMENT) {
+    return;
+  }
+  requirePermission(actor, "manageInventory");
 }
 
 function reorderExplanation(item, supplier) {
@@ -40,7 +47,7 @@ function findDuplicateSupplier(db, name, excludeId = null) {
 
 export const getSuppliers = (req, res) => {
   const actor = getActor(req);
-  requirePermission(actor, "manageInventory");
+  requireReadInventory(actor);
   res.json({ success: true, data: req.db.suppliers });
 };
 
@@ -88,7 +95,7 @@ export const updateSupplier = (req, res) => {
 
 export const getStockItems = (req, res) => {
   const actor = getActor(req);
-  requirePermission(actor, "manageInventory");
+  requireReadInventory(actor);
   const items = req.db.stock_items.map((item) => {
     const isLow = item.quantity_on_hand <= (item.reorder_level ?? 0);
     const supplier = req.db.suppliers.find((s) => s.id === item.supplier_id);
@@ -328,7 +335,7 @@ export const getStockItemMovements = (req, res) => {
 
 export const getLowStockReport = (req, res) => {
   const actor = getActor(req);
-  requirePermission(actor, "manageInventory");
+  requireReadInventory(actor);
   const lowStock = req.db.stock_items
     .filter((item) => item.quantity_on_hand <= (item.reorder_level ?? 0))
     .map((item) => {

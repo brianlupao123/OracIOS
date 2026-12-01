@@ -78,8 +78,8 @@ export const collectionGuards = {
   // Catalog pricing is commercial master data. Operations receives material
   // context through approved work records, not an unrestricted catalog list.
   catalog_items: [roles.ADMIN, roles.MANAGEMENT],
-  suppliers: [roles.ADMIN, roles.MANAGEMENT, roles.OPERATIONS],
-  stock_items: [roles.ADMIN, roles.MANAGEMENT, roles.OPERATIONS, roles.SALES],
+  suppliers: [roles.ADMIN, roles.MANAGEMENT, roles.OPERATIONS, roles.PROCUREMENT],
+  stock_items: [roles.ADMIN, roles.MANAGEMENT, roles.OPERATIONS, roles.SALES, roles.PROCUREMENT],
   // NEW — Phase 6: names/emails of everyone who has ever requested access.
   // Admin-only, same reasoning as `users`.
   access_requests: [...permissions.viewAccessRequests]
