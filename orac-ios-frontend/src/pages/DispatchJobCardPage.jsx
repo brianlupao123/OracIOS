@@ -10,6 +10,7 @@ import { ICONS } from "../components/icons.jsx";
 import { recordAnalysisVisible } from "../recordAnalysisFlags.js";
 import LegacyInvoiceDraftPanel from "../components/LegacyInvoiceDraftPanel.jsx";
 import DispatchSafetyGatesCard from "../components/DispatchSafetyGatesCard.jsx";
+import DispatchScheduleWindowCard from "../components/DispatchScheduleWindowCard.jsx";
 
 const timesheetLabels = [
   ["draft", "Draft"],
@@ -102,6 +103,13 @@ export default function DispatchJobCardPage({ user }) {
 
     {/* Controls S-10, S-11, S-12: Mining Safety & Pre-Dispatch Statutory Compliance */}
     <DispatchSafetyGatesCard safetyGates={card.safety_gates} />
+
+    <DispatchScheduleWindowCard
+      dispatchId={identity.id}
+      scheduleWindow={identity.schedule_window}
+      canManage={Boolean(capabilities.can_manage_schedule_window)}
+      onChanged={(schedule_window) => setCard((prev) => prev && ({ ...prev, identity: { ...prev.identity, schedule_window } }))}
+    />
 
     <section aria-labelledby="job-card-evidence" className="border-y border-slate-200 bg-white px-5 py-5 dark:border-slate-800 dark:bg-slate-900">
       <h2 id="job-card-evidence" className="text-base font-semibold text-orac-slate dark:text-white">Evidence summary</h2>

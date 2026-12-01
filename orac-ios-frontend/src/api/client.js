@@ -410,6 +410,17 @@ export const dispatch = {
       body: JSON.stringify({ supervisor_id: supervisorId })
     });
   },
+  // RATE-1: Operations-only local shift time window. Omitting both fields clears it.
+  // No hours, rate, or overtime calculation is performed by this call or anywhere it is read.
+  setScheduleWindow(dispatchId, { startTime, endTime } = {}) {
+    const body = startTime === undefined && endTime === undefined
+      ? {}
+      : { start_time: startTime, end_time: endTime };
+    return request(`/dispatch_cards/${encodeURIComponent(dispatchId)}/schedule-window`, {
+      method: "PATCH",
+      body: JSON.stringify(body)
+    });
+  },
   createWorksheet(dispatchId, payload) {
     // Worksheets: hours (not hours_logged), activity, outcomes, etc.
     // client_request_id is generated once on the device and reused on every retry (including from the

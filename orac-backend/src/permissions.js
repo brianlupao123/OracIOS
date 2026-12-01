@@ -22,6 +22,10 @@ export const permissions = {
   rejectPo: [roles.ADMIN, roles.FINANCE],
   recordPo: [roles.ADMIN, roles.FINANCE, roles.SALES],
   dispatch: [roles.ADMIN, roles.OPERATIONS],
+  // RATE-1: local shift time window on a dispatch. Deliberately Operations-only --
+  // Admin is NOT a routine override for this one control, unlike most other
+  // Operations-owned permissions in this file.
+  manageDispatchScheduleWindow: [roles.OPERATIONS],
   viewDispatchRoster: [roles.ADMIN, roles.OPERATIONS, roles.SUPERVISOR],
   addTimesheet: [roles.ADMIN, roles.OPERATIONS, roles.TECHNICIAN, roles.SUPERVISOR],
   submitKioskTimesheets: [roles.ADMIN, roles.OPERATIONS],

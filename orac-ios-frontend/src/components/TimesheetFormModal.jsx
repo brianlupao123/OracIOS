@@ -41,6 +41,7 @@ export default function TimesheetFormModal({ isOpen, onClose, user, dispatches, 
   const [technicians, setTechnicians] = useState([]);
   const [techStatus, setTechStatus] = useState("idle"); // idle | loading | live | cached | error
   const [clockEvidence, setClockEvidence] = useState([]);
+  const [scheduleWindow, setScheduleWindow] = useState(undefined); // undefined = not fetched yet; null = fetched, none set
 
   const dispatchOptions = useMemo(() => {
     const live = (dispatches || []).map((d) => ({ id: d.id, label: d.dispatch_number || d.title || d.id }));
@@ -95,6 +96,7 @@ export default function TimesheetFormModal({ isOpen, onClose, user, dispatches, 
   useEffect(() => {
     if (!isOpen || !online || !form.dispatch_card_id || !/^\d{4}-\d{2}-\d{2}$/.test(form.work_date || "") || !evidenceTechId) {
       setClockEvidence([]);
+      setScheduleWindow(undefined);
       return undefined;
     }
     let cancelled = false;
@@ -103,8 +105,13 @@ export default function TimesheetFormModal({ isOpen, onClose, user, dispatches, 
       workDate: form.work_date,
       technicianId: evidenceTechId
     })
-      .then((res) => { if (!cancelled) setClockEvidence(Array.isArray(res?.sessions) ? res.sessions : []); })
-      .catch(() => { if (!cancelled) setClockEvidence([]); });
+      .then((res) => {
+        if (cancelled) return;
+        setClockEvidence(Array.isArray(res?.sessions) ? res.sessions : []);
+        // RATE-1: read-only display. null means fetched-and-absent; never a guessed window.
+        setScheduleWindow(res?.schedule_window ?? null);
+      })
+      .catch(() => { if (!cancelled) { setClockEvidence([]); setScheduleWindow(undefined); } });
     return () => { cancelled = true; };
   }, [isOpen, online, form.dispatch_card_id, form.work_date, evidenceTechId]);
 
@@ -210,6 +217,15 @@ export default function TimesheetFormModal({ isOpen, onClose, user, dispatches, 
               <input id="ts-end" type="time" value={form.end_time} onChange={(e) => set({ end_time: e.target.value })} className={inputCls} />
             </div>
           </div>
+          {scheduleWindow !== undefined && (
+            scheduleWindow
+              ? <p className="text-ux-caption text-orac-text-secondary" data-evidence="timesheet-schedule-window">
+                  Dispatch scheduled shift: {scheduleWindow.start_time}{"–"}{scheduleWindow.end_time}{scheduleWindow.crosses_midnight ? " (next day)" : ""}. Reference only -- hours below are still entered and confirmed manually.
+                </p>
+              : <p className="text-ux-caption text-orac-text-secondary" data-evidence="timesheet-schedule-window-missing">
+                  No schedule window set for this dispatch. Hours must be entered manually below.
+                </p>
+          )}
           {clockEvidence.length > 0 && (
             <Notice variant="info" data-evidence="timesheet-attendance-evidence">
               <div className="space-y-2 text-ux-body">

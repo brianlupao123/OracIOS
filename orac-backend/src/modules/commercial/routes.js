@@ -30,6 +30,7 @@ import {
   CancelWorksheetRegisterSchema, ReconcileWorksheetRegisterSchema
 } from "../../worksheetRegisterSchemas.js";
 import { V5ClientSupervisorContactSchema, V5PaperSignatureSchema, V5SupervisorConfirmationSchema } from "../../v5SignatureSchemas.js";
+import { SetDispatchScheduleWindowSchema } from "../../dispatchScheduleSchemas.js";
 
 import { createQuote, createQuoteRevision, recordAmendedPoEvidence, approveV5Amendment, transition, capturePo, submitClientPo, rejectPo, updateQuote, cancelQuote } from "../../controllers/quoteController.js";
 import {
@@ -43,6 +44,7 @@ import { allocateV5AmendmentEvidence } from "../../controllers/v5AmendmentEviden
 import { getV5InvoicePreview } from "../../controllers/v5InvoicePreviewController.js";
 import { createV5InvoiceDraft, getV5InvoiceDraft, getV5InvoiceDraftWorkspace, issueV5InvoiceDraft, listDispatchV5InvoiceDrafts, recordV5LineCompletion, supersedeV5Amendment, remapV5Allocation, getV5Invoice, listDispatchV5Invoices, getV5InvoiceBillingState } from "../../controllers/v5InvoiceWriterController.js";
 import { getKioskRoster, submitKioskTimesheets } from "../../controllers/kioskController.js";
+import { setDispatchScheduleWindow } from "../../controllers/dispatchScheduleController.js";
 import { listDailyTimesheetReviewQueue, reopenDailyTimesheet, createDailyTimesheet, updateDailyTimesheet, submitDailyTimesheet, reviewDailyTimesheet, getDailyTimesheetDocument } from "../../controllers/dailyTimesheetController.js";
 import { listTechnicianProfiles } from "../../controllers/technicianProfilesController.js";
 import { accessTechnicianSettlementDetails } from "../../controllers/technicianSettlementController.js";
@@ -116,6 +118,8 @@ commercialRouter.post("/dispatch_cards/:id/worksheets", validate(CreateTimesheet
 commercialRouter.get("/dispatch_cards/:id/roster", getDispatchRoster);
 commercialRouter.post("/dispatch_cards/:id/roster", validate(AssignRosterSchema), assignRosterTechnician);
 commercialRouter.post("/dispatch_cards/:id/supervisor", validate(AssignDispatchSupervisorSchema), assignDispatchSupervisor);
+// RATE-1: Operations-only local shift time window. Dedicated endpoint and permission, not folded into dispatch edit.
+commercialRouter.patch("/dispatch_cards/:id/schedule-window", validate(SetDispatchScheduleWindowSchema), setDispatchScheduleWindow);
 commercialRouter.post("/field_worksheets/:id/submit", submitWorksheet);
 commercialRouter.patch("/field_worksheets/:id", validate(UpdateTimesheetSchemaV2), updateWorksheet);
 commercialRouter.post("/field_worksheets/:id/review", validate(ReviewWorksheetSchema), reviewWorksheet);

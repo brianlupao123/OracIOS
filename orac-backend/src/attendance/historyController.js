@@ -72,7 +72,9 @@ export function listAttendanceDispatches(req, res) {
       dispatch_number: card.dispatch_number || card.id,
       status: card.status || "active",
       scheduled_start: card.scheduled_start || null,
-      site_id: card.site_id || null
+      site_id: card.site_id || null,
+      // RATE-1: read-only. No hours are calculated here or anywhere else from this field.
+      schedule_window: card.schedule_window || null
     }));
 
   return res.json({
@@ -325,6 +327,8 @@ export function getAttendanceTimesheetEvidence(req, res) {
       dispatch_card_id: dispatchCardId,
       dispatch_number: dispatch.dispatch_number || dispatch.id,
       work_date: workDate,
+      // RATE-1: read-only. No breakdown is calculated from this field here or anywhere else.
+      schedule_window: dispatch.schedule_window || null,
       evidence_only: true,
       auto_convert_hours: false,
       worker_confirmation_required: true,

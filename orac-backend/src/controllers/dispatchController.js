@@ -207,7 +207,9 @@ export const getDispatchJobCard = (req, res) => {
         status: job.status || null,
         scheduled_start: job.scheduled_start || null,
         site_id: job.site_id || null,
-        client: client ? { id: client.id, name: client.name || null } : null
+        client: client ? { id: client.id, name: client.name || null } : null,
+        // RATE-1: read-only here. No hours, overtime, or billing calculation reads this field.
+        schedule_window: job.schedule_window || null
       },
       workflow: {
         quotation: quote ? { id: quote.id, quote_number: quote.quote_number || null, status: quote.status || null } : null,
@@ -235,7 +237,8 @@ export const getDispatchJobCard = (req, res) => {
         can_create_timesheet: hasPermission(actor, "createWorksheet"),
         can_log_material_usage: hasPermission(actor, "addMaterials"),
         can_manage_roster: hasPermission(actor, "dispatch"),
-        can_assign_supervisor: hasPermission(actor, "assignDispatchSupervisor")
+        can_assign_supervisor: hasPermission(actor, "assignDispatchSupervisor"),
+        can_manage_schedule_window: hasPermission(actor, "manageDispatchScheduleWindow")
       }
     }
   });

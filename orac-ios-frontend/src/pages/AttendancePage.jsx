@@ -167,6 +167,19 @@ export default function AttendancePage({ user }) {
                   </Select>
                 </Field>
 
+                {/* RATE-1: read-only. Never used to calculate or prefill hours here. */}
+                {dispatchCardId && (() => {
+                  const selected = dispatches.find((d) => d.id === dispatchCardId);
+                  const window = selected?.schedule_window;
+                  return window
+                    ? <p className="text-ux-caption text-orac-text-secondary" data-evidence="attendance-schedule-window">
+                        Scheduled shift: {window.start_time}{"–"}{window.end_time}{window.crosses_midnight ? " (next day)" : ""}
+                      </p>
+                    : <p className="text-ux-caption text-orac-text-secondary" data-evidence="attendance-schedule-window-missing">
+                        No schedule window set for this dispatch.
+                      </p>;
+                })()}
+
                 <Field id="attendance-badge" label="Badge code" required hint={badgeReady ? "Badge captured. It is cleared after each action." : "Scan the QR badge, or type the badge code."}>
                   <Input id="attendance-badge" type="password" autoComplete="off" autoCapitalize="off" autoCorrect="off" spellCheck={false}
                     value={badge} onChange={(event) => setBadge(event.target.value)} disabled={busy} />
