@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import { requirePermission } from "../permissions.js";
 import { calculateLegacyInvoiceAmounts, invoiceReadinessBlock } from "../invoiceReadiness.js";
+import { findApprovedRegisterCoverage } from "../worksheetRegisterLogic.js";
 import { issueLegacyInvoice } from "../stateMachine.js";
 import { isDispatchInSalesPortfolio } from "./coreController.js";
 
@@ -19,6 +20,20 @@ function dispatchAndQuote(db, dispatchId) {
 function candidate(db, dispatch, quote) {
   const amounts = calculateLegacyInvoiceAmounts(db, dispatch, quote);
   const po = (db.purchase_orders || []).find((item) => item.id === dispatch.purchase_order_id || item.quotation_id === quote.id);
+  const worksheetCoverage = (amounts.timesheets || []).map((ws) => {
+    const techId = ws.technician_id || ws.assigned_technician_id || ws.worker_ref;
+    const workDate = ws.work_date || ws.date;
+    const covered = techId && workDate ? findApprovedRegisterCoverage(db, { technician_id: techId, date: workDate }) : [];
+    return {
+      worksheet_id: ws.source_worksheet_id || ws.id,
+      technician_id: techId || null,
+      work_date: workDate || null,
+      register_id: covered[0]?.register_id || null,
+      register_reference: covered[0]?.reference || null,
+      covered: covered.length > 0
+    };
+  });
+  const registerIds = [...new Set(worksheetCoverage.map((c) => c.register_id).filter(Boolean))].sort();
   const snapshot = {
     dispatch_card_id: dispatch.id,
     quotation_id: quote.id,
@@ -31,9 +46,18 @@ function candidate(db, dispatch, quote) {
     material_total: amounts.materialTotal,
     total: amounts.total,
     worksheet_ids: (amounts.timesheets || []).map((item) => item.source_worksheet_id || item.id).sort(),
+    ...(registerIds.length > 0 ? {
+      register_ids: registerIds,
+      worksheet_register_coverage: worksheetCoverage
+    } : {}),
     material_ids: (amounts.materials || []).map((item) => item.id).sort()
   };
-  return { ...snapshot, candidate_hash: createHash("sha256").update(JSON.stringify(snapshot)).digest("hex") };
+  return {
+    ...snapshot,
+    register_ids: registerIds,
+    worksheet_register_coverage: worksheetCoverage,
+    candidate_hash: createHash("sha256").update(JSON.stringify(snapshot)).digest("hex")
+  };
 }
 
 function fingerprint(command, dispatchId, key) {

@@ -181,6 +181,58 @@ function sourceAvailabilityMicro(db, line, sourceType, source, isOriginal) {
   return Math.max(0, available);
 }
 
+export function resolveApprovedRegisterCoverage(db, source, quote) {
+  if (!source) return null;
+  for (const reg of db.worksheet_registers || []) {
+    if (reg.status !== "Approved") continue;
+    if (reg.client_id && quote?.client_id && reg.client_id !== quote.client_id) continue;
+    if (reg.quote_id && quote?.id && reg.quote_id !== quote.id) continue;
+    for (const line of reg.lines || []) {
+      if (line.worksheet_id === source.id) {
+        return {
+          register_id: reg.id,
+          register_reference: reg.reference,
+          register_line_date: line.date,
+          coverage_type: "explicit_source",
+          approved_at: reg.approved_at || null,
+          lines_hash: reg.lines_hash || null
+        };
+      }
+      for (const s of line.sources || []) {
+        if ((s.source_type === "timesheet" || s.source_type === "field_worksheet") && (s.record_id === source.id || s.worksheet_id === source.id)) {
+          return {
+            register_id: reg.id,
+            register_reference: reg.reference,
+            register_line_date: line.date,
+            coverage_type: "explicit_source",
+            approved_at: reg.approved_at || null,
+            lines_hash: reg.lines_hash || null
+          };
+        }
+      }
+    }
+  }
+  for (const reg of db.worksheet_registers || []) {
+    if (reg.status !== "Approved") continue;
+    if (reg.client_id && quote?.client_id && reg.client_id !== quote.client_id) continue;
+    if (reg.quote_id && quote?.id && reg.quote_id !== quote.id) continue;
+    const rosterKeys = new Set((reg.roster || []).filter((r) => r.technician_id === source.technician_id).map((r) => r.key));
+    for (const line of reg.lines || []) {
+      if (rosterKeys.has(line.roster_key) && line.date === source.work_date) {
+        return {
+          register_id: reg.id,
+          register_reference: reg.reference,
+          register_line_date: line.date,
+          coverage_type: "roster_date",
+          approved_at: reg.approved_at || null,
+          lines_hash: reg.lines_hash || null
+        };
+      }
+    }
+  }
+  return null;
+}
+
 // Read-only selector data for the Finance/Admin V5 writer surface. Draft
 // creation and issue still rebuild the candidate under current authority.
 export function v5InvoiceDraftWorkspace(db, dispatchId, { storeDriver } = {}) {
@@ -209,13 +261,18 @@ export function v5InvoiceDraftWorkspace(db, dispatchId, { storeDriver } = {}) {
       : sourceType === "material_usage" ? (db.material_usage || []).filter((item) => item.dispatch_card_id === dispatch.id) : [];
     const availableSources = sources.map((source) => {
       const availableMicro = sourceAvailabilityMicro(db, line, sourceType, source, isOriginal);
-      return {
+      const registerCoverage = sourceType === "field_worksheet" ? resolveApprovedRegisterCoverage(db, source, quote) : null;
+      const srcObj = {
         source_type: sourceType, source_id: source.id,
         available_quantity: fromMicroUnits(availableMicro), available_micro_units: availableMicro,
         unit: sourceType === "field_worksheet" ? "hours" : "quantity",
         evidence_status: sourceType === "field_worksheet" ? "v5_verified" : "allocated_material",
         selectable: availableMicro > 0
       };
+      if (registerCoverage) {
+        srcObj.register_coverage = registerCoverage;
+      }
+      return srcObj;
     }).filter((source) => source.selectable);
     const evidence = ["minimum_hours", "fixed"].includes(line.pricing_basis)
       ? v5InvoiceLineEvidence(db, dispatch.id, line.id) : null;
@@ -354,10 +411,20 @@ export function buildV5InvoiceCandidate(db, dispatchId, requestedLines, { storeD
         sourceError = true;
         continue;
       }
-      if (requestedSource.source_type === "field_worksheet" && (!isV5Verified(db, source) || line.pricing_basis !== "hourly")) {
-        add(blockers, "V5_LABOUR_EVIDENCE_INELIGIBLE", "Only current V5-verified Timesheets can cover an hourly line.", { quote_line_id: line.id, source_id: source.id });
-        sourceError = true;
-        continue;
+      if (requestedSource.source_type === "field_worksheet") {
+        if (!isV5Verified(db, source) || line.pricing_basis !== "hourly") {
+          add(blockers, "V5_LABOUR_EVIDENCE_INELIGIBLE", "Only current V5-verified Timesheets can cover an hourly line.", { quote_line_id: line.id, source_id: source.id });
+          sourceError = true;
+          continue;
+        }
+        const regCov = resolveApprovedRegisterCoverage(db, source, quote);
+        if (db.company_profile?.policy?.require_worksheet_register_coverage || process.env.ORAC_REQUIRE_REGISTER_COVERAGE === "true") {
+          if (!regCov) {
+            add(blockers, "V5_REGISTER_COVERAGE_REQUIRED", "Labour evidence must be covered by an approved Sales worksheet register before invoice drafting.", { quote_line_id: line.id, source_id: source.id });
+            sourceError = true;
+            continue;
+          }
+        }
       }
       if (requestedSource.source_type === "material_usage" && line.pricing_basis !== "material") {
         add(blockers, "V5_MATERIAL_EVIDENCE_INELIGIBLE", "Material usage can cover a material line only.", { quote_line_id: line.id, source_id: source.id });
@@ -408,7 +475,16 @@ export function buildV5InvoiceCandidate(db, dispatchId, requestedLines, { storeD
       quantity: fromMicroUnits(quantityMicro),
       unit_price_cents: line.unit_price_cents,
       pre_tax_total_cents: preTaxTotalCents,
-      sources: sources.map((source) => ({ ...source, quantity_micro_units: toMicroUnits(source.quantity) }))
+      sources: sources.map((source) => {
+        const item = sourceFor(db, dispatch.id, source.source_type, source.source_id);
+        const regCov = source.source_type === "field_worksheet" ? resolveApprovedRegisterCoverage(db, item, quote) : null;
+        return {
+          ...source,
+          quantity_micro_units: toMicroUnits(source.quantity),
+          register_id: regCov?.register_id || null,
+          register_reference: regCov?.register_reference || null
+        };
+      })
     });
   }
   if (!candidateLines.length) add(blockers, "NO_BILLABLE_V5_EVIDENCE", "The request contains no billable V5 evidence.");
@@ -420,6 +496,7 @@ export function buildV5InvoiceCandidate(db, dispatchId, requestedLines, { storeD
     }
   }
   if (blockers.length) return { error: { status: 409, code: blockers[0].code, message: blockers[0].message, blockers } };
+  const registerIds = [...new Set(candidateLines.flatMap((l) => (l.sources || []).map((s) => s.register_id)).filter(Boolean))].sort();
   const candidate = {
     version: 1,
     dispatch_card_id: dispatch.id,
@@ -428,6 +505,7 @@ export function buildV5InvoiceCandidate(db, dispatchId, requestedLines, { storeD
     tax_total_cents: 0,
     pre_tax_total_cents: candidateLines.reduce((total, line) => total + line.pre_tax_total_cents, 0),
     grand_total_cents: candidateLines.reduce((total, line) => total + line.pre_tax_total_cents, 0),
+    register_ids: registerIds,
     lines: candidateLines
   };
   return { data: { ...clone(candidate), candidate_hash: v5InvoiceCandidateHash(candidate) } };

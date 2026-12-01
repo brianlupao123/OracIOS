@@ -161,6 +161,7 @@ export function issueV5InvoiceDraft(req, res) {
     purchase_order_id: purchaseOrderId, draft_id: draft.id, status: "issued", currency: "USD", tax_status: "unconfigured",
     pre_tax_total_cents: result.data.pre_tax_total_cents, tax_total_cents: 0, grand_total_cents: result.data.grand_total_cents,
     prepared_by: draft.prepared_by, issued_by: actor.id, issued_at: issuedAt, candidate_hash: result.data.candidate_hash,
+    register_ids: result.data.register_ids || [],
     correction_boundary: "V1 has no void, credit-note, release, update or delete path. Issued source consumption remains immutable.",
     idempotency_key: key, idempotency_fingerprint: fingerprint
   };
@@ -168,7 +169,9 @@ export function issueV5InvoiceDraft(req, res) {
   const consumption = result.data.lines.flatMap((line) => line.sources.map((source) => ({
     id: req.store.id("v5ics"), invoice_id: invoice.id, invoice_line_id: lines.find((item) => item.quote_line_id === line.quote_line_id)?.id || null,
     dispatch_card_id: invoice.dispatch_card_id, quote_line_id: line.quote_line_id, source_type: source.source_type,
-    source_id: source.source_id, quantity_micro_units: source.quantity_micro_units, created_at: issuedAt
+    source_id: source.source_id, quantity_micro_units: source.quantity_micro_units,
+    register_id: source.register_id || null, register_reference: source.register_reference || null,
+    created_at: issuedAt
   })));
   (req.db.v5_invoices ||= []).push(invoice);
   (req.db.v5_invoice_lines ||= []).push(...lines);
