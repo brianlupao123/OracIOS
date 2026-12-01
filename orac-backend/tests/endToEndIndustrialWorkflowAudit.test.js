@@ -338,6 +338,17 @@ test("10-STEP END-TO-END INDUSTRIAL WORKFLOW AUDIT (HANDLER & STATEMACHINE DRIVE
     const totalBilledHours = reg.totals ? reg.totals.total_hours : 22;
     const invoiceSubtotal = totalBilledHours * clientBillingRate; // 22 * 12.50 = 275.00
 
+    // TRACE-02 fix (legacyInvoiceDraftController.js): a dispatch with approved V2
+    // Timesheet evidence now REFUSES a legacy invoice draft unless each approved
+    // Timesheet has a correctly linked, rate-bearing legacy db.timesheets entry
+    // (source_worksheet_id). Until this fix, this step silently produced an
+    // invoice priced from the unrelated zero-evidence quote-total fallback
+    // (G-L2) rather than from these two approved, register-covered Timesheets --
+    // these two entries are what the step's own $275.00 narrative always assumed.
+    db.timesheets.push({ id: "ts_e2e_1", dispatch_card_id: dispatchCardId, user_id: "u_tech1", source_worksheet_id: "ws_e2e_1", work_date: "2026-10-05", hours_logged: 10, hourly_rate: clientBillingRate, notes: "" });
+    db.timesheets.push({ id: "ts_e2e_2", dispatch_card_id: dispatchCardId, user_id: "u_tech2", source_worksheet_id: "ws_e2e_2", work_date: "2026-10-05", hours_logged: 12, hourly_rate: clientBillingRate, notes: "" });
+    db.invoice_lines = db.invoice_lines || [];
+
     // Step 9a: Controller-driven Maker-Checker Invoice Draft Lifecycle
     // Sales prepares the draft via createLegacyInvoiceDraft (Maker)
     const draftRes = call(createLegacyInvoiceDraft, db, "u_sales", { idempotency_key: "draft_e2e_001" }, { id: dispatchCardId });
@@ -345,6 +356,7 @@ test("10-STEP END-TO-END INDUSTRIAL WORKFLOW AUDIT (HANDLER & STATEMACHINE DRIVE
     const draft = db.legacy_invoice_drafts[0];
     assert.equal(draft.status, "prepared");
     assert.equal(draft.prepared_by, "u_sales");
+    assert.equal(draft.candidate.labor_total, invoiceSubtotal);
 
     // Maker-checker rule: Sales cannot issue the invoice draft (fails permission check with HTTP 403)
     const salesIssueRes = call(issueLegacyInvoiceDraft, db, "u_sales", { idempotency_key: "issue_attempt_sales" }, { id: draft.id });
@@ -357,6 +369,7 @@ test("10-STEP END-TO-END INDUSTRIAL WORKFLOW AUDIT (HANDLER & STATEMACHINE DRIVE
     const issuedInvoice = issueRes.body.data;
     assert.equal(issuedInvoice.status, "sent");
     assert.equal(issuedInvoice.issued_by, "u_fin2");
+    assert.equal(issuedInvoice.total_amount, invoiceSubtotal); // now evidence-priced (275.00), not the quote-total fallback
     assert.equal(db.quotes.find((q) => q.id === quoteId).status, "Invoiced");
 
     // TAX POLICY ASSERTIONS (E2E-04): These verify the expected arithmetic for

@@ -4,6 +4,7 @@ import { calculateLegacyInvoiceAmounts, invoiceReadinessBlock } from "../invoice
 import { findApprovedRegisterCoverage } from "../worksheetRegisterLogic.js";
 import { issueLegacyInvoice } from "../stateMachine.js";
 import { isDispatchInSalesPortfolio } from "./coreController.js";
+import { isEligibleForDb } from "../timesheetEligibility.js";
 
 const copy = (value) => JSON.parse(JSON.stringify(value));
 
@@ -17,17 +18,25 @@ function dispatchAndQuote(db, dispatchId) {
   return { dispatch, quote };
 }
 
+// Coverage is resolved from the linked, approved V2 Timesheet (field_worksheets) a
+// legacy entry cites via source_worksheet_id -- never from fields a legacy entry
+// does not actually carry (a legacy entry's own field is user_id, not
+// technician_id, and its work_date is unverified against the Timesheet it bills).
+// An entry with no resolvable link reports no coverage rather than guessing.
 function candidate(db, dispatch, quote) {
   const amounts = calculateLegacyInvoiceAmounts(db, dispatch, quote);
   const po = (db.purchase_orders || []).find((item) => item.id === dispatch.purchase_order_id || item.quotation_id === quote.id);
   const worksheetCoverage = (amounts.timesheets || []).map((ws) => {
-    const techId = ws.technician_id || ws.assigned_technician_id || ws.worker_ref;
-    const workDate = ws.work_date || ws.date;
+    const linkedWorksheet = ws.source_worksheet_id
+      ? (db.field_worksheets || []).find((item) => item.id === ws.source_worksheet_id)
+      : null;
+    const techId = linkedWorksheet?.technician_id || null;
+    const workDate = linkedWorksheet?.work_date || null;
     const covered = techId && workDate ? findApprovedRegisterCoverage(db, { technician_id: techId, date: workDate }) : [];
     return {
       worksheet_id: ws.source_worksheet_id || ws.id,
-      technician_id: techId || null,
-      work_date: workDate || null,
+      technician_id: techId,
+      work_date: workDate,
       register_id: covered[0]?.register_id || null,
       register_reference: covered[0]?.reference || null,
       covered: covered.length > 0
@@ -85,6 +94,23 @@ function refuseSalesOutsidePortfolio(actor, dispatch, db, res) {
   return null;
 }
 
+// Approved V2 Timesheet (field_worksheets) evidence that no legacy, rate-bearing
+// db.timesheets entry has ever cited via source_worksheet_id. V2 Timesheets carry
+// no rate by design, so this evidence can never be priced through the legacy
+// quote-total fallback -- it must be converted into a correctly linked rated
+// entry, or billed through the V5 path once enabled, never guessed at here.
+function unlinkedApprovedV2Worksheets(db, dispatch) {
+  const approved = (db.field_worksheets || []).filter((item) =>
+    item.dispatch_card_id === dispatch.id && !item.superseded_by && isEligibleForDb(db, item));
+  if (!approved.length) return [];
+  const linkedIds = new Set(
+    (db.timesheets || [])
+      .filter((entry) => entry.dispatch_card_id === dispatch.id && entry.source_worksheet_id)
+      .map((entry) => entry.source_worksheet_id)
+  );
+  return approved.filter((ws) => !linkedIds.has(ws.id));
+}
+
 export function listLegacyInvoiceDrafts(req, res) {
   const actor = actorFor(req);
   requirePermission(actor, "manageLegacyInvoiceDraft");
@@ -114,6 +140,11 @@ export function createLegacyInvoiceDraft(req, res) {
   }
   const blocked = invoiceReadinessBlock(req.db, dispatch);
   if (blocked) return refuse(res, blocked.status, blocked.code, blocked.message);
+  const unlinked = unlinkedApprovedV2Worksheets(req.db, dispatch);
+  if (unlinked.length) {
+    return refuse(res, 409, "LEGACY_RATE_ENTRY_REQUIRED",
+      `Invoice blocked: ${unlinked.length} Supervisor-approved Timesheet(s) on this dispatch (${unlinked.map((ws) => ws.id).sort().join(", ")}) have no linked, rate-bearing legacy entry. Finance must use a correctly linked rated entry (source_worksheet_id) for each, or the approved V5 invoice path once enabled -- this dispatch cannot be billed from the quote total alone.`);
+  }
   const existing = (req.db.legacy_invoice_drafts || []).find((item) => item.dispatch_card_id === dispatch.id && item.status === "prepared");
   if (existing) return refuse(res, 409, "LEGACY_INVOICE_DRAFT_EXISTS", "A prepared invoice draft already exists for this dispatch.");
   const now = new Date().toISOString();
