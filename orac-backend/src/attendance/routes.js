@@ -13,7 +13,8 @@ import {
 } from "./credentialController.js";
 import { clockIn, clockOut } from "./clockController.js";
 import {
-  listAttendanceDispatches, listAttendanceTechnicians, listAttendanceHistory, reviewAttendanceEvent, getAttendanceTimesheetEvidence
+  listAttendanceDispatches, listAttendanceTechnicians, listAttendanceHistory, reviewAttendanceEvent, getAttendanceTimesheetEvidence,
+  getAttendanceHoursProposal
 } from "./historyController.js";
 
 const attendanceRouter = Router();
@@ -25,6 +26,8 @@ attendanceRouter.get("/attendance/events", listAttendanceHistory);
 attendanceRouter.get("/attendance/history", listAttendanceHistory);
 attendanceRouter.post("/attendance/events/:id/review", validate(AttendanceReviewSchema), reviewAttendanceEvent);
 attendanceRouter.get("/attendance/timesheet-evidence", getAttendanceTimesheetEvidence);
+// RATE-2A: dark, read-only proposed-hours calculation. Proposal only -- see hoursCalculator.js.
+attendanceRouter.get("/attendance/hours-proposal", getAttendanceHoursProposal);
 attendanceRouter.post("/attendance/badges", validate(IssueAttendanceBadgeSchema), issueAttendanceBadge);
 attendanceRouter.get("/attendance/badges", listAttendanceBadges);
 attendanceRouter.post("/attendance/badges/:id/withdraw", validate(WithdrawAttendanceBadgeSchema), withdrawAttendanceBadge);

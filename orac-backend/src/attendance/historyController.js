@@ -7,6 +7,7 @@ import { deriveSessions, clockState } from "./sessions.js";
 import { isActiveAttendanceDispatch } from "./dispatchScope.js";
 import { isAssignedToDispatch } from "../dispatchAssignment.js";
 import { isDispatchInSalesPortfolio } from "../controllers/coreController.js";
+import { proposeHoursBreakdown } from "./hoursCalculator.js";
 
 function getActor(req) {
   return req.user?.id ? req.db.users.find((user) => user.id === req.user.id) : null;
@@ -334,6 +335,80 @@ export function getAttendanceTimesheetEvidence(req, res) {
       worker_confirmation_required: true,
       approval_required: true,
       sessions: matching
+    }
+  });
+}
+
+// GET /attendance/hours-proposal?dispatch_card_id=...&work_date=...&technician_id=...
+// RATE-2A: a dark, read-only proposal only. Requires attendance enabled, an authorised
+// actor (same scoping as the Timesheet-evidence endpoint), eligible CLOSED attendance
+// evidence, and an Operations-owned dispatch schedule window (RATE-1) -- the absence of
+// any of these produces a named exception and no proposal, never a guessed figure.
+// Saves, alters or approves NOTHING: no Timesheet, worksheet, invoice, payroll, payment,
+// rate, dispatch schedule, badge, PIN, attendance event, or clock session is touched here.
+export function getAttendanceHoursProposal(req, res) {
+  const actor = getActor(req);
+  requirePermission(actor, "viewAttendanceTimesheetEvidence");
+  if (!attendanceEnabled()) return featureDisabled(res);
+
+  const dispatchCardId = String(req.query?.dispatch_card_id || "").trim();
+  const workDate = String(req.query?.work_date || "").trim();
+  const reqTechId = req.query?.technician_id ? String(req.query.technician_id).trim() : null;
+
+  if (!dispatchCardId) return res.status(400).json({ success: false, message: "dispatch_card_id is required." });
+  if (!workDate) return res.status(400).json({ success: false, message: "work_date is required." });
+
+  const dispatch = (req.db.dispatch_cards || []).find((card) => card.id === dispatchCardId);
+  if (!dispatch) return res.status(404).json({ success: false, message: "Dispatch card not found." });
+
+  if (actor.role === roles.SALES) {
+    if (!isDispatchInSalesPortfolio(dispatch, actor, req.db)) {
+      return res.status(403).json({ success: false, message: "Sales may view an hours proposal only for dispatches in their portfolio." });
+    }
+  } else if (![roles.ADMIN, roles.OPERATIONS].includes(actor.role)) {
+    if (!isAssignedToDispatch(actor, dispatch, req.db)) {
+      return res.status(403).json({ success: false, message: "You may view an hours proposal only for assigned dispatches." });
+    }
+  }
+  if (actor.role === roles.TECHNICIAN && reqTechId && reqTechId !== actor.id) {
+    return res.status(403).json({ success: false, message: "A Technician may read only their own hours proposal." });
+  }
+
+  const effectiveTechId = actor.role === roles.TECHNICIAN ? actor.id : reqTechId;
+  if (!effectiveTechId) return res.status(400).json({ success: false, message: "technician_id is required." });
+
+  const nowMs = requestNowMs(req);
+  const sessions = deriveSessions(req.db, { nowMs, technicianId: effectiveTechId })
+    .filter((s) => s.dispatch_card_id === dispatchCardId);
+
+  const result = proposeHoursBreakdown({
+    siteUtcOffsetMinutes: ATTENDANCE_POLICY.site_utc_offset_minutes,
+    dispatchLocalDate: workDate,
+    scheduleWindow: dispatch.schedule_window || null,
+    sessions,
+    // No holiday calendar exists (OD-05); no break has been entered at this stage (that is
+    // RATE-2B's Timesheet-form concern); no correction infrastructure exists yet.
+    publicHolidayStatus: "unknown",
+    breakMinutes: null,
+    breakConfirmed: false,
+    corrections: []
+  });
+
+  res.set("Cache-Control", "no-store");
+  return res.json({
+    success: true,
+    data: {
+      dispatch_card_id: dispatchCardId,
+      dispatch_number: dispatch.dispatch_number || dispatch.id,
+      work_date: workDate,
+      technician_id: effectiveTechId,
+      status: result.status,
+      proposed: result.proposed,
+      exceptions: result.exceptions,
+      basis: result.basis,
+      proposal_only: true,
+      auto_apply: false,
+      approval_required: true
     }
   });
 }
