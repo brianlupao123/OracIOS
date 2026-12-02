@@ -190,22 +190,26 @@ test("mount order: public write is limited before persistence and sits before th
   assert.deepEqual(found.sort(), PUBLIC_WRITE_ROUTES.concat("POST /auth/login").sort());
 });
 
-test("POST /public/feedback is throttled per IP with Retry-After, before any store access", () => {
+test("POST /public/feedback is throttled per IP with Retry-After, before any store access", async () => {
   let t = 1_000_000;
-  const mw = createPublicEndpointLimits({ env: { RATE_LIMIT_PUBLIC_WRITE_MAX: "2", RATE_LIMIT_WINDOW_MS: "60000" }, now: () => t });
-  const call = (ip) => {
+  // SEC-RL-01: groupLimits is test-only dependency injection; production always uses the approved,
+  // centralised RATE_LIMIT_GROUP_DEFAULTS (public-feedback: 60/15min) -- no environment variable
+  // controls it. The middleware is now async (it may await a Postgres-backed check), so every call()
+  // below is awaited.
+  const mw = createPublicEndpointLimits({ env: {}, now: () => t, groupLimits: { "public-feedback": 2 } });
+  const call = async (ip) => {
     const res = { statusCode: 200, headers: {}, setHeader(k, v) { this.headers[k.toLowerCase()] = v; }, status(c) { this.statusCode = c; return this; }, json(b) { this.body = b; return this; } };
     let passed = false;
-    mw({ method: "POST", path: "/public/feedback", ip, headers: {}, body: {} }, res, () => { passed = true; });
+    await mw({ method: "POST", path: "/public/feedback", ip, headers: {}, body: {} }, res, () => { passed = true; });
     return { passed, res };
   };
-  assert.equal(call("7.7.7.7").passed, true);
-  assert.equal(call("7.7.7.7").passed, true);
-  const blocked = call("7.7.7.7");
+  assert.equal((await call("7.7.7.7")).passed, true);
+  assert.equal((await call("7.7.7.7")).passed, true);
+  const blocked = await call("7.7.7.7");
   assert.equal(blocked.passed, false);
   assert.equal(blocked.res.statusCode, 429);
   assert.ok(Number(blocked.res.headers["retry-after"]) >= 1);
-  assert.equal(call("6.6.6.6").passed, true);
-  t += 60_001;
-  assert.equal(call("7.7.7.7").passed, true);
+  assert.equal((await call("6.6.6.6")).passed, true);
+  t += 15 * 60 * 1000 + 1;
+  assert.equal((await call("7.7.7.7")).passed, true);
 });

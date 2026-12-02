@@ -7,7 +7,7 @@ import { config, validateRuntimeConfig } from "./src/config.js";
 
 validateRuntimeConfig();
 
-import { ensureTableExists } from "./src/pool.js";
+import { ensureTableExists, ensureRateLimitTableExists, pool, rateLimitPool, closeRateLimitPool } from "./src/pool.js";
 import { store } from "./src/configuredStore.js";
 
 import { persistenceMiddleware } from "./src/persistenceMiddleware.js";
@@ -27,6 +27,7 @@ export { store };
 
 if (config.storeDriver === "postgres") {
   await ensureTableExists();
+  await ensureRateLimitTableExists();
 }
 
 const app = express();
@@ -54,7 +55,14 @@ app.use(createCors({ allowedOrigins: ALLOWED_ORIGINS, isProduction: config.isPro
 
 // Rate limits for the unauthenticated endpoints. This MUST stay ahead of
 // persistenceMiddleware: that middleware takes the store lock for every write.
-app.use("/api", createPublicEndpointLimits());
+// SEC-RL-01 (approved 2 December 2026): pass the dedicated rateLimitPool only on PostgreSQL, so the
+// public-write budget groups are genuinely shared across every Fly machine querying the same database. On
+// the JSON driver (local dev, CI) no pool is passed and the limiter falls back to its in-memory,
+// single-process counters -- correct for a single process, unchanged in practice from before this change.
+// Corrective revision (2 December 2026): rateLimitPool is a SEPARATE, small pool, never the main `pool`
+// used for the JSON-blob store -- see pool.js and ORAC_SEC_RL01_CONCURRENCY_DECISION_RECORD_20261202.md for
+// why sharing one pool between the two let a rate-limit burst starve unrelated database access.
+app.use("/api", createPublicEndpointLimits({ pool: config.storeDriver === "postgres" ? rateLimitPool : undefined }));
 
 // Mutex lock middleware for API routes
 app.use("/api", persistenceMiddleware(store));
@@ -107,4 +115,21 @@ if (process.env.NODE_ENV !== "test") {
   const auditInterval = setInterval(runDailySystemAudit, TWENTY_FOUR_HOURS_MS);
   if (auditTimer.unref) auditTimer.unref();
   if (auditInterval.unref) auditInterval.unref();
+}
+
+// SEC-RL-01 corrective revision (2 December 2026): close both PostgreSQL pools cleanly on shutdown -- the
+// main pool and the dedicated rate-limit pool -- so neither is left holding open connections against the
+// database when the process exits. No shutdown handling existed for either pool before this change.
+if (process.env.NODE_ENV !== "test") {
+  const shutdown = async () => {
+    try {
+      await Promise.all([closeRateLimitPool(), pool.end()]);
+    } catch (err) {
+      console.error("Database pool shutdown failed:", err.message);
+    } finally {
+      process.exit(0);
+    }
+  };
+  process.once("SIGTERM", shutdown);
+  process.once("SIGINT", shutdown);
 }

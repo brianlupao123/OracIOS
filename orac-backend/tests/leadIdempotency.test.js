@@ -532,7 +532,9 @@ test("rate limiting stays ahead of the store lock and a replay still counts agai
     let reads = 0;
     const spy = Object.create(t.store);
     spy.read = function read(options) { reads += 1; return t.store.read(options); };
-    const limiter = createPublicEndpointLimits({ env: { RATE_LIMIT_PUBLIC_WRITE_MAX: "2", RATE_LIMIT_WINDOW_MS: "900000" } });
+    // SEC-RL-01: groupLimits is test-only dependency injection; production always uses the approved,
+    // centralised RATE_LIMIT_GROUP_DEFAULTS (leads: 60/15min) -- no environment variable controls it.
+    const limiter = createPublicEndpointLimits({ env: {}, groupLimits: { leads: 2 } });
     await withServer(buildApp(spy, { limiter }), async (url) => {
       const key = randomUUID();
       assert.equal((await post(url, lead(), key)).status, 200);
@@ -550,7 +552,7 @@ test("rate limiting stays ahead of the store lock and a replay still counts agai
 test("server.js wires CORS, then the limiter, then the persistence lock", () => {
   const src = readFileSync(new URL("../server.js", import.meta.url), "utf8").replace(/\r/g, "");
   const cors = src.indexOf("createCors(");
-  const limits = src.indexOf('app.use("/api", createPublicEndpointLimits())');
+  const limits = src.indexOf('app.use("/api", createPublicEndpointLimits(');
   const persist = src.indexOf('app.use("/api", persistenceMiddleware(store))');
   assert.ok(cors > 0 && limits > cors && persist > limits);
   assert.equal(src.includes("Access-Control-Allow-Headers"), false, "the policy lives only in middleware/cors.js");

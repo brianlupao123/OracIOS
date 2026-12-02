@@ -1,5 +1,7 @@
 import jwt from "jsonwebtoken";
 import { config } from "../config.js";
+import { hitRateLimitCounter, RATE_LIMIT_QUERY_TIMEOUT_MS } from "../pool.js";
+import { hashLimiterIp } from "../rateLimitSecret.js";
 
 // In-memory, per-process rate limiting for the unauthenticated API surface.
 //
@@ -11,6 +13,11 @@ import { config } from "../config.js";
 //
 // LIMITS OF THIS DESIGN (owner decisions - see OWNER_DECISION_LOG in the packet):
 //  * State is per process. With N running instances the effective limit is N x.
+//    SEC-RL-01 (approved 2 December 2026): this limitation is now closed for the
+//    PUBLIC_WRITE_ROUTES groups below via a PostgreSQL-backed shared counter
+//    (see createPublicEndpointLimits's `pool` option) -- it still applies to the
+//    login and protected-write counters further down, which remain in-memory
+//    and out of scope for this change.
 //  * req.ip is the proxy address unless TRUST_PROXY_HOPS is configured, in which
 //    case the per-IP keys below degrade to one shared bucket. That is safe (it
 //    only ever limits more) but coarse until the proxy topology is confirmed.
@@ -34,6 +41,10 @@ export function readLimitConfig(env = process.env) {
     apiWritesPerIp: positiveInt(env.RATE_LIMIT_API_WRITE_MAX, 300),
     loginFailuresPerEmail: positiveInt(env.RATE_LIMIT_LOGIN_FAILURES_MAX, 10),
     loginAttemptsPerIp: positiveInt(env.RATE_LIMIT_LOGIN_ATTEMPTS_MAX, 300),
+    // Retained for backward compatibility; no longer consulted by the
+    // PUBLIC_WRITE_ROUTES per-group check, which uses RATE_LIMIT_GROUP_DEFAULTS
+    // instead (SEC-RL-01, approved 2 December 2026 -- "no combined public-write
+    // budget" and "centralised as clearly named configuration constants").
     publicWritesPerIp: positiveInt(env.RATE_LIMIT_PUBLIC_WRITE_MAX, 30),
     publicWritesPerEmail: positiveInt(env.RATE_LIMIT_PUBLIC_EMAIL_MAX, 5)
   };
@@ -102,6 +113,14 @@ function tooMany(res, resetAt, now) {
   return res.status(429).json({ success: false, message: "Too many requests. Please try again later." });
 }
 
+// SEC-RL-01: the limiter's own failure (a shared-store timeout/error), not a caller exceeding a threshold.
+// Fails closed for every group (approved 2 December 2026): one generic, identical body regardless of which
+// route/group/account/badge/challenge was involved, never disclosing route state, limiter state, account
+// existence, badge/challenge existence, or any secret.
+function tempUnavailable(res) {
+  return res.status(503).json({ success: false, message: "Service temporarily unavailable. Please try again shortly." });
+}
+
 export function normalizedEmail(req) {
   const raw = req.body && typeof req.body === "object" ? req.body.email : "";
   return typeof raw === "string" ? raw.trim().toLowerCase().slice(0, 254) : "";
@@ -134,16 +153,104 @@ const PER_EMAIL_ROUTES = new Set([
   "POST /access-requests"
 ]);
 
+// SEC-RL-01 (approved 2 December 2026): every PUBLIC_WRITE_ROUTES entry assigned to exactly one budget
+// group -- no combined public-write budget. A regression test asserts this mapping's keys equal
+// PUBLIC_WRITE_ROUTES exactly, so a future new public route cannot silently go unassigned.
+export const RATE_LIMIT_BUDGET_GROUPS = Object.freeze({
+  "POST /attendance/pin-enrolment/redeem": "pin-enrolment-redeem",
+  "POST /auth/request-password-reset": "password-reset",
+  "POST /auth/reset-password": "password-reset",
+  "POST /auth/totp/verify": "totp",
+  "POST /auth/totp/enrollment/start": "totp",
+  "POST /auth/totp/enrollment/confirm": "totp",
+  "POST /access-requests": "access-requests",
+  "POST /auth/google": "identity-sso",
+  "POST /public/google-profile": "identity-sso",
+  "POST /public/feedback": "public-feedback",
+  "POST /public/enquiries": "public-feedback",
+  "POST /leads": "leads"
+});
+
+// Approved initial per-group budgets (SEC-RL-01, 2 December 2026) -- internal safety defaults only, never
+// exposed in a public response, reviewed after staging load evidence. Deliberately NOT per-technician (the
+// per-technician dimension originally proposed was explicitly rejected: it creates an avoidable, targeted
+// denial-of-service path for a worker whose technician id is known). PIN redemption's actual security rests
+// on its 256-bit one-time code and HMAC-signed badge, not on this limiter -- this is defense-in-depth.
+export const RATE_LIMIT_GROUP_DEFAULTS = Object.freeze({
+  "pin-enrolment-redeem": 30,
+  "password-reset": 10,
+  "totp": 10,
+  "access-requests": 30,
+  "identity-sso": 30,
+  "public-feedback": 60,
+  "leads": 60
+});
+
+// RATE_LIMIT_QUERY_TIMEOUT_MS is imported from pool.js, which now also enforces it server-side (statement_timeout
+// and lock_timeout on the dedicated rateLimitPool) -- this file's own use of it below (the Promise.race in
+// hitRateLimitCounter) is a second, independent backstop, not the sole mechanism. See pool.js and
+// ORAC_SEC_RL01_CONCURRENCY_DECISION_RECORD_20261202.md.
+
+// Never store a raw IP. HMAC-SHA256 under a secret dedicated to this purpose -- never JWT_SECRET, the
+// attendance secret, or the badge secret (key separation). See rateLimitSecret.js for the fallback/fail-
+// closed policy: a fixed local value in development/test, a hard failure (both here and, earlier, at
+// server start-up via validateRateLimitSecretRuntime()) if RATE_LIMIT_HASH_SECRET is unset in production.
+
 // Mount with app.use("/api", ...) AFTER express.json() and BEFORE persistenceMiddleware.
-export function createPublicEndpointLimits({ env = process.env, now = Date.now } = {}) {
+//
+// `pool` (optional): a pg-Pool-shaped object (anything with an async `.query(sql, params)`), used to make
+// the PUBLIC_WRITE_ROUTES per-group counters genuinely shared across every machine querying the same
+// database -- the fix SEC-RL-01 is about. When omitted (every existing caller that does not pass it, and
+// every environment without a real PostgreSQL connection), the group counters fall back to a correct,
+// single-process WindowCounter per group -- exactly as correct as the counter this replaces for a single
+// process, just not distributed. Production (server.js) passes the real pool only when STORE_DRIVER is
+// postgres. `groupLimits` (optional): overrides RATE_LIMIT_GROUP_DEFAULTS for a specific call -- test-only
+// dependency injection, never an environment variable, so the approved numbers stay the single source of
+// truth in production.
+export function createPublicEndpointLimits({ env = process.env, now = Date.now, pool, groupLimits } = {}) {
   const cfg = readLimitConfig(env);
-  const ipWrites = new WindowCounter({ windowMs: cfg.windowMs, now });
   const emailWrites = new WindowCounter({ windowMs: cfg.windowMs, now });
   const loginAttemptsByIp = new WindowCounter({ windowMs: cfg.windowMs, now });
   const loginFailuresByEmail = new WindowCounter({ windowMs: cfg.windowMs, now });
   const apiWritesByIp = new WindowCounter({ windowMs: cfg.windowMs, now });
+  const limits = { ...RATE_LIMIT_GROUP_DEFAULTS, ...(groupLimits || {}) };
 
-  const middleware = (req, res, next) => {
+  // In-memory fallback counters, one per budget group, used only when no `pool` is supplied.
+  const fallbackCountersByGroup = Object.create(null);
+  for (const group of new Set(Object.values(RATE_LIMIT_BUDGET_GROUPS))) {
+    fallbackCountersByGroup[group] = new WindowCounter({ windowMs: cfg.windowMs, now });
+  }
+
+  // Returns true if the request may proceed; otherwise it has already sent a response (429 or 503).
+  async function checkGroupBudget(req, res, route) {
+    const group = RATE_LIMIT_BUDGET_GROUPS[route];
+    if (!group) return true; // not a grouped route; should not happen while the regression test holds
+    const ip = req.ip || "unknown-ip";
+    const limiterKey = hashLimiterIp(ip, env);
+    const limit = limits[group];
+    const windowStart = Math.floor(now() / cfg.windowMs) * cfg.windowMs;
+
+    if (pool) {
+      try {
+        const count = await hitRateLimitCounter({
+          pool, budgetGroup: group, limiterKey, windowStart, timeoutMs: RATE_LIMIT_QUERY_TIMEOUT_MS
+        });
+        if (count > limit) { tooMany(res, windowStart + cfg.windowMs, now); return false; }
+        return true;
+      } catch {
+        // SEC-RL-01: fail closed for every group -- the shared limiter being unreachable is not a
+        // green light. Generic response, identical regardless of group; see tempUnavailable().
+        tempUnavailable(res);
+        return false;
+      }
+    }
+
+    const entry = fallbackCountersByGroup[group].hit(limiterKey);
+    if (entry.count > limit) { tooMany(res, entry.resetAt, now); return false; }
+    return true;
+  }
+
+  const middleware = async (req, res, next) => {
     const route = `${req.method} ${req.path}`;
     const ip = req.ip || "unknown-ip";
     const isWrite = !["GET", "HEAD", "OPTIONS"].includes(req.method);
@@ -190,8 +297,8 @@ export function createPublicEndpointLimits({ env = process.env, now = Date.now }
     }
 
     if (PUBLIC_WRITE_ROUTES.includes(route)) {
-      const perIp = ipWrites.hit(ip);
-      if (perIp.count > cfg.publicWritesPerIp) return tooMany(res, perIp.resetAt, now);
+      const ok = await checkGroupBudget(req, res, route);
+      if (!ok) return; // response already sent (429 or 503)
       if (PER_EMAIL_ROUTES.has(route)) {
         const email = normalizedEmail(req);
         if (email) {

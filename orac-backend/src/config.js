@@ -4,6 +4,7 @@ import { fileURLToPath } from "node:url";
 import { validateTotpRuntime } from "./totpPolicy.js";
 import { getBusinessTimezone } from "./businessTimezone.js";
 import { validateAttendanceRuntime } from "./attendance/secret.js";
+import { validateRateLimitSecretRuntime } from "./rateLimitSecret.js";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const projectRoot = join(__dirname, "..");
@@ -79,6 +80,10 @@ export function validateRuntimeConfig() {
     if (process.env.RATE_LIMIT_DISABLED === "true") {
       throw new Error("RATE_LIMIT_DISABLED=true is not permitted in production.");
     }
+    // SEC-RL-01 (corrective revision, 2 December 2026): fail closed at start-up, not at first request,
+    // if the distributed rate limiter's dedicated secret is missing, blank, too weak, or reused from
+    // another secret. Staging shares this check because it also runs with NODE_ENV=production.
+    validateRateLimitSecretRuntime(process.env);
   }
 
   if (config.storeDriver !== "json" && config.storeDriver !== "postgres") {
