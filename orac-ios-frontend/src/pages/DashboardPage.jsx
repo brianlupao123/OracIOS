@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from "react";
 import { useNavigate } from "react-router-dom";
-import { summary, collections, quotes as quotesApi } from "../api/client.js";
+import { artisans, fleet, hse, procurement, summary, collections, quotes as quotesApi } from "../api/client.js";
 import IconStatCard from "../components/IconStatCard.jsx";
 import StatusBadge from "../components/StatusBadge.jsx";
 import DataTable from "../components/DataTable.jsx";
@@ -13,6 +13,7 @@ import Button from "../components/ui/Button.jsx";
 import QuickActionsBar from "../components/QuickActionsBar.jsx";
 import { canAccessRoute } from "../accessPolicy.js";
 import { formatMoney } from "../lib/format.js";
+import { loadSpecialistDashboardMetrics } from "../lib/specialistDashboardMetrics.js";
 
 /**
  * Role-aware operational dashboard.
@@ -36,12 +37,20 @@ const ROLE_GREETING = {
 };
 
 const QUOTE_DASHBOARD_ROLES = ["Admin", "Management", "Sales", "Finance", "Operations", "Client Viewer"];
-const OPERATIONAL_DASHBOARD_ROLES = ["Admin", "Management", "Operations", "Supervisor", "Technician", "Fleet & Facilities", "HSE & Quality"];
+// Match the dashboard's field-data audiences. Fleet and HSE use their own summaries.
+const OPERATIONAL_DASHBOARD_ROLES = ["Admin", "Management", "Operations", "Supervisor", "Technician"];
 const FIELD_DASHBOARD_ROLES = ["Supervisor", "Technician"];
+const SPECIALIST_SUMMARY_READERS = {
+  "/procurement": () => procurement.getSummary(),
+  "/fleet": () => fleet.getSummary(),
+  "/hse": () => hse.getSummary(),
+  "/artisans": () => artisans.getSummary()
+};
 
 export default function DashboardPage({ user }) {
   const navigate = useNavigate();
   const [stats, setStats] = useState(null);
+  const [specialistStats, setSpecialistStats] = useState(null);
   const [quotes, setQuotes] = useState([]);
   const [dispatches, setDispatches] = useState([]);
   const [siteNames, setSiteNames] = useState({});
@@ -103,6 +112,13 @@ export default function DashboardPage({ user }) {
     loads.push(canLoadOperationalData ? collections.list("mine_sites").catch(() => null) : Promise.resolve(null));
     loads.push(canLoadOperationalData ? collections.list("equipment_tags").catch(() => null) : Promise.resolve(null));
     loads.push(canLoadOperationalData ? collections.list("users").catch(() => null) : Promise.resolve(null));
+    loadSpecialistDashboardMetrics(
+      user.role,
+      (path) => canAccessRoute(user.role, path),
+      SPECIALIST_SUMMARY_READERS
+    ).then((metrics) => {
+      if (!cancelled) setSpecialistStats({ userId: user.id, role: user.role, metrics });
+    });
 
     Promise.all(loads)
       .then(([s, q, d, w, ar, sites, equipmentTags, allUsers]) => {
@@ -140,7 +156,7 @@ export default function DashboardPage({ user }) {
     return () => {
       cancelled = true;
     };
-  }, [user.role]);
+  }, [user.id, user.role]);
 
   if (error) {
     return (
@@ -307,26 +323,39 @@ export default function DashboardPage({ user }) {
     );
   }
 
+  const specialistMetricsReady = specialistStats?.userId === user.id && specialistStats?.role === user.role;
+  const {
+    pendingRequisitions,
+    fleetVehicles,
+    passedPpeInspections,
+    openIncidents,
+    qualifications,
+    expiringQualifications
+  } = specialistMetricsReady ? specialistStats.metrics : {};
+  const specialistValue = (count) => count ?? (specialistMetricsReady ? "Unavailable" : "Loading…");
+  const openSpecialistPage = (path) =>
+    canAccessRoute(user.role, path) ? () => navigate(path) : undefined;
+
   // Procurement & Stores: PRs & Inventory
   if (user.role === "Procurement & Stores") {
     roleCards.push(
       <IconStatCard
         key="procurement_prs"
         label="Pending Requisitions"
-        value={stats?.pending_prs ?? 0}
+        value={specialistValue(pendingRequisitions)}
         iconPath={ICONS.clipboard}
-        tone={(stats?.pending_prs || 0) > 0 ? "amber" : "neutral"}
+        tone={pendingRequisitions > 0 ? "amber" : "neutral"}
         subtitle="Purchase requisitions awaiting action"
-        onClick={() => navigate("/procurement")}
+        onClick={openSpecialistPage("/procurement")}
       />,
       <IconStatCard
         key="inventory_stock"
         label="Inventory Ledger"
-        value={stats?.low_stock_items ?? 0}
+        value="View stock"
         iconPath={ICONS.clipboard}
-        tone={(stats?.low_stock_items || 0) > 0 ? "amber" : "green"}
+        tone="neutral"
         subtitle="Stores & stock items"
-        onClick={() => navigate("/inventory")}
+        onClick={openSpecialistPage("/inventory")}
       />
     );
   }
@@ -337,20 +366,20 @@ export default function DashboardPage({ user }) {
       <IconStatCard
         key="fleet_vehicles"
         label="Fleet Vehicles"
-        value={stats?.total_vehicles ?? 0}
+        value={specialistValue(fleetVehicles)}
         iconPath={ICONS.truck}
-        tone="blue"
-        subtitle="Active fleet tracking"
-        onClick={() => navigate("/fleet")}
+        tone={fleetVehicles === undefined ? "neutral" : "blue"}
+        subtitle="Vehicles in the fleet register"
+        onClick={openSpecialistPage("/fleet")}
       />,
       <IconStatCard
         key="fleet_compliance"
         label="Compliance Alerts"
-        value={stats?.compliance_warnings ?? 0}
+        value="Unavailable"
         iconPath={ICONS.warning}
-        tone={(stats?.compliance_warnings || 0) > 0 ? "amber" : "green"}
+        tone="neutral"
         subtitle="VID, Insurance & roadworthiness"
-        onClick={() => navigate("/fleet")}
+        onClick={openSpecialistPage("/fleet")}
       />
     );
   }
@@ -360,21 +389,21 @@ export default function DashboardPage({ user }) {
     roleCards.push(
       <IconStatCard
         key="hse_ppe"
-        label="Pre-Dispatch PPE"
-        value={stats?.passed_ppe_inspections ?? 0}
+        label="Passed PPE Inspections"
+        value={specialistValue(passedPpeInspections)}
         iconPath={ICONS.clipboard}
-        tone="green"
+        tone={passedPpeInspections === undefined ? "neutral" : "green"}
         subtitle="Safety clearance inspections"
-        onClick={() => navigate("/hse")}
+        onClick={openSpecialistPage("/hse")}
       />,
       <IconStatCard
         key="hse_incidents"
         label="Open Incidents"
-        value={stats?.open_incidents ?? 0}
+        value={specialistValue(openIncidents)}
         iconPath={ICONS.warning}
-        tone={(stats?.open_incidents || 0) > 0 ? "red" : "green"}
-        subtitle="Active safety reports & hazards"
-        onClick={() => navigate("/hse")}
+        tone={openIncidents > 0 ? "red" : "neutral"}
+        subtitle="Safety incident reports with Open status"
+        onClick={openSpecialistPage("/hse")}
       />
     );
   }
@@ -385,20 +414,20 @@ export default function DashboardPage({ user }) {
       <IconStatCard
         key="artisan_certifications"
         label="Artisan Vault"
-        value={stats?.total_qualifications ?? 0}
+        value={specialistValue(qualifications)}
         iconPath={ICONS.users}
-        tone="blue"
+        tone={qualifications === undefined ? "neutral" : "blue"}
         subtitle="Trade cards & qualifications"
-        onClick={() => navigate("/artisans")}
+        onClick={openSpecialistPage("/artisans")}
       />,
       <IconStatCard
         key="artisan_expiries"
-        label="Expiring Certs"
-        value={stats?.expiring_qualifications ?? 0}
+        label="Expiring Qualifications"
+        value={specialistValue(expiringQualifications)}
         iconPath={ICONS.clock}
-        tone={(stats?.expiring_qualifications || 0) > 0 ? "amber" : "green"}
+        tone={expiringQualifications > 0 ? "amber" : "neutral"}
         subtitle="Requiring renewal within 30 days"
-        onClick={() => navigate("/artisans")}
+        onClick={openSpecialistPage("/artisans")}
       />
     );
   }
