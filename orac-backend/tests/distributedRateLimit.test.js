@@ -1,27 +1,71 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { hitRateLimitCounter } from "../src/pool.js";
+import { hitRateLimitCounter, sweepExpiredRateLimitCounters } from "../src/pool.js";
 import { createPublicEndpointLimits, RATE_LIMIT_BUDGET_GROUPS, RATE_LIMIT_GROUP_DEFAULTS } from "../src/middleware/rateLimit.js";
 import { makeReq, makeRes, run } from "./_http.js";
 
 // SEC-RL-01 (approved 2 December 2026). Pure-logic and fake-pool tests only -- no real database needed;
 // the real-PostgreSQL multi-instance proof lives in distributedRateLimitRealPostgres.test.js (opt-in).
 
-// A minimal in-memory stand-in for a pg.Pool, implementing only the one query shape
-// hitRateLimitCounter() issues -- enough to prove the atomic-increment contract without a real database.
-function makeFakePool({ delayMs = 0, rejectWith } = {}) {
+// A minimal in-memory stand-in for a pg.Pool, implementing the .connect()-based contract
+// withBoundedTransaction() (src/pool.js) actually uses as of the corrective revision: checkout a client,
+// BEGIN, two SET LOCAL statements, the real work query, COMMIT (or ROLLBACK on failure), release. Only the
+// "real work" query (the counter upsert, or the cleanup sweep's DELETE) is tracked in `calls` and can be
+// delayed/made to reject -- BEGIN/SET LOCAL always succeed instantly, matching every existing assertion
+// here, which only ever examined the real query. COMMIT and ROLLBACK can each be made to reject
+// independently, and every checkout's eventual release() (clean or poisoned) is recorded in `releases`,
+// so the corrective revision's own connection-safety guarantees (always released exactly once, poisoned
+// only when rollback itself fails) can be asserted directly.
+function makeFakePool({
+  delayMs = 0,
+  rejectWith,
+  connectDelayMs = 0,
+  connectRejectWith,
+  commitRejectWith,
+  rollbackRejectWith
+} = {}) {
   const rows = new Map(); // "group|key|window" -> count
+  const calls = [];
+  const releases = [];
+  let connectCount = 0;
   return {
-    calls: [],
-    async query(sql, params) {
-      if (rejectWith) throw rejectWith;
-      if (delayMs) await new Promise((r) => setTimeout(r, delayMs));
-      const [budgetGroup, limiterKey, windowStart] = params;
-      const key = `${budgetGroup}|${limiterKey}|${windowStart}`;
-      const count = (rows.get(key) || 0) + 1;
-      rows.set(key, count);
-      this.calls.push({ sql, params });
-      return { rows: [{ count }] };
+    calls,
+    releases,
+    get connectCount() { return connectCount; },
+    async connect() {
+      if (connectDelayMs) await new Promise((r) => setTimeout(r, connectDelayMs));
+      if (connectRejectWith) throw connectRejectWith;
+      connectCount++;
+      return {
+        async query(sql, params) {
+          const trimmed = sql.trim().toUpperCase();
+          if (trimmed === "BEGIN" || trimmed.startsWith("SET LOCAL")) return { rows: [] };
+          if (trimmed === "COMMIT") {
+            if (commitRejectWith) throw commitRejectWith;
+            return { rows: [] };
+          }
+          if (trimmed === "ROLLBACK") {
+            if (rollbackRejectWith) throw rollbackRejectWith;
+            return { rows: [] };
+          }
+          // The real work query: the counter upsert, or the cleanup sweep's DELETE.
+          if (rejectWith) throw rejectWith;
+          if (delayMs) await new Promise((r) => setTimeout(r, delayMs));
+          if (trimmed.startsWith("DELETE")) {
+            calls.push({ sql, params });
+            return { rows: [], rowCount: 0 };
+          }
+          const [budgetGroup, limiterKey, windowStart] = params;
+          const key = `${budgetGroup}|${limiterKey}|${windowStart}`;
+          const count = (rows.get(key) || 0) + 1;
+          rows.set(key, count);
+          calls.push({ sql, params });
+          return { rows: [{ count }] };
+        },
+        release(poison) {
+          releases.push({ poison: !!poison });
+        }
+      };
     }
   };
 }
@@ -140,6 +184,97 @@ test("SEC-RL-01 corrective revision: raw IP, badge token, challenge, and PIN nev
       assert.equal(serialized.includes(secret), false, `"${secret}" must never reach the limiter's storage parameters`);
     }
   }
+});
+
+// ---- SEC-RL-01 corrective revision: connection-safety regression coverage for the per-call
+// BEGIN/SET LOCAL/.../COMMIT transaction withBoundedTransaction() now manages. ----
+
+test("checkout expiry: a pool.connect() rejection propagates and nothing is checked out to leak", async () => {
+  const pool = makeFakePool({ connectRejectWith: new Error("timeout exceeded when trying to connect") });
+  await assert.rejects(
+    hitRateLimitCounter({ pool, budgetGroup: "leads", limiterKey: "k", windowStart: 1000 }),
+    /timeout exceeded when trying to connect/
+  );
+  assert.equal(pool.releases.length, 0, "nothing was ever checked out, so there is nothing to release");
+});
+
+test("late checkout: a connect() that resolves after the caller's own race has already timed out still runs to completion and releases its client -- never leaks a checked-out connection", async () => {
+  const pool = makeFakePool({ connectDelayMs: 100 });
+  await assert.rejects(
+    hitRateLimitCounter({ pool, budgetGroup: "leads", limiterKey: "late-checkout", windowStart: 1000, timeoutMs: 10 }),
+    /RATE_LIMIT_QUERY_TIMEOUT/,
+    "the caller's own race must time out well before the slow checkout resolves"
+  );
+  // The abandoned operation is still running in the background; give it room to finish on its own.
+  await new Promise((r) => setTimeout(r, 200));
+  assert.equal(pool.releases.length, 1, "the late-arriving client must still be released exactly once, even though nobody is still awaiting the call");
+  assert.equal(pool.releases[0].poison, false, "a normal completion after the fact releases cleanly");
+  assert.equal(pool.calls.length, 1, "the real query still ran to completion and committed once the connection was finally available");
+});
+
+test("SQL cancellation (a rejected real-work query) triggers a rollback and a clean release, not a poisoned one", async () => {
+  const pool = makeFakePool({ rejectWith: Object.assign(new Error("canceling statement due to lock timeout"), { code: "55P03" }) });
+  await assert.rejects(
+    hitRateLimitCounter({ pool, budgetGroup: "leads", limiterKey: "k", windowStart: 1000 }),
+    (err) => err.code === "55P03"
+  );
+  assert.equal(pool.releases.length, 1, "the client must be released exactly once");
+  assert.equal(pool.releases[0].poison, false, "a clean rollback after the cancellation means the connection is healthy and may be reused");
+});
+
+test("a commit failure is rolled back and the original commit error is what the caller sees, not a secondary rollback error", async () => {
+  const pool = makeFakePool({ commitRejectWith: new Error("could not commit: connection reset") });
+  await assert.rejects(
+    hitRateLimitCounter({ pool, budgetGroup: "leads", limiterKey: "k", windowStart: 1000 }),
+    /could not commit: connection reset/
+  );
+  assert.equal(pool.releases.length, 1);
+  assert.equal(pool.releases[0].poison, false, "rollback after a failed commit still succeeded here, so the connection is reusable");
+});
+
+test("a rollback failure (the connection itself is unhealthy) discards the client -- it is never returned to the pool for reuse", async () => {
+  const pool = makeFakePool({
+    rejectWith: Object.assign(new Error("canceling statement due to statement timeout"), { code: "57014" }),
+    rollbackRejectWith: new Error("server closed the connection unexpectedly")
+  });
+  await assert.rejects(
+    hitRateLimitCounter({ pool, budgetGroup: "leads", limiterKey: "k", windowStart: 1000 }),
+    (err) => err.code === "57014",
+    "the original cancellation is what the caller sees, never the rollback failure"
+  );
+  assert.equal(pool.releases.length, 1);
+  assert.equal(pool.releases[0].poison, true, "a connection that cannot even roll back must be discarded, not handed to the next caller");
+});
+
+test("every outcome -- success, a rejected query, a failed commit, or a failed rollback -- releases the checked-out client exactly once", async () => {
+  const scenarios = [
+    makeFakePool(),
+    makeFakePool({ rejectWith: new Error("ECONNRESET") }),
+    makeFakePool({ commitRejectWith: new Error("commit failed") }),
+    makeFakePool({ rejectWith: new Error("boom"), rollbackRejectWith: new Error("rollback failed too") })
+  ];
+  for (const pool of scenarios) {
+    await hitRateLimitCounter({ pool, budgetGroup: "leads", limiterKey: "k", windowStart: Date.now() }).catch(() => {});
+    assert.equal(pool.releases.length, 1, "exactly one release per hitRateLimitCounter call, regardless of outcome");
+  }
+});
+
+// ---- SEC-RL-01 corrective revision: the expiry cleanup job uses the same bounded transaction helper. ----
+
+test("sweepExpiredRateLimitCounters: runs inside the same bounded transaction helper and releases its client cleanly", async () => {
+  const pool = makeFakePool();
+  await sweepExpiredRateLimitCounters({ pool });
+  assert.equal(pool.calls.length, 1, "exactly one DELETE issued");
+  assert.match(pool.calls[0].sql, /DELETE FROM rate_limit_counters WHERE window_start < \$1/);
+  assert.equal(pool.releases.length, 1);
+  assert.equal(pool.releases[0].poison, false);
+});
+
+test("sweepExpiredRateLimitCounters: a cancelled sweep (bounded server-side execution) still rolls back and releases cleanly, and the error propagates for the caller to log", async () => {
+  const pool = makeFakePool({ rejectWith: Object.assign(new Error("canceling statement due to statement timeout"), { code: "57014" }) });
+  await assert.rejects(sweepExpiredRateLimitCounters({ pool }), (err) => err.code === "57014");
+  assert.equal(pool.releases.length, 1);
+  assert.equal(pool.releases[0].poison, false, "a clean rollback after a bounded cancellation leaves the connection reusable");
 });
 
 test("every budget group referenced by the middleware has an approved default, and the mapping is exhaustive", () => {

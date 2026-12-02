@@ -110,15 +110,13 @@ export async function ensureRateLimitTableExists() {
 // staging load evidence, the same as the approved per-group budgets.
 export const RATE_LIMIT_POOL_MAX_CONNECTIONS = 2;
 
-// The approved 500ms deadline (decision 7). Set as BOTH statement_timeout and lock_timeout -- sent as
-// PostgreSQL session start-up parameters (see pg's Client#getStartupConf), so the SERVER itself cancels a
-// query that exceeds either limit (SQLSTATE 55P03 lock_not_available / 57014 query_canceled) and releases
-// the connection back to this pool -- real server-side enforcement, confirmed against the installed pg
-// version by reading its source (pg/lib/client.js, pg/lib/connection-parameters.js), not merely abandoning
-// the JavaScript promise. lock_timeout specifically bounds how long a query may wait to acquire the row
-// lock (the dominant risk here); statement_timeout is a backstop covering the query's total execution time
-// for any other reason. hitRateLimitCounter()'s own Promise.race below is kept as a second, independent
-// backstop -- not the sole mechanism -- per the decision record's recommendation.
+// The approved 500ms deadline (decision 7). Originally set as both statement_timeout and lock_timeout
+// PostgreSQL session start-up parameters on the pool below. Kept here (harmless, and effective against a
+// direct, non-pooled connection) as defense in depth, but a disposable-Neon compatibility test (2 December
+// 2026) proved this specific delivery mechanism is NOT what actually protects a pooled endpoint: Neon's
+// pooler silently drops start-up parameters, and the effective values read back as 0 (disabled). The
+// mechanism actually relied upon now is the transaction-local `SET LOCAL` in withBoundedTransaction()
+// below, independently proven (same compatibility tests) to survive the pooler.
 export const RATE_LIMIT_QUERY_TIMEOUT_MS = 500;
 
 export const rateLimitPool = process.env.DATABASE_URL
@@ -139,32 +137,92 @@ export async function closeRateLimitPool() {
   if (rateLimitPool) await rateLimitPool.end();
 }
 
+// SEC-RL-01 corrective revision (2 December 2026) -- the actual, Neon-pooler-proof enforcement mechanism.
+// Checks out ONE client, opens a transaction, sets statement_timeout and lock_timeout LOCAL to that
+// transaction only (never session-level, never via pool.on('connect') -- a failed transaction must not
+// leave an unexpected GUC behind on a connection the pool may hand to an unrelated caller next), runs
+// `work(client)`, and commits. The client is ALWAYS released exactly once, independently of whatever the
+// caller's own client-side race (in hitRateLimitCounter, below) is doing -- this function runs to
+// completion on its own even if the caller has already stopped waiting on it, so a "timed out" call can
+// never leak a checked-out client. On any failure after BEGIN (including a genuine SQL cancellation --
+// 55P03 lock_timeout or 57014 statement_timeout -- which aborts the transaction), ROLLBACK is attempted; if
+// that itself fails, the connection is treated as unhealthy and discarded (release(true)) rather than
+// returned to the pool for reuse. The original error (with its real SQLSTATE) is always rethrown, never
+// masked by a secondary rollback failure.
+async function withBoundedTransaction(targetPool, boundMs, work) {
+  const client = await targetPool.connect(); // checkout expiry/failure: nothing checked out, propagates as-is
+  let released = false;
+  const releaseOnce = (poison) => {
+    if (released) return;
+    released = true;
+    try { client.release(poison); } catch { /* releasing is best-effort; never let it mask the real error */ }
+  };
+  try {
+    await client.query("BEGIN");
+    await client.query(`SET LOCAL statement_timeout = '${boundMs}ms'`);
+    await client.query(`SET LOCAL lock_timeout = '${boundMs}ms'`);
+    const result = await work(client);
+    await client.query("COMMIT");
+    releaseOnce(false);
+    return result;
+  } catch (err) {
+    try {
+      await client.query("ROLLBACK");
+      releaseOnce(false);
+    } catch {
+      releaseOnce(true);
+    }
+    throw err;
+  }
+}
+
 // Atomic shared increment: INSERT ... ON CONFLICT ... DO UPDATE is row-level atomic in PostgreSQL, so two
 // concurrent callers against the same (budget_group, limiter_key, window_start) -- whether two requests on
 // one machine or two different Fly machines -- serialise correctly on that one row. No application-level
 // locking is needed for multi-machine correctness; it falls out of the database's own guarantee. Takes the
-// pool/client to query as an explicit parameter (never closes over a singleton) so the same function can be
-// exercised against the dedicated rateLimitPool in production, or against independent pools in tests.
+// pool to query as an explicit parameter (never closes over a singleton), and must be an object exposing
+// `.connect()` (a real pg.Pool, or anything duck-typed the same way) -- withBoundedTransaction() above
+// checks out its own client and manages its own transaction, so a bare `.query()`-only object is no longer
+// sufficient (a prior revision's contract; tests/distributedRateLimit.test.js's fake pool was updated to
+// match).
 export async function hitRateLimitCounter({ pool: targetPool, budgetGroup, limiterKey, windowStart, timeoutMs = RATE_LIMIT_QUERY_TIMEOUT_MS }) {
-  const queryPromise = targetPool.query(
-    `INSERT INTO rate_limit_counters (budget_group, limiter_key, window_start, count, updated_at)
-     VALUES ($1, $2, $3, 1, now())
-     ON CONFLICT (budget_group, limiter_key, window_start)
-     DO UPDATE SET count = rate_limit_counters.count + 1, updated_at = now()
-     RETURNING count`,
-    [budgetGroup, limiterKey, windowStart]
-  );
+  const operation = withBoundedTransaction(targetPool, RATE_LIMIT_QUERY_TIMEOUT_MS, async (client) => {
+    const result = await client.query(
+      `INSERT INTO rate_limit_counters (budget_group, limiter_key, window_start, count, updated_at)
+       VALUES ($1, $2, $3, 1, now())
+       ON CONFLICT (budget_group, limiter_key, window_start)
+       DO UPDATE SET count = rate_limit_counters.count + 1, updated_at = now()
+       RETURNING count`,
+      [budgetGroup, limiterKey, windowStart]
+    );
+    return result.rows[0].count;
+  });
+
   let timer;
   const timeoutPromise = new Promise((_resolve, reject) => {
     timer = setTimeout(() => reject(new Error("RATE_LIMIT_QUERY_TIMEOUT")), timeoutMs);
     timer.unref?.();
   });
   try {
-    const result = await Promise.race([queryPromise, timeoutPromise]);
-    return result.rows[0].count;
+    return await Promise.race([operation, timeoutPromise]);
   } finally {
     clearTimeout(timer);
   }
+}
+
+// Sweeps expired rate-limit windows so the table never grows unbounded, through the same bounded,
+// Neon-pooler-proof transaction helper as hitRateLimitCounter() -- this background job gets the identical
+// server-side execution bound (RATE_LIMIT_QUERY_TIMEOUT_MS) rather than running unbounded. A sweep that
+// exceeds it is cancelled and logged; the next scheduled sweep (10 minutes later) picks up where it left
+// off, since the DELETE's WHERE clause is itself idempotent.
+// Takes `pool` as an explicit, optional parameter (defaulting to the real singleton) so a test can
+// exercise it against an independent fake/real pool, the same convention as hitRateLimitCounter().
+export async function sweepExpiredRateLimitCounters({ pool: targetPool = rateLimitPool } = {}) {
+  const RATE_LIMIT_RETENTION_MS = 30 * 60 * 1000; // 2x the longest configured window (15 minutes)
+  const cutoff = Date.now() - RATE_LIMIT_RETENTION_MS;
+  return withBoundedTransaction(targetPool, RATE_LIMIT_QUERY_TIMEOUT_MS, (client) =>
+    client.query("DELETE FROM rate_limit_counters WHERE window_start < $1", [cutoff])
+  );
 }
 
 // Keep-alive ping to prevent Neon cold starts (scales to zero after 5 mins)
@@ -173,15 +231,12 @@ if (process.env.DATABASE_URL) {
     pool.query("SELECT 1").catch(err => console.error("Keep-alive ping failed:", err.message));
   }, 4.5 * 60 * 1000); // 4.5 minutes
 
-  // SEC-RL-01: sweep expired rate-limit windows so the table never grows unbounded. Retention is
-  // 2x the longest configured window (today's longest is 15 minutes, so 30 minutes), swept every 10
+  // SEC-RL-01: sweep expired rate-limit windows so the table never grows unbounded, swept every 10
   // minutes -- never on the request path, so this cannot add latency to any public write. Runs on the
-  // dedicated rateLimitPool, not the main pool: this is rate-limit work, and rateLimitPool exists
-  // whenever this guard is entered (both are gated on the same DATABASE_URL check).
-  const RATE_LIMIT_RETENTION_MS = 30 * 60 * 1000;
+  // dedicated rateLimitPool, not the main pool, through sweepExpiredRateLimitCounters()'s own bounded
+  // transaction (see its definition above) -- rateLimitPool exists whenever this guard is entered (both
+  // are gated on the same DATABASE_URL check).
   setInterval(() => {
-    const cutoff = Date.now() - RATE_LIMIT_RETENTION_MS;
-    rateLimitPool.query("DELETE FROM rate_limit_counters WHERE window_start < $1", [cutoff])
-      .catch((err) => console.error("Rate limit cleanup failed:", err.message));
+    sweepExpiredRateLimitCounters().catch((err) => console.error("Rate limit cleanup failed:", err.message));
   }, 10 * 60 * 1000);
 }
