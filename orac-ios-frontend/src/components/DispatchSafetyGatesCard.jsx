@@ -18,10 +18,10 @@ export default function DispatchSafetyGatesCard({ safetyGates }) {
       <div className="flex flex-wrap items-center justify-between gap-2 border-b border-orac-border pb-3">
         <div>
           <h2 id="safety-gates-title" className="text-base font-semibold text-orac-text-primary">
-            Mining Safety & Statutory Pre-Dispatch Compliance
+            Pre-dispatch safety checks
           </h2>
           <p className="mt-1 text-ux-secondary text-orac-text-secondary">
-            Statutory Zimbabwe mining tripwires enforced at dispatch gate (Controls S-10, S-11, S-12).
+            Review induction, PPE and vehicle records before dispatch. This card shows their recorded status.
           </p>
         </div>
       </div>
@@ -56,7 +56,7 @@ export default function DispatchSafetyGatesCard({ safetyGates }) {
         <div className="rounded-lg border border-orac-border bg-orac-surface-muted p-4">
           <div className="text-ux-caption font-semibold text-orac-text-secondary">S-11: PRE-DISPATCH PPE CHECK</div>
           <div className="mt-1 font-semibold text-ux-body text-orac-text-primary">
-            8-Point Statutory PPE Check
+            8-point PPE checklist
           </div>
           <div className="mt-2">
             {ppePassed ? (
@@ -85,7 +85,7 @@ export default function DispatchSafetyGatesCard({ safetyGates }) {
             )}
             {vidExpired && (
               <span className="inline-flex rounded-md border border-orac-danger-border bg-orac-danger-bg px-2.5 py-1 text-ux-caption font-semibold text-orac-danger-text">
-                ✗ VID Expired / Grounded
+                ✗ VID certificate expired
               </span>
             )}
             {!vidPassed && !vidExpired && (

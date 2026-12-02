@@ -3,6 +3,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { fileURLToPath } from "node:url";
 
 const src = (p) => readFileSync(new URL(`../src/${p}`, import.meta.url), "utf8");
 const KEYS = ["WORKFLOW_UI", "CLIENT_RETURN", "AUTHORITY", "BATCH_CONFIRM", "OPS_RESTRICT", "KIOSK_HIDDEN"].map((k) => `VITE_TIMESHEET_${k}`);
@@ -37,6 +39,26 @@ test("ops restrict and kiosk hide are independent switches", async () => {
   assert.equal(p.canAccessRoute(p.ROLES.OPERATIONS, "/kiosk"), false);
   assert.equal(p.canAccessRoute(p.ROLES.ADMIN, "/kiosk"), true);
   assert.equal(p.canAccessRoute(p.ROLES.OPERATIONS, "/worksheets"), true, "dispatch/field Timesheets stay with Operations");
+});
+
+test("portal sidebar lists Timesheet Workflow once for allowed roles only with the flag on", () => {
+  const script = `
+    import assert from "node:assert/strict";
+    import { sidebarGroups } from "./src/navModel.js";
+    import { ROLES } from "./src/accessPolicy.js";
+    for (const role of Object.values(ROLES)) {
+      const expected = process.env.VITE_TIMESHEET_WORKFLOW_UI === "enabled"
+        && ["Admin", "Sales", "Finance"].includes(role);
+      const links = sidebarGroups(role).flatMap((group) => group.items);
+      assert.equal(links.filter((link) => link.path === "/timesheet-workflow").length, Number(expected), role);
+    }
+  `;
+  for (const flag of ["disabled", "enabled"]) {
+    execFileSync(process.execPath, ["--input-type=module", "-e", script], {
+      cwd: fileURLToPath(new URL("..", import.meta.url)),
+      env: { ...process.env, VITE_TIMESHEET_WORKFLOW_UI: flag }
+    });
+  }
 });
 
 test("Client Viewer is displayed as Client; business labels appear only with the authority flag", async () => {

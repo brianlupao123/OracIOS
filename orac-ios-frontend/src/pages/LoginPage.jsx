@@ -1,4 +1,5 @@
 import React, { useState } from "react";
+import PasswordInput from "../components/ui/PasswordInput.jsx";
 import { Link, useNavigate } from "react-router-dom";
 import { auth } from "../api/client.js";
 import { totpEnrollmentUiEnabled } from "../totpFlags.js";
@@ -178,14 +179,13 @@ export default function LoginPage({ onLogin, sessionExpired = false }) {
                   <label htmlFor="login-password" className="mb-2 block text-ux-label font-semibold text-orac-text-primary">
                     Password
                   </label>
-                  <input
+                  <PasswordInput
                     id="login-password"
                     name="password"
-                    type="password"
                     value={password}
                     onChange={(e) => setPassword(e.target.value)}
                     placeholder="Enter your password"
-                    className="w-full min-h-[44px] rounded-lg border border-orac-border-strong bg-orac-canvas px-3.5 py-3 text-base text-orac-text-primary placeholder:text-orac-text-muted focus:border-orac-accent focus:outline-none focus:ring-4 focus:ring-orac-focus-ring/10 transition-all"
+                    showCapsLockHint
                     required
                     autoComplete="current-password"
                     disabled={busy}
@@ -198,11 +198,7 @@ export default function LoginPage({ onLogin, sessionExpired = false }) {
                   </div>
                 )}
 
-                <div className="flex items-center justify-between text-ux-secondary">
-                  <label className="flex items-center gap-2 cursor-pointer select-none">
-                    <input type="checkbox" className="rounded border-orac-border-strong text-orac-accent focus:ring-orac-accent/20" />
-                    <span className="text-orac-text-secondary">Remember me</span>
-                  </label>
+                <div className="text-right text-ux-secondary">
                   <Link to="/forgot-password" className="font-semibold text-orac-accent hover:underline transition-colors">
                     Forgot password?
                   </Link>

@@ -74,6 +74,19 @@ test("api client exports all required fleet and hse methods", () => {
   assert.equal(typeof hse.getSummary, "function");
 });
 
+test("HSE incident severity options match the backend incident schema", () => {
+  const page = readFileSync(new URL("../src/pages/HseCompliancePage.jsx", import.meta.url), "utf8");
+  const schemas = readFileSync(new URL("../../orac-backend/src/schemas.js", import.meta.url), "utf8");
+  const options = page.match(/<select\s+id="hse-incident-severity"[^]*?<\/select>/)?.[0];
+  const severityEnum = schemas.match(/CreateIncidentReportSchema = z\.object\(\{[^]*?severity: z\.enum\((\[[^\]]*\])\)/)?.[1];
+  assert.ok(options, "Incident severity select must exist");
+  assert.ok(severityEnum, "Backend incident severity enum must exist");
+  assert.deepEqual(
+    Array.from(options.matchAll(/<option value="([^"]+)"/g), (match) => match[1]).sort(),
+    JSON.parse(severityEnum).sort()
+  );
+});
+
 test("FleetManagementPage and HseCompliancePage source code adhere to ORAC tripwires and UX rules", () => {
   const fleetSrc = readFileSync(new URL("../src/pages/FleetManagementPage.jsx", import.meta.url), "utf8");
   const hseSrc = readFileSync(new URL("../src/pages/HseCompliancePage.jsx", import.meta.url), "utf8");

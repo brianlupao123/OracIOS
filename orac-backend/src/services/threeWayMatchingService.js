@@ -110,7 +110,7 @@ export function verifyThreeWayMatch({ supplierPo, grn, supplierInvoice, toleranc
     }
   }
 
-  const invoiceReportedTotal = Number(supplierInvoice.total_amount) || invoiceSubtotal;
+  const invoiceReportedTotal = Number(supplierInvoice.total_amount ?? invoiceSubtotal);
   const varianceAmount = Math.abs(invoiceReportedTotal - invoiceSubtotal);
   if (varianceAmount > 0.05) {
     discrepancies.push(`Invoice arithmetic mismatch: Sum of lines ($${invoiceSubtotal.toFixed(2)}) does not match declared invoice total ($${invoiceReportedTotal.toFixed(2)})`);

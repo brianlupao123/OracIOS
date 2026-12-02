@@ -190,7 +190,7 @@ export default function HseCompliancePage({ user }) {
     <div className="space-y-6 p-6">
       <PageHeaderBanner
         title="HSE Compliance & Safety Gate Subsystem"
-        subtitle="Manage mining safety standards, 8-point pre-dispatch PPE inspection gates (Sensitive Control S-11), daily toolbox talks, and incident reports for zero-harm mining compliance."
+        subtitle="Record pre-dispatch PPE checks (S-11), daily toolbox talks and incidents."
       />
 
       {error && <ErrorBanner message={error} />}
@@ -214,7 +214,7 @@ export default function HseCompliancePage({ user }) {
               <div className="mt-2 text-2xl font-bold text-emerald-700 dark:text-emerald-300">{summary?.passed_ppe_inspections || 0}</div>
             </div>
             <div className="p-4 rounded-lg border border-gray-200 dark:border-gray-800 bg-white dark:bg-gray-900">
-              <div className="text-sm font-medium text-red-600 dark:text-red-400">Blocked Gates (S-11)</div>
+              <div className="text-sm font-medium text-red-600 dark:text-red-400">Failed PPE inspections (S-11)</div>
               <div className="mt-2 text-2xl font-bold text-red-700 dark:text-red-300">{summary?.blocked_ppe_inspections || 0}</div>
             </div>
             <div className="p-4 rounded-lg border border-gray-200 dark:border-gray-800 bg-white dark:bg-gray-900">
@@ -232,11 +232,10 @@ export default function HseCompliancePage({ user }) {
           </div>
 
           <div className="p-6 rounded-lg border border-gray-200 dark:border-gray-800 bg-white dark:bg-gray-900">
-            <SectionTitle title="Sensitive Control S-11: Mandatory Mining Site Safety Gates" />
+            <SectionTitle title="Sensitive Control S-11: Pre-dispatch PPE checks" />
             <p className="mt-2 text-sm text-gray-600 dark:text-gray-300">
-              Heavy industrial maintenance operations at <strong>Zimplats</strong>, <strong>Unki</strong>, and <strong>Mimosa</strong> enforce a strict Zero-Harm policy.
-              Before any field technician or rubber liner can be dispatched to an operational plant, all 8 specialized PPE checkpoints must be validated and certified.
-              Any failed item instantly locks dispatch authorization, preventing uncertified personnel from entering high-hazard zones.
+              Check all eight PPE items before field work and resolve any failed item with the supervisor.
+              The checklist records inspection results for review.
             </p>
           </div>
         </div>
@@ -471,7 +470,7 @@ export default function HseCompliancePage({ user }) {
 
             {!allPpeChecked && (
               <div className="p-3 rounded bg-red-50 dark:bg-red-950 border border-red-300 dark:border-red-800 text-red-800 dark:text-red-200 text-sm">
-                Sensitive Control S-11 Active: If any check is missing, backend blocks dispatch with PPE_INSPECTION_FAILED.
+                All eight items must pass for this inspection to pass. Resolve any failed item with the supervisor.
               </div>
             )}
 
@@ -614,17 +613,17 @@ export default function HseCompliancePage({ user }) {
                 />
               </div>
               <div>
-                <label className="block text-sm font-medium text-gray-700 dark:text-gray-300">Severity</label>
+                <label htmlFor="hse-incident-severity" className="block text-sm font-medium text-gray-700 dark:text-gray-300">Severity</label>
                 <select
+                  id="hse-incident-severity"
                   value={incidentForm.severity}
                   onChange={(e) => setIncidentForm({ ...incidentForm, severity: e.target.value })}
                   className="mt-1 block w-full rounded-md border border-gray-300 dark:border-gray-700 bg-white dark:bg-gray-800 px-3 py-2 text-sm text-gray-900 dark:text-white"
                 >
-                  <option value="NEAR_MISS">NEAR_MISS</option>
-                  <option value="FIRST_AID">FIRST_AID</option>
-                  <option value="MEDICAL_TREATMENT">MEDICAL_TREATMENT</option>
-                  <option value="LOST_TIME_INJURY">LOST_TIME_INJURY</option>
-                  <option value="FATALITY">FATALITY</option>
+                  <option value="NEAR_MISS">Near miss</option>
+                  <option value="FIRST_AID">First aid</option>
+                  <option value="LOST_TIME_INJURY">Lost-time injury</option>
+                  <option value="FATALITY">Fatality</option>
                 </select>
               </div>
             </div>

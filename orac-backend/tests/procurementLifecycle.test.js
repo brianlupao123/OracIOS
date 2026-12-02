@@ -219,6 +219,38 @@ test("procurement lifecycle: PR creation -> Approval -> PO Issuance -> GRN Recei
   assert.equal(match.can_proceed_to_payment, true);
   assert.equal(match.match_status, "MATCH_PASSED");
   assert.equal(match.discrepancies.length, 0);
+
+  const enteredInvoice = {
+    invoice_number: "INV-FIXTURE-CHANGED",
+    total_amount: 0,
+    items: [{ item_code: "RL-60", quantity: 16, unit_price: 120 }]
+  };
+  const enteredRes = res();
+  performThreeWayMatch({ ...matchReq, body: { ...matchReq.body, invoice: enteredInvoice } }, enteredRes);
+  assert.equal(enteredRes.statusCode, 200);
+  const entered = enteredRes.body.data;
+  assert.equal(entered.is_match, false);
+  assert.equal(entered.line_analysis[0].invoice_billed_qty, 16);
+  assert.equal(entered.line_analysis[0].invoice_unit_price, 120);
+  assert.equal(entered.summary.invoice_total, 0);
+  assert.equal(entered.summary.invoice_subtotal, 1920);
+  assert.match(entered.discrepancies.join(" "), /Price mismatch.*Quantity mismatch.*arithmetic mismatch/);
+
+  for (const incompleteInvoice of [
+    { ...enteredInvoice, total_amount: undefined },
+    { ...enteredInvoice, items: [] },
+    { ...enteredInvoice, items: [{ item_code: "RL-60", billed_quantity: 16, billed_unit_price: 120 }] },
+    { ...enteredInvoice, items: [enteredInvoice.items[0], enteredInvoice.items[0]] }
+  ]) {
+    const incompleteRes = res();
+    performThreeWayMatch({ ...matchReq, body: { ...matchReq.body, invoice: incompleteInvoice } }, incompleteRes);
+    assert.equal(incompleteRes.statusCode, 400);
+  }
+
+  w.db.goods_received_notes.push({ ...grn, id: "unrelated-receipt", supplier_po_id: "another-order" });
+  const unrelatedRes = res();
+  performThreeWayMatch({ ...matchReq, body: { ...matchReq.body, grn_id: "unrelated-receipt" } }, unrelatedRes);
+  assert.equal(unrelatedRes.statusCode, 400);
 });
 
 // ── Test 2: Unapproved PR blocks PO Issuance ─────────────────────────────────

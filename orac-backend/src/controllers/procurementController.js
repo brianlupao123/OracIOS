@@ -443,6 +443,11 @@ export const issueStoreVoucher = (req, res) => {
 
 // ── 5. Three-Way Matching Verification ───────────────────────────────────────
 
+function isMatchNumber(value, min) {
+  return (typeof value === "number" || (typeof value === "string" && value.trim() !== ""))
+    && Number.isFinite(Number(value)) && Number(value) >= min;
+}
+
 export const performThreeWayMatch = (req, res) => {
   try {
     const actor = resolveActor(req);
@@ -465,6 +470,22 @@ export const performThreeWayMatch = (req, res) => {
 
     const grn = req.db.goods_received_notes.find((g) => g.id === grn_id);
     if (!grn) return res.status(404).json({ success: false, message: "GRN not found" });
+    if (grn.supplier_po_id !== po.id) {
+      return res.status(400).json({ success: false, message: "The goods receipt must belong to the selected supplier purchase order." });
+    }
+
+    if (typeof invoice.invoice_number !== "string" || !invoice.invoice_number.trim()
+      || !isMatchNumber(invoice.total_amount, 0) || !isMatchNumber(tolerance_percent, 0)
+      || !Array.isArray(invoice.items) || invoice.items.length === 0
+      || invoice.items.some((item) => typeof item?.item_code !== "string" || !item.item_code.trim()
+        || !isMatchNumber(item.quantity, 0) || Number(item.quantity) === 0
+        || !isMatchNumber(item.unit_price, 0) || !Number.isFinite(Number(item.quantity) * Number(item.unit_price)))) {
+      return res.status(400).json({ success: false, message: "Enter the invoice number, declared total, and each billed item's code, positive quantity and unit price." });
+    }
+
+    if (new Set(invoice.items.map((item) => item.item_code.trim())).size !== invoice.items.length) {
+      return res.status(400).json({ success: false, message: "Repeated invoice item codes require manual review." });
+    }
 
     const matchResult = verifyThreeWayMatch({
       supplierPo: po,

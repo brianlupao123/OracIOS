@@ -1,4 +1,4 @@
-import React, { useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import { accessRequests } from "../api/client.js";
 import SearchableSelect from "../components/SearchableSelect.jsx";
@@ -7,13 +7,13 @@ import AuthShell from "../components/ui/AuthShell.jsx";
 // Matches REQUESTABLE_ROLES in accessRequestsController.js exactly.
 // "Admin" is intentionally not offered here — see that file's comment for why.
 const ROLE_OPTIONS = [
-  { value: "Management", label: "Management" },
-  { value: "Sales", label: "Sales" },
-  { value: "Finance", label: "Finance" },
-  { value: "Operations", label: "Operations" },
-  { value: "Technician", label: "Technician" },
-  { value: "Supervisor", label: "Supervisor" },
-  { value: "Client Viewer", label: "Client Viewer", hint: "For client-side users viewing their own quotes/invoices" }
+  { value: "Management", label: "Management", hint: "Oversee operations and review reports." },
+  { value: "Sales", label: "Sales", hint: "Handle service requests and prepare quotations." },
+  { value: "Finance", label: "Finance", hint: "Review purchase orders, invoices and payments." },
+  { value: "Operations", label: "Operations", hint: "Plan and dispatch field work." },
+  { value: "Technician", label: "Technician", hint: "See assigned jobs and record your work." },
+  { value: "Supervisor", label: "Supervisor", hint: "Review assigned field work and timesheets." },
+  { value: "Client Viewer", label: "Client Viewer", hint: "See your company's quotes and invoices." }
 ];
 
 export default function RequestAccess() {
@@ -21,6 +21,16 @@ export default function RequestAccess() {
   const [error, setError] = useState("");
   const [submitted, setSubmitted] = useState(false);
   const [busy, setBusy] = useState(false);
+  const roleHelp = useRef(null);
+
+  useEffect(() => {
+    function dismissRoleHelp(event) {
+      const disclosure = roleHelp.current;
+      if (disclosure?.open && !disclosure.contains(event.target)) disclosure.open = false;
+    }
+    document.addEventListener("pointerdown", dismissRoleHelp);
+    return () => document.removeEventListener("pointerdown", dismissRoleHelp);
+  }, []);
 
   async function handleSubmit(e) {
     e.preventDefault();
@@ -47,12 +57,12 @@ export default function RequestAccess() {
                 Request access
               </h1>
               <p className="mt-2 text-sm text-orac-text-secondary">
-                Accounts are approved by an administrator, who assigns verified permissions. The selected role is a request subject to internal governance.
+                An administrator reviews your request and decides what access to grant.
               </p>
             </div>
 
             {submitted ? (
-              <div className="rounded-xl border border-orac-success-border bg-orac-success-bg p-6 text-orac-text-primary shadow-xs">
+              <div role="status" className="rounded-xl border border-orac-success-border bg-orac-success-bg p-6 text-orac-text-primary shadow-xs">
                 <div className="flex items-center gap-2 font-bold text-orac-success-text">
                   <svg className="h-5 w-5" viewBox="0 0 20 20" fill="currentColor">
                     <path fillRule="evenodd" d="M10 18a8 8 0 100-16 8 8 0 000 16zm3.707-9.293a1 1 0 00-1.414-1.414L9 10.586 7.707 9.293a1 1 0 00-1.414 1.414l2 2a1 1 0 001.414 0l4-4z" clipRule="evenodd" />
@@ -60,7 +70,7 @@ export default function RequestAccess() {
                   Request Successfully Submitted
                 </div>
                 <p className="mt-3 text-sm text-orac-text-secondary leading-relaxed">
-                  Your request has been sent to an administrator for review. You will receive an invitation to set your password once your role has been provisioned.
+                  Your request was recorded for review. Contact your ORAC administrator if you need an update.
                 </p>
                 <Link
                   to="/login"
@@ -112,11 +122,32 @@ export default function RequestAccess() {
                   <SearchableSelect
                     id="request-role"
                     ariaLabel="Requested role"
+                    ariaDescribedBy="request-role-hint"
                     options={ROLE_OPTIONS}
                     value={form.requested_role}
                     onChange={(v) => setForm((f) => ({ ...f, requested_role: v }))}
                     placeholder="Select a role..."
                   />
+                  <p id="request-role-hint" className="mt-1.5 text-ux-secondary text-orac-text-secondary">
+                    Choose the role that matches your work. Admin access is assigned separately.
+                  </p>
+                  <details ref={roleHelp} className="mt-1 text-ux-secondary text-orac-text-secondary" onKeyDown={(event) => {
+                    if (event.key === "Escape" && event.currentTarget.open) {
+                      event.stopPropagation();
+                      event.currentTarget.open = false;
+                      event.currentTarget.querySelector("summary")?.focus();
+                    }
+                  }}>
+                    <summary className="w-fit cursor-pointer py-2 font-semibold text-orac-accent">Help choosing a role</summary>
+                    <dl className="space-y-2 rounded-lg border border-orac-border p-3">
+                      {ROLE_OPTIONS.map(({ value, label, hint }) => (
+                        <div key={value}>
+                          <dt className="font-semibold text-orac-text-primary">{label}</dt>
+                          <dd>{hint}</dd>
+                        </div>
+                      ))}
+                    </dl>
+                  </details>
                 </div>
 
                 <div>
@@ -147,6 +178,11 @@ export default function RequestAccess() {
                 >
                   {busy ? "Submitting..." : "Submit request"}
                 </button>
+
+                <div className="space-y-1 text-ux-secondary text-orac-text-secondary">
+                  <h2 className="font-semibold text-orac-text-primary">What happens next</h2>
+                  <p>An ORAC administrator reviews the request. They can tell you when your access is ready.</p>
+                </div>
 
                 <div className="pt-2 text-center">
                   <Link to="/login" className="text-sm font-semibold text-orac-accent hover:underline">

@@ -16,11 +16,17 @@ export default function SearchableSelect({
   emptyLabel = "No matches",
   disabled = false,
   id,
-  ariaLabel = placeholder
+  ariaLabel = placeholder,
+  "aria-describedby": description,
+  "aria-invalid": invalid,
+  ariaDescribedBy = description
 }) {
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState("");
+  const [activeIndex, setActiveIndex] = useState(-1);
   const containerRef = useRef(null);
+  const triggerRef = useRef(null);
+  const activeOptionRef = useRef(null);
   const generatedId = useId();
   const controlId = id || `searchable-select-${generatedId}`;
   const listboxId = `${controlId}-options`;
@@ -35,25 +41,59 @@ export default function SearchableSelect({
     );
   }, [options, query]);
 
+  const activeOption = activeIndex >= 0 ? filtered[activeIndex] : undefined;
+  const activeId = activeOption ? `${listboxId}-${activeIndex}` : undefined;
+
+  function close(restoreFocus = false) {
+    setOpen(false);
+    setQuery("");
+    setActiveIndex(-1);
+    if (restoreFocus) triggerRef.current?.focus();
+  }
+
+  function select(option) {
+    onChange(option.value);
+    close(true);
+  }
+
   useEffect(() => {
     function handleClickOutside(e) {
       if (containerRef.current && !containerRef.current.contains(e.target)) {
-        setOpen(false);
-        setQuery("");
+        close();
       }
     }
-    document.addEventListener("mousedown", handleClickOutside);
-    return () => document.removeEventListener("mousedown", handleClickOutside);
+    document.addEventListener("pointerdown", handleClickOutside);
+    return () => document.removeEventListener("pointerdown", handleClickOutside);
   }, []);
 
+  useEffect(() => {
+    activeOptionRef.current?.scrollIntoView({ block: "nearest" });
+  }, [activeId]);
+
+  useEffect(() => {
+    if (disabled) close();
+  }, [disabled]);
+
   return (
-    <div ref={containerRef} className="relative">
+    <div ref={containerRef} className="relative" onBlur={(event) => {
+      if (!event.currentTarget.contains(event.relatedTarget)) close();
+    }}>
       <button
+        ref={triggerRef}
         id={controlId}
         type="button"
         disabled={disabled}
-        onClick={() => setOpen((o) => !o)}
+        onClick={() => open ? close() : setOpen(true)}
+        onKeyDown={(event) => {
+          if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+            event.preventDefault();
+            setActiveIndex(event.key === "ArrowDown" ? 0 : options.length - 1);
+            setOpen(true);
+          }
+        }}
         aria-label={ariaLabel}
+        aria-describedby={ariaDescribedBy}
+        aria-invalid={invalid}
         aria-haspopup="listbox"
         aria-expanded={open}
         aria-controls={open ? listboxId : undefined}
@@ -66,47 +106,62 @@ export default function SearchableSelect({
       </button>
 
       {open && (
-        <div id={listboxId} role="listbox" aria-label={`${ariaLabel} options`} className="absolute z-20 mt-1 w-full rounded-lg border border-gray-200 bg-white shadow-lg">
+        <div className="absolute z-20 mt-1 w-full rounded-lg border border-gray-200 bg-white shadow-lg">
           <input
             autoFocus
+            role="combobox"
+            aria-expanded="true"
+            aria-autocomplete="list"
+            aria-controls={listboxId}
+            aria-activedescendant={activeId}
             value={query}
-            onChange={(e) => setQuery(e.target.value)}
+            onChange={(e) => {
+              setQuery(e.target.value);
+              setActiveIndex(-1);
+            }}
             onKeyDown={(e) => {
-              if (e.key === "Enter") {
+              if (e.nativeEvent.isComposing) return;
+              if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+                e.preventDefault();
+                setActiveIndex((index) => e.key === "ArrowDown"
+                  ? Math.min(index + 1, filtered.length - 1)
+                  : index <= 0 ? filtered.length - 1 : index - 1);
+              } else if (e.key === "Enter") {
                 e.preventDefault();
                 e.stopPropagation();
-                if (filtered.length > 0) {
-                  onChange(filtered[0].value);
-                  setOpen(false);
-                  setQuery("");
-                }
+                if (activeOption) select(activeOption);
               } else if (e.key === "Escape") {
                 e.preventDefault();
-                setOpen(false);
-                setQuery("");
+                e.stopPropagation();
+                close(true);
+              } else if (e.key === "Tab" && e.shiftKey) {
+                e.preventDefault();
+                close(true);
               }
             }}
             placeholder="Type to filter..."
             aria-label={`Filter ${ariaLabel}`}
+            aria-describedby={ariaDescribedBy}
             className="orac-control w-full border-b border-gray-100 px-3 py-2 text-base outline-none"
           />
-          <div className="max-h-56 overflow-y-auto">
-            {filtered.length === 0 && (
-              <p className="px-3 py-2 text-sm text-orac-text-muted">{emptyLabel}</p>
-            )}
-            {filtered.map((o) => (
+          {filtered.length === 0 && (
+            <p role="status" className="px-3 py-2 text-sm text-orac-text-muted">{emptyLabel}</p>
+          )}
+          <div id={listboxId} role="listbox" aria-label={`${ariaLabel} options`} className="max-h-56 overflow-y-auto">
+            {filtered.map((o, index) => (
               <button
                 key={o.value}
+                id={`${listboxId}-${index}`}
+                ref={index === activeIndex ? activeOptionRef : undefined}
                 type="button"
+                tabIndex={-1}
                 role="option"
                 aria-selected={o.value === value}
-                onClick={() => {
-                  onChange(o.value);
-                  setOpen(false);
-                  setQuery("");
-                }}
+                onClick={() => select(o)}
                 className={`block w-full text-left px-3 py-3 text-base hover:bg-gray-50 ${
-                  o.value === value ? "bg-orac-blue/10 text-orac-slate font-medium" : "text-gray-700"
+                  index === activeIndex
+                    ? "bg-orac-blue/10 text-orac-slate ring-2 ring-inset ring-orac-blue"
+                    : o.value === value ? "bg-orac-blue/10 text-orac-slate font-medium" : "text-gray-700"
                 }`}
               >
                 {o.label}

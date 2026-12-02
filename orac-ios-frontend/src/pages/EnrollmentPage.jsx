@@ -4,6 +4,7 @@ import AuthShell from "../components/ui/AuthShell.jsx";
 import Button from "../components/ui/Button.jsx";
 import Field from "../components/ui/Field.jsx";
 import Input from "../components/ui/Input.jsx";
+import PasswordInput from "../components/ui/PasswordInput.jsx";
 import { auth } from "../api/client.js";
 
 export default function EnrollmentPage() {
@@ -166,10 +167,9 @@ export default function EnrollmentPage() {
                   </Field>
 
                   <Field id="enroll-password" label="Password">
-                    <Input
+                    <PasswordInput
                       id="enroll-password"
                       name="password"
-                      type="password"
                       value={password}
                       onChange={(e) => setPassword(e.target.value)}
                       placeholder="Enter your account password"

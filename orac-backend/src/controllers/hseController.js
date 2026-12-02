@@ -85,7 +85,7 @@ export const recordPreDispatchPpe = (req, res) => {
       return res.status(400).json({
         success: false,
         code: "PPE_INSPECTION_FAILED",
-        message: "Pre-dispatch safety gate blocked: Mandatory PPE checks failed. Technician cannot be dispatched to heavy industrial site without 100% compliant protective equipment.",
+        message: "The PPE inspection failed. Resolve all failed items with the supervisor before field work.",
         data: checklist
       });
     }
