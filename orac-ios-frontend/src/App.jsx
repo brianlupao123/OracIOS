@@ -110,9 +110,9 @@ export default function App() {
 
   return (
     <Routes>
-      <Route path="/daily-timesheets/:id/print" element={<DailyTimesheetPrintPage />} />
-      <Route path="/contractor-logs/:id/print" element={<ContractorLogPrintPage />} />
-      <Route path="/monthly-worksheets/:id/print" element={<WorksheetRegisterPrintPage />} />
+      <Route path="/daily-timesheets/:id/print" element={<GuardedRoute user={user} path="/daily-timesheets"><DailyTimesheetPrintPage /></GuardedRoute>} />
+      <Route path="/contractor-logs/:id/print" element={<GuardedRoute user={user} path="/contractor-logs"><ContractorLogPrintPage /></GuardedRoute>} />
+      <Route path="/monthly-worksheets/:id/print" element={<GuardedRoute user={user} path="/monthly-worksheets"><WorksheetRegisterPrintPage /></GuardedRoute>} />
       <Route path="/*" element={
         <PortalLayout user={user} onLogout={() => { auth.logout(); setUser(null); }}>
           <Routes>

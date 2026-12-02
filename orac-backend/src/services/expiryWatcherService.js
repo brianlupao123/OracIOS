@@ -79,7 +79,7 @@ export function checkMineInductionGate(inductions = [], technicianId, mineSite, 
     return {
       allowed: false,
       code: "MINE_INDUCTION_MISSING",
-      reason: `Statutory safety gate blocked: Technician '${technicianId}' has no induction record on file for mine site '${mineSite}'. Allocation is strictly prohibited.`,
+      reason: `Technician '${technicianId}' has no induction record on file for mine site '${mineSite}'.`,
       induction: null
     };
   }
@@ -92,7 +92,7 @@ export function checkMineInductionGate(inductions = [], technicianId, mineSite, 
     return {
       allowed: false,
       code: "MEDICAL_FITNESS_FAILED",
-      reason: `Statutory safety gate blocked: Technician '${technicianId}' has not passed medical fitness-to-work clearance for mine site '${mineSite}'.`,
+      reason: `Technician '${technicianId}' has not passed medical fitness-to-work clearance for mine site '${mineSite}'.`,
       induction: latest
     };
   }
@@ -104,7 +104,7 @@ export function checkMineInductionGate(inductions = [], technicianId, mineSite, 
     return {
       allowed: false,
       code: "MINE_INDUCTION_EXPIRED",
-      reason: `Sensitive Control S-10 Hard Stop: Induction certificate (${latest.induction_card_number}) for technician '${technicianId}' at '${mineSite}' expired on ${latest.expiry_date}. Allocation strictly blocked.`,
+      reason: `Induction certificate (${latest.induction_card_number}) for technician '${technicianId}' at '${mineSite}' expired on ${latest.expiry_date}.`,
       induction: latest
     };
   }

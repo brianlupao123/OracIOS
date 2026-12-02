@@ -53,6 +53,7 @@ const PRESENTATION_ORDER = Object.freeze([
       "/job-cards",
       "/worksheets",
       "/monthly-worksheets",
+      "/timesheet-workflow",
       "/kiosk",
       "/attendance",
       ...(fleetHseEnabled() ? ["/fleet", "/hse"] : []),

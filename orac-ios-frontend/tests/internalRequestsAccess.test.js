@@ -11,6 +11,10 @@ test("/internal-requests is restricted to the seven approved staff roles by the 
   for (const role of Object.values(ROLES)) {
     assert.equal(canAccessRoute(role, ROUTE), ALLOWED.includes(role), `${role} access to ${ROUTE}`);
   }
+  for (const role of ["Procurement & Stores", "Fleet & Facilities", "HSE & Quality", "Human Resources"]) {
+    assert.equal(canAccessRoute(role, ROUTE), false, `${role} direct route`);
+    assert.equal(visibleNavigation(role).some((item) => item.path === ROUTE), false, `${role} navigation`);
+  }
 });
 
 test("Admin can access the team inbox while Client Viewer gets neither a route nor a navigation entry", () => {

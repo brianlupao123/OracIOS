@@ -189,16 +189,16 @@ export function canAccessRoute(role, path) {
 
   // Support specialized operational roles cleanly without altering the 8-role ROUTE_ACCESS snapshot
   if (role === "Procurement & Stores") {
-    return ["/", "/inventory", "/procurement", "/internal-requests", "/operational-data", "/documents"].includes(path);
+    return ["/", "/inventory", "/procurement", "/operational-data", "/documents"].includes(path);
   }
   if (role === "Fleet & Facilities") {
-    return ["/", "/fleet", "/internal-requests", "/operational-data", "/documents"].includes(path);
+    return ["/", "/fleet", "/operational-data", "/documents"].includes(path);
   }
   if (role === "HSE & Quality") {
-    return ["/", "/hse", "/internal-requests", "/operational-data", "/documents"].includes(path);
+    return ["/", "/hse", "/operational-data", "/documents"].includes(path);
   }
   if (role === "Human Resources") {
-    return ["/", "/artisans", "/admin", "/internal-requests", "/operational-data", "/documents"].includes(path);
+    return ["/", "/artisans", "/admin", "/operational-data", "/documents"].includes(path);
   }
 
   const allowedRoles = ROUTE_ACCESS[path];

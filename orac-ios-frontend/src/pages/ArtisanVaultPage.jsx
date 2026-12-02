@@ -150,7 +150,7 @@ export default function ArtisanVaultPage({ user }) {
     <div className="space-y-6 p-6">
       <PageHeaderBanner
         title="Artisan Qualification Vault & Mine Inductions"
-        subtitle="Manage trade credentials (Red Seal, Journeyman), 30/60/90-day expiry alert watcher, and Sensitive Control S-10: Statutory Hard Gate blocking technician allocation to mines with expired inductions."
+        subtitle="Manage trade credentials, expiry alerts and mine-site induction checks (S-10)."
       />
 
       {error && <ErrorBanner message={error} />}
@@ -301,10 +301,10 @@ export default function ArtisanVaultPage({ user }) {
       {activeTab === "gate_audit" && (
         <div role="tabpanel" aria-labelledby="tab-gate_audit" className="space-y-6">
           <div className="p-6 rounded-lg border border-gray-200 dark:border-gray-800 bg-white dark:bg-gray-900">
-            <SectionTitle title="Sensitive Control S-10: Statutory Pre-Dispatch Gate Verification" />
+            <SectionTitle title="Sensitive Control S-10: Pre-dispatch induction check" />
             <p className="mt-2 text-sm text-gray-600 dark:text-gray-300">
-              Verify whether an artisan meets the statutory mine induction requirements before adding them to a dispatch job card.
-              The backend gate verifies both mine site induction validity and medical fitness-to-work clearance.
+              Check the artisan’s recorded induction and fitness-to-work clearance for the mine site and dispatch date.
+              A passed check records an allocation in the Artisan Vault.
             </p>
 
             <form onSubmit={handleVerifyGate} className="mt-6 space-y-4">
@@ -347,7 +347,7 @@ export default function ArtisanVaultPage({ user }) {
 
               <div className="flex justify-end pt-2">
                 <Button variant="primary" type="submit" disabled={verifyingGate}>
-                  {verifyingGate ? "Checking Safety Gate..." : "Verify Statutory Induction Gate"}
+                  {verifyingGate ? "Checking induction..." : "Check induction"}
                 </Button>
               </div>
             </form>
@@ -356,12 +356,12 @@ export default function ArtisanVaultPage({ user }) {
               <div className="mt-6">
                 {gateResult.cleared ? (
                   <div className="p-4 rounded-md bg-emerald-50 dark:bg-emerald-950 border border-emerald-300 dark:border-emerald-800 text-emerald-800 dark:text-emerald-200 text-sm">
-                    <div className="font-bold">Gate Status: CLEARED</div>
+                    <div className="font-bold">Induction check passed</div>
                     <div className="mt-1">{gateResult.message}</div>
                   </div>
                 ) : (
                   <div className="p-4 rounded-md bg-red-50 dark:bg-red-950 border border-red-300 dark:border-red-800 text-red-800 dark:text-red-200 text-sm">
-                    <div className="font-bold">Sensitive Control S-10 Triggered: {gateResult.code}</div>
+                    <div className="font-bold">S-10 induction check failed</div>
                     <div className="mt-1">{gateResult.message}</div>
                   </div>
                 )}

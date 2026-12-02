@@ -12,6 +12,20 @@ export default function Field({
 }) {
   const hintId = hint && id ? `${id}-hint` : undefined;
   const errorId = error && id ? `${id}-error` : undefined;
+  const controls = React.Children.map(children, (child) => {
+    if (!id || !React.isValidElement(child) || child.props.id !== id || !(hintId || errorId)) {
+      return child;
+    }
+    const descriptions = [
+      child.props["aria-describedby"],
+      hintId,
+      errorId,
+    ].filter(Boolean).flatMap((description) => description.split(/\s+/));
+    return React.cloneElement(child, {
+      "aria-describedby": [...new Set(descriptions)].join(" "),
+      "aria-invalid": errorId ? true : child.props["aria-invalid"],
+    });
+  });
 
   return (
     <div className={`space-y-1.5 ${className}`.trim()} {...props}>
@@ -29,7 +43,7 @@ export default function Field({
           )}
         </label>
       )}
-      {children}
+      {controls}
       {hint && (
         <p id={hintId} className="text-ux-secondary text-orac-text-muted">
           {hint}

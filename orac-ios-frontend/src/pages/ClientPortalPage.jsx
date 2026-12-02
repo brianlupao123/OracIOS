@@ -182,12 +182,16 @@ export default function ClientPortalPage() {
                   <label htmlFor="client-po-document-reference" className="mb-1 block text-sm font-medium text-amber-800 dark:text-amber-400">Document Reference (Optional)</label>
                   <input
                     id="client-po-document-reference"
+                    aria-describedby="client-po-document-hint"
                     type="text"
                     placeholder="e.g. DOC-PO-2026-001"
                     value={poForm.document_reference || ""}
                     onChange={(e) => setPoForm({ ...poForm, document_reference: e.target.value })}
                     className="w-full rounded-lg border border-amber-300 bg-white px-3 py-2 text-sm focus:border-orac-blue focus:outline-none focus:ring-2 focus:ring-orac-blue/20 dark:border-amber-800/60"
                   />
+                  <p id="client-po-document-hint" className="mt-1 text-ux-secondary text-orac-text-secondary">
+                    Enter the document reference from your records, if you have one.
+                  </p>
                 </div>
                 <button
                   type="submit"

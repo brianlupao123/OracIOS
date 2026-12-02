@@ -29,7 +29,8 @@ export default function VirtualSurveysPage({ user }) {
 
   const [summary, setSummary] = useState(null);
   const [surveyList, setSurveyList] = useState([]);
-  const [selectedSurvey, setSelectedSurvey] = useState(null);
+  const [selectedSurveyId, setSelectedSurveyId] = useState(null);
+  const selectedSurvey = surveyList.find((survey) => survey.id === selectedSurveyId) ?? null;
 
   // Modals & submittals
   const [bookModalOpen, setBookModalOpen] = useState(false);
@@ -37,7 +38,8 @@ export default function VirtualSurveysPage({ user }) {
   const [joining, setJoining] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [extractingAi, setExtractingAi] = useState(false);
-  const [aiResult, setAiResult] = useState(null);
+  const [surveyAiResult, setAiResult] = useState(null);
+  const aiResult = surveyAiResult?.surveyId === selectedSurvey?.id ? surveyAiResult?.result : null;
 
   // Booking Form
   const [bookForm, setBookForm] = useState({
@@ -54,34 +56,55 @@ export default function VirtualSurveysPage({ user }) {
     client_engineer_email: ""
   });
 
-  // Observations Form
-  const [notesForm, setNotesForm] = useState({
-    wear_assessment_notes: "Visual CAD inspection confirms severe slurry cavitation wear on suction liner.",
-    wear_depth_mm: 6.8,
-    recommended_lining_spec: "15mm 40-Shore Natural Wear Rubber (Cold Vulcanized)"
-  });
+  const [evidenceDraft, setEvidenceDraft] = useState(null);
+  const draft = selectedSurvey && evidenceDraft?.surveyId === selectedSurvey.id ? evidenceDraft : null;
+  const savedNotes = {
+    wear_assessment_notes: selectedSurvey?.wear_assessment_notes ?? "",
+    wear_depth_mm: selectedSurvey?.wear_depth_mm == null ? "" : String(selectedSurvey.wear_depth_mm),
+    recommended_lining_spec: selectedSurvey?.recommended_lining_spec ?? ""
+  };
+  const savedTranscript = selectedSurvey?.ai_minutes_transcript ?? "";
+  const notesForm = draft?.notes ?? savedNotes;
+  const transcriptText = draft?.transcript ?? savedTranscript;
+  const hasUnsavedEvidence = Object.keys(savedNotes).some((field) => notesForm[field] !== savedNotes[field])
+    || transcriptText !== savedTranscript;
+  const surveyBusy = submitting || extractingAi || joining;
 
-  // Transcript Form for AI Extraction
-  const [transcriptText, setTranscriptText] = useState(
-    `Specialist: We are reviewing the CAD drawings and ultrasonic thickness measurements for Primary Slurry Feed Pump PU-101.\n` +
-    `Engineer: Yes, our plant inspection found the steel shell has worn down to 5.4mm from original 12mm.\n` +
-    `Specialist: Understood. We recommend cold vulcanized rubber relining with 15mm 40-Shore natural wear rubber.\n` +
-    `We will allocate Chemlok bonding primer kits and 16 hours of certified specialist artisan labour.`
-  );
+  function updateEvidence(patch) {
+    setEvidenceDraft((previous) => ({
+      ...(previous?.surveyId === selectedSurveyId ? previous : {}),
+      ...patch,
+      surveyId: selectedSurveyId
+    }));
+  }
 
-  async function loadAll() {
+  function handleSurveyChange(event) {
+    const nextId = event.target.value;
+    if (surveyBusy || nextId === selectedSurveyId) return;
+    if (hasUnsavedEvidence && !window.confirm("Discard your unsaved changes and switch surveys?")) return;
+    setEvidenceDraft(null);
+    setAiResult(null);
+    setMeetingLink(null);
+    setError("");
+    setSuccessMsg("");
+    setSelectedSurveyId(nextId);
+  }
+
+  async function loadAll(preferredSurveyId) {
     setLoading(true);
     setError("");
     try {
       const [sumRes, surveysRes] = await Promise.all([
         surveys.getSummary().catch(() => null),
-        surveys.listSurveys().catch(() => [])
+        surveys.listSurveys()
       ]);
       setSummary(sumRes);
-      setSurveyList(surveysRes || []);
-      if (surveysRes && surveysRes.length > 0 && !selectedSurvey) {
-        setSelectedSurvey(surveysRes[0]);
-      }
+      const records = surveysRes || [];
+      setSurveyList(records);
+      setSelectedSurveyId((id) => {
+        const preferred = preferredSurveyId ?? id;
+        return records.some((record) => record.id === preferred) ? preferred : records[0]?.id ?? null;
+      });
     } catch (err) {
       setError(err.message || "Failed to load technical surveys");
     } finally {
@@ -105,8 +128,12 @@ export default function VirtualSurveysPage({ user }) {
         ? "Survey saved for local testing. Live video is unavailable."
         : "Virtual Technical Survey booked.");
       setBookModalOpen(false);
-      await loadAll();
-      if (record.id) setSelectedSurvey(record);
+      if (!hasUnsavedEvidence && record.id) {
+        setEvidenceDraft(null);
+        setAiResult(null);
+        setMeetingLink(null);
+      }
+      await loadAll(hasUnsavedEvidence ? undefined : record.id);
     } catch (err) {
       setError(err.message);
     } finally {
@@ -140,16 +167,26 @@ export default function VirtualSurveysPage({ user }) {
 
   async function handleSaveNotes(e) {
     e.preventDefault();
-    if (!selectedSurvey) return;
+    if (!selectedSurvey || surveyBusy) return;
+    const wearDepth = Number(notesForm.wear_depth_mm);
+    const observations = notesForm.wear_assessment_notes.trim();
+    const specification = notesForm.recommended_lining_spec.trim();
+    if (!notesForm.wear_depth_mm.trim() || !Number.isFinite(wearDepth) || wearDepth < 0 || observations.length < 3 || !specification) {
+      setSuccessMsg("");
+      setError("Enter a nonnegative wear depth, observation notes and a lining specification.");
+      return;
+    }
     setSubmitting(true);
     setError("");
     setSuccessMsg("");
     try {
-      await surveys.completeSurvey(selectedSurvey.id, {
-        wear_assessment_notes: notesForm.wear_assessment_notes,
-        wear_depth_mm: Number(notesForm.wear_depth_mm),
-        recommended_lining_spec: notesForm.recommended_lining_spec
+      const saved = await surveys.completeSurvey(selectedSurvey.id, {
+        wear_assessment_notes: observations,
+        wear_depth_mm: wearDepth,
+        recommended_lining_spec: specification
       });
+      setSurveyList((records) => records.map((record) => record.id === saved.id ? saved : record));
+      updateEvidence({ notes: null });
       setSuccessMsg("Equipment wear observation notes saved and survey marked completed.");
       await loadAll();
     } catch (err) {
@@ -161,17 +198,25 @@ export default function VirtualSurveysPage({ user }) {
 
   async function handleExtractAiScope(e) {
     e.preventDefault();
-    if (!selectedSurvey) return;
+    if (!selectedSurvey || surveyBusy) return;
+    const transcript = transcriptText.trim();
+    if (transcript.length < 5) {
+      setSuccessMsg("");
+      setError("Enter the survey transcript before extracting quotation scope.");
+      return;
+    }
     setExtractingAi(true);
     setAiResult(null);
     setError("");
     setSuccessMsg("");
     try {
-      const res = await surveys.extractAiScope(selectedSurvey.id, {
-        transcript_text: transcriptText,
+      const result = await surveys.extractAiScope(selectedSurvey.id, {
+        transcript_text: transcript,
         auto_create_quote: true
       });
-      setAiResult(res.data);
+      setSurveyList((records) => records.map((record) => record.id === result.survey?.id ? result.survey : record));
+      updateEvidence({ transcript: null });
+      setAiResult({ surveyId: selectedSurvey.id, result });
       setSuccessMsg("Dash AI extracted equipment wear scope and pre-populated USD Draft Quotation!");
       await loadAll();
     } catch (err) {
@@ -285,10 +330,9 @@ export default function VirtualSurveysPage({ user }) {
             {surveyList.length > 0 && (
               <select
                 value={selectedSurvey?.id || ""}
-                onChange={(e) => {
-                  const s = surveyList.find((item) => item.id === e.target.value);
-                  setSelectedSurvey(s || null);
-                }}
+                onChange={handleSurveyChange}
+                aria-label="Survey for consultation and notes"
+                disabled={surveyBusy}
                 className="rounded-md border border-gray-300 dark:border-gray-700 bg-white dark:bg-gray-800 px-3 py-1.5 text-sm text-gray-900 dark:text-white"
               >
                 {surveyList.map((s) => (
@@ -325,47 +369,57 @@ export default function VirtualSurveysPage({ user }) {
                 </div>
                 <form onSubmit={handleSaveNotes} className="space-y-4">
                   <div>
-                    <label className="block text-sm font-medium text-gray-700 dark:text-gray-300">
+                    <label htmlFor="survey-wear-depth" className="block text-sm font-medium text-gray-700 dark:text-gray-300">
                       Wear Depth Measurement (mm)
                     </label>
                     <input
                       type="number"
+                      id="survey-wear-depth"
                       step="0.1"
+                      min="0"
+                      disabled={surveyBusy}
                       required
                       value={notesForm.wear_depth_mm}
-                      onChange={(e) => setNotesForm({ ...notesForm, wear_depth_mm: e.target.value })}
+                      onChange={(e) => updateEvidence({ notes: { ...notesForm, wear_depth_mm: e.target.value } })}
                       className="mt-1 block w-full rounded-md border border-gray-300 dark:border-gray-700 bg-white dark:bg-gray-800 px-3 py-2 text-sm text-gray-900 dark:text-white"
                     />
                   </div>
 
                   <div>
-                    <label className="block text-sm font-medium text-gray-700 dark:text-gray-300">
+                    <label htmlFor="survey-lining-spec" className="block text-sm font-medium text-gray-700 dark:text-gray-300">
                       Recommended Lining Specification
                     </label>
                     <input
                       type="text"
+                      id="survey-lining-spec"
+                      placeholder="Enter the recommended material and thickness"
+                      disabled={surveyBusy}
                       required
                       value={notesForm.recommended_lining_spec}
-                      onChange={(e) => setNotesForm({ ...notesForm, recommended_lining_spec: e.target.value })}
+                      onChange={(e) => updateEvidence({ notes: { ...notesForm, recommended_lining_spec: e.target.value } })}
                       className="mt-1 block w-full rounded-md border border-gray-300 dark:border-gray-700 bg-white dark:bg-gray-800 px-3 py-2 text-sm text-gray-900 dark:text-white"
                     />
                   </div>
 
                   <div>
-                    <label className="block text-sm font-medium text-gray-700 dark:text-gray-300">
+                    <label htmlFor="survey-observation-notes" className="block text-sm font-medium text-gray-700 dark:text-gray-300">
                       Wear Assessment Observation Notes
                     </label>
                     <textarea
+                      id="survey-observation-notes"
+                      placeholder="Describe what you observed and where"
+                      disabled={surveyBusy}
                       required
+                      minLength={3}
                       rows={3}
                       value={notesForm.wear_assessment_notes}
-                      onChange={(e) => setNotesForm({ ...notesForm, wear_assessment_notes: e.target.value })}
+                      onChange={(e) => updateEvidence({ notes: { ...notesForm, wear_assessment_notes: e.target.value } })}
                       className="mt-1 block w-full rounded-md border border-gray-300 dark:border-gray-700 bg-white dark:bg-gray-800 px-3 py-2 text-sm text-gray-900 dark:text-white"
                     />
                   </div>
 
                   <div className="flex justify-end pt-2">
-                    <Button variant="primary" type="submit" disabled={submitting}>
+                    <Button variant="primary" type="submit" disabled={surveyBusy}>
                       {submitting ? "Saving Notes..." : "Complete & Save Inspection Notes"}
                     </Button>
                   </div>
@@ -387,10 +441,9 @@ export default function VirtualSurveysPage({ user }) {
             {surveyList.length > 0 && (
               <select
                 value={selectedSurvey?.id || ""}
-                onChange={(e) => {
-                  const s = surveyList.find((item) => item.id === e.target.value);
-                  setSelectedSurvey(s || null);
-                }}
+                onChange={handleSurveyChange}
+                aria-label="Survey for transcript"
+                disabled={surveyBusy}
                 className="rounded-md border border-gray-300 dark:border-gray-700 bg-white dark:bg-gray-800 px-3 py-1.5 text-sm text-gray-900 dark:text-white"
               >
                 {surveyList.map((s) => (
@@ -403,18 +456,21 @@ export default function VirtualSurveysPage({ user }) {
           </div>
 
           <div className="p-6 rounded-lg border border-gray-200 dark:border-gray-800 bg-white dark:bg-gray-900 space-y-4">
-            <label className="block text-sm font-medium text-gray-700 dark:text-gray-300">
+            <label htmlFor="survey-transcript" className="block text-sm font-medium text-gray-700 dark:text-gray-300">
               Technical Consultation Discussion Transcript / Audio Minutes
             </label>
             <textarea
+              id="survey-transcript"
+              placeholder="Paste the transcript from this consultation"
+              disabled={surveyBusy || !selectedSurvey}
               rows={5}
               value={transcriptText}
-              onChange={(e) => setTranscriptText(e.target.value)}
+              onChange={(e) => updateEvidence({ transcript: e.target.value })}
               className="w-full rounded-md border border-gray-300 dark:border-gray-700 bg-white dark:bg-gray-800 px-3 py-2 text-sm font-mono text-gray-900 dark:text-white"
             />
 
             <div className="flex justify-end pt-2">
-              <Button variant="primary" onClick={handleExtractAiScope} disabled={extractingAi || !selectedSurvey}>
+              <Button variant="primary" onClick={handleExtractAiScope} disabled={surveyBusy || !selectedSurvey}>
                 {extractingAi ? "Analyzing with Dash AI..." : "Extract Industrial Scope & Generate USD Quote"}
               </Button>
             </div>

@@ -20,6 +20,12 @@ export default function PortalLayout({ user, onLogout, children }) {
   const navGroups = sidebarGroups(user.role);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const mobileMenuRef = useRef(null);
+  const mobileMenuOpener = useRef(null);
+
+  function openMobileMenu(event) {
+    mobileMenuOpener.current = event.currentTarget;
+    setMobileMenuOpen(true);
+  }
 
   // Apply stored theme on mount
   useEffect(() => {
@@ -49,18 +55,25 @@ export default function PortalLayout({ user, onLogout, children }) {
     setMobileMenuOpen(false);
   }, [location.pathname]);
 
-  // Accessible mobile menu: Escape key handler and focus trap
   useEffect(() => {
     if (!mobileMenuOpen) return;
-    const handleKeyDown = (e) => {
-      if (e.key === "Escape") {
-        setMobileMenuOpen(false);
-      }
+    const dialog = mobileMenuRef.current;
+    const opener = mobileMenuOpener.current;
+    const desktop = window.matchMedia("(min-width: 1100px)");
+    if (desktop.matches) {
+      setMobileMenuOpen(false);
+      return;
+    }
+    const closeOnDesktop = (event) => {
+      if (event.matches) setMobileMenuOpen(false);
     };
-    window.addEventListener("keydown", handleKeyDown);
-    const firstFocusable = mobileMenuRef.current?.querySelector("a, button");
-    firstFocusable?.focus();
-    return () => window.removeEventListener("keydown", handleKeyDown);
+    dialog.showModal();
+    desktop.addEventListener("change", closeOnDesktop);
+    return () => {
+      desktop.removeEventListener("change", closeOnDesktop);
+      dialog.close();
+      opener?.focus();
+    };
   }, [mobileMenuOpen]);
 
   return (
@@ -89,10 +102,11 @@ export default function PortalLayout({ user, onLogout, children }) {
             <button
               type="button"
               className="flex min-[1100px]:hidden items-center justify-center h-11 w-11 rounded-md border border-gray-200 text-gray-600 hover:bg-gray-100 hover:text-orac-slate focus:outline-none focus-visible:ring-2 focus-visible:ring-orac-blue/40"
-              onClick={() => setMobileMenuOpen((open) => !open)}
+              onClick={openMobileMenu}
               aria-label={mobileMenuOpen ? "Close navigation menu" : "Open navigation menu"}
               aria-expanded={mobileMenuOpen}
-              aria-controls="mobile-nav-menu"
+              aria-controls={mobileMenuOpen ? "mobile-nav-menu" : undefined}
+              aria-haspopup="dialog"
             >
               {mobileMenuOpen ? (
                 <svg className="h-5 w-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M18 6L6 18M6 6l12 12"/></svg>
@@ -138,7 +152,7 @@ export default function PortalLayout({ user, onLogout, children }) {
         <div role="status" aria-live="polite" className="orac-offline-notice px-4 py-2 text-sm font-medium sm:px-6">
           <div className="mx-auto flex max-w-[1440px] items-center gap-2">
             <span className="h-2 w-2 shrink-0 rounded-full bg-amber-700 animate-pulse" aria-hidden="true" />
-            You’re offline. Entries are saved on this device as you work.
+            You’re offline. Some actions require a connection.
           </div>
         </div>
       )}
@@ -146,27 +160,23 @@ export default function PortalLayout({ user, onLogout, children }) {
       {/* Timesheets saved on this device: status line + the background sender (stays mounted on every page). */}
       <OfflineOutboxBar user={user} />
 
-      {/* Mobile navigation drawer (below 900px), same grouped navigation as the sidebar */}
+      {/* Mobile navigation drawer, with the same grouped navigation as the sidebar. */}
       {mobileMenuOpen && (
-        <div className="fixed inset-0 z-40 min-[1100px]:hidden">
-          {/* Backdrop */}
-          <div
-            className="fixed inset-0 bg-slate-950/20 backdrop-blur-xs transition-opacity"
-            onClick={() => setMobileMenuOpen(false)}
-            aria-hidden="true"
-          />
-          {/* 264px slide-out sidebar */}
-          <aside
+          <dialog
             ref={mobileMenuRef}
             id="mobile-nav-menu"
-            role="dialog"
-            aria-modal="true"
             aria-label="Navigation menu"
-            className="orac-sidebar fixed inset-y-0 left-0 z-50 w-[264px] max-w-[85vw] shadow-xl"
+            onCancel={(event) => {
+              event.preventDefault();
+              setMobileMenuOpen(false);
+            }}
+            onClick={(event) => {
+              if (event.target === event.currentTarget) setMobileMenuOpen(false);
+            }}
+            className="orac-sidebar orac-navigation-dialog fixed inset-y-0 left-0 right-auto m-0 h-full max-h-none w-[264px] max-w-[85vw] p-0 shadow-xl"
           >
             <SidebarPanel user={user} navGroups={navGroups} onLogout={onLogout} onNavigate={() => setMobileMenuOpen(false)} onClose={() => setMobileMenuOpen(false)} />
-          </aside>
-        </div>
+          </dialog>
       )}
 
       {/* Below 900px, primary destinations remain visible as labelled tabs.
@@ -192,7 +202,7 @@ export default function PortalLayout({ user, onLogout, children }) {
             </NavLink>
           );
         })}
-        <button type="button" className="orac-mobile-tab" onClick={() => setMobileMenuOpen(true)} aria-controls="mobile-nav-menu">
+        <button type="button" className="orac-mobile-tab" onClick={openMobileMenu} aria-haspopup="dialog" aria-expanded={mobileMenuOpen} aria-controls={mobileMenuOpen ? "mobile-nav-menu" : undefined}>
           <svg className="h-4 w-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true"><path d="M5 12h.01M12 12h.01M19 12h.01" strokeLinecap="round" /></svg>
           <span>More</span>
         </button>

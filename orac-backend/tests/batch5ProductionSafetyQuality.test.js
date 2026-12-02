@@ -105,6 +105,7 @@ test("Batch 5: Pre-Dispatch PPE Gate (S-11) — fail-closed blocking & complete 
   recordPreDispatchPpe(reqIncomplete, resIncomplete);
   assert.equal(resIncomplete.statusCode, 400);
   assert.equal(resIncomplete.body.code, "PPE_INSPECTION_FAILED");
+  assert.equal(resIncomplete.body.message, "The PPE inspection failed. Resolve all failed items with the supervisor before field work.");
   assert.equal(resIncomplete.body.data.status, "FAILED_BLOCKED");
 
   // 2. 100% compliant PPE checklist passes
@@ -324,6 +325,36 @@ test("Batch 5: Quality Inspection — critical item failure cannot be diluted & 
   assert.equal(resQaSignOff.statusCode, 200);
   assert.equal(resQaSignOff.body.inspection.status, "Signed_Off");
   assert.equal(resQaSignOff.body.inspection.signed_off_by, "u_hse");
+});
+
+test("HSE incident reporting accepts each offered severity and refuses unsupported severity", () => {
+  const db = makeMockDb();
+  const report = (severity) => {
+    const res = mockRes();
+    reportIncident({
+      body: {
+        incident_date: "2026-11-22",
+        site_location: "Fictional workshop",
+        severity,
+        description: "Fictional incident for severity validation",
+        immediate_action_taken: "Notified the supervisor"
+      },
+      user: { id: "u_tech_1", role: roles.TECHNICIAN, name: "Fixture Technician" },
+      db,
+      store: mockStore
+    }, res);
+    return res;
+  };
+
+  const severities = ["NEAR_MISS", "FIRST_AID", "LOST_TIME_INJURY", "FATALITY"];
+  for (const severity of severities) {
+    const res = report(severity);
+    assert.equal(res.statusCode, 201, severity);
+    assert.equal(res.body.data.severity, severity);
+  }
+
+  assert.equal(report("MEDICAL_TREATMENT").statusCode, 400);
+  assert.deepEqual(db.hse_incident_reports.map((incident) => incident.severity), severities);
 });
 
 test("Batch 5: HSE Incident Scoping — Technician sees only own reports; elevated sees all", () => {

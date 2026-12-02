@@ -165,7 +165,7 @@ test("Sensitive Control S-10: verifies and clears dispatch gate when induction i
   assert.equal(req.db.artisan_dispatch_allocations.length, 1);
 });
 
-test("Sensitive Control S-10: strictly blocks dispatch with 403 MINE_INDUCTION_EXPIRED when induction is expired", () => {
+test("Sensitive Control S-10: refuses allocation with 403 MINE_INDUCTION_EXPIRED when induction is expired", () => {
   const pastExpiry = "2026-01-01"; // Expired
   const { req, res } = createMockReqRes({
     db: {
@@ -195,7 +195,7 @@ test("Sensitive Control S-10: strictly blocks dispatch with 403 MINE_INDUCTION_E
   const data = res.getData();
   assert.equal(data.success, false);
   assert.equal(data.code, "MINE_INDUCTION_EXPIRED");
-  assert.match(data.message, /Sensitive Control S-10 Hard Stop/);
+  assert.equal(data.message, "Induction certificate (UNKI-IND-1002) for technician 'u-tech-2' at 'UNKI_CONCENTRATOR' expired on 2026-01-01.");
   assert.equal(req.db.artisan_dispatch_allocations.length, 0); // Must NOT allocate!
   assert.ok(req.db.audit_logs.some((l) => l.action === "MINE_INDUCTION_EXPIRED"));
 });
@@ -230,7 +230,7 @@ test("Sensitive Control S-10: strictly blocks dispatch with 403 MINE_INDUCTION_M
   const data = res.getData();
   assert.equal(data.success, false);
   assert.equal(data.code, "MINE_INDUCTION_MISSING");
-  assert.match(data.message, /Statutory safety gate blocked/);
+  assert.equal(data.message, "Technician 'u-tech-1' has no induction record on file for mine site 'MIMOSA_FLOTATION'.");
   assert.equal(req.db.artisan_dispatch_allocations.length, 0);
 });
 

@@ -83,12 +83,15 @@ export default function ProcurementPage({ user }) {
     supplier_po_id: "",
     grn_id: "",
     invoice_number: "",
-    invoice_amount: 0,
+    invoice_amount: "",
+    items: [],
     invoice_date: new Date().toISOString().slice(0, 10),
     tolerance_percent: 0.0
   });
 
   const [matchResult, setMatchResult] = useState(null);
+  const matchGrns = grns.filter((grn) => grn.supplier_po_id === matchForm.supplier_po_id);
+  const matchReceipt = matchGrns.find((grn) => grn.id === matchForm.grn_id);
 
   const canApprove = ["Admin", "Management", "Procurement & Stores"].includes(user?.role);
 
@@ -221,32 +224,50 @@ export default function ProcurementPage({ user }) {
   }
 
   // Handlers for 3-Way Match
+  function updateMatchForm(patch) {
+    setMatchResult(null);
+    setSuccessMsg("");
+    setError("");
+    setMatchForm((previous) => ({ ...previous, ...patch }));
+  }
+
+  function updateMatchItem(index, patch) {
+    updateMatchForm({
+      items: matchForm.items.map((item, itemIndex) => itemIndex === index ? { ...item, ...patch } : item)
+    });
+  }
+
   async function handleRunMatch(e) {
     e.preventDefault();
-    setSubmitting(true);
+    if (submitting) return;
     setError("");
+    setSuccessMsg("");
     setMatchResult(null);
+    const billed = matchForm.items.filter((item) => item.quantity !== "" || item.unit_price !== "" || (item.extra && item.item_code.trim()));
+    if (!matchReceipt || !matchForm.invoice_number.trim() || matchForm.invoice_amount === ""
+      || billed.length === 0 || billed.some((item) => !item.item_code.trim() || item.quantity === "" || item.unit_price === "")) {
+      setError("Choose the matching receipt and enter the invoice number, total, item code, quantity and unit price for each billed item.");
+      return;
+    }
+    setSubmitting(true);
     try {
-      const selectedPo = pos.find((p) => p.id === matchForm.supplier_po_id);
       const res = await procurement.threeWayMatch({
         supplier_po_id: matchForm.supplier_po_id,
         grn_id: matchForm.grn_id,
         tolerance_percent: Number(matchForm.tolerance_percent) || 0.0,
         invoice: {
-          invoice_number: matchForm.invoice_number,
-          invoice_amount: Number(matchForm.invoice_amount),
+          invoice_number: matchForm.invoice_number.trim(),
+          total_amount: Number(matchForm.invoice_amount),
           invoice_date: matchForm.invoice_date,
           currency: "USD",
-          items: selectedPo ? selectedPo.items.map((it) => ({
-            item_code: it.item_code,
-            billed_quantity: it.quantity,
-            billed_unit_price: it.unit_price,
-            total: Number((it.quantity * it.unit_price).toFixed(2))
-          })) : []
+          items: billed.map(({ item_code, quantity, unit_price }) => ({
+            item_code: item_code.trim(),
+            quantity: Number(quantity),
+            unit_price: Number(unit_price)
+          }))
         }
       });
       setMatchResult(res);
-      setSuccessMsg("3-Way matching verification executed.");
     } catch (err) {
       setError(err.message);
     } finally {
@@ -435,16 +456,28 @@ export default function ProcurementPage({ user }) {
             <SectionTitle title="Three-Way Matching Fraud Prevention Audit" />
             <div className="p-6 bg-white border border-gray-200 rounded-lg shadow-sm space-y-4">
               <p className="text-sm text-gray-600">
-                Cross-verifies Supplier Purchase Order rates, Goods Received Note delivery inspection quantities, and the Commercial Supplier Invoice before payment approval is authorized.
+                Compare the supplier invoice with the purchase order and the selected goods receipt. Payment approval is a separate step.
               </p>
 
-              <form onSubmit={handleRunMatch} className="grid grid-cols-1 md:grid-cols-2 gap-4">
+              <form onSubmit={handleRunMatch}>
+                <fieldset disabled={submitting} className="grid grid-cols-1 gap-4 md:grid-cols-2">
                 <div>
-                  <label className="block text-xs font-semibold text-gray-700 mb-1">Select Supplier PO</label>
+                  <label htmlFor="match-po" className="block text-xs font-semibold text-gray-700 mb-1">Select Supplier PO</label>
                   <select
+                    id="match-po"
                     className="w-full border border-gray-300 rounded-lg p-2 text-sm"
                     value={matchForm.supplier_po_id}
-                    onChange={(e) => setMatchForm({ ...matchForm, supplier_po_id: e.target.value })}
+                    onChange={(e) => {
+                      const po = pos.find((order) => order.id === e.target.value);
+                      updateMatchForm({
+                        supplier_po_id: e.target.value,
+                        grn_id: "",
+                        items: (po?.items ?? []).map(({ item_code, description, quantity, unit_price }) => ({
+                          item_code, description, ordered_quantity: quantity, ordered_unit_price: unit_price,
+                          quantity: "", unit_price: ""
+                        }))
+                      });
+                    }}
                     required
                   >
                     <option value="">-- Choose Supplier PO --</option>
@@ -455,60 +488,122 @@ export default function ProcurementPage({ user }) {
                 </div>
 
                 <div>
-                  <label className="block text-xs font-semibold text-gray-700 mb-1">Select GRN</label>
+                  <label htmlFor="match-grn" className="block text-xs font-semibold text-gray-700 mb-1">Select GRN</label>
                   <select
+                    id="match-grn"
                     className="w-full border border-gray-300 rounded-lg p-2 text-sm"
                     value={matchForm.grn_id}
-                    onChange={(e) => setMatchForm({ ...matchForm, grn_id: e.target.value })}
+                    onChange={(e) => updateMatchForm({ grn_id: e.target.value })}
+                    disabled={!matchGrns.length}
                     required
                   >
                     <option value="">-- Choose GRN --</option>
-                    {grns.map((g) => (
+                    {matchGrns.map((g) => (
                       <option key={g.id} value={g.id}>{g.grn_number} — {g.supplier_name} ({g.delivery_note_ref})</option>
                     ))}
                   </select>
+                  {matchForm.supplier_po_id && !matchGrns.length && (
+                    <p className="mt-1 text-ux-secondary text-orac-text-secondary">No goods receipt is available for this order.</p>
+                  )}
                 </div>
 
                 <div>
-                  <label className="block text-xs font-semibold text-gray-700 mb-1">Supplier Invoice Number</label>
+                  <label htmlFor="match-invoice-number" className="block text-xs font-semibold text-gray-700 mb-1">Supplier Invoice Number</label>
                   <input
+                    id="match-invoice-number"
                     type="text"
                     className="w-full border border-gray-300 rounded-lg p-2 text-sm"
                     placeholder="e.g. INV-DUNLOP-8821"
                     value={matchForm.invoice_number}
-                    onChange={(e) => setMatchForm({ ...matchForm, invoice_number: e.target.value })}
+                    onChange={(e) => updateMatchForm({ invoice_number: e.target.value })}
                     required
                   />
                 </div>
 
                 <div>
-                  <label className="block text-xs font-semibold text-gray-700 mb-1">Supplier Invoiced Amount (USD)</label>
+                  <label htmlFor="match-invoice-total" className="block text-xs font-semibold text-gray-700 mb-1">Supplier invoice total (USD)</label>
                   <input
+                    id="match-invoice-total"
                     type="number"
+                    min="0"
                     step="0.01"
                     className="w-full border border-gray-300 rounded-lg p-2 text-sm"
                     value={matchForm.invoice_amount}
-                    onChange={(e) => setMatchForm({ ...matchForm, invoice_amount: e.target.value })}
+                    onChange={(e) => updateMatchForm({ invoice_amount: e.target.value })}
                     required
                   />
                 </div>
 
                 <div>
-                  <label className="block text-xs font-semibold text-gray-700 mb-1">Allowed Variance Tolerance (%)</label>
+                  <label htmlFor="match-tolerance" className="block text-xs font-semibold text-gray-700 mb-1">Allowed Variance Tolerance (%)</label>
                   <input
+                    id="match-tolerance"
                     type="number"
+                    min="0"
                     step="0.1"
                     className="w-full border border-gray-300 rounded-lg p-2 text-sm"
                     value={matchForm.tolerance_percent}
-                    onChange={(e) => setMatchForm({ ...matchForm, tolerance_percent: e.target.value })}
+                    onChange={(e) => updateMatchForm({ tolerance_percent: e.target.value })}
                   />
                 </div>
 
-                <div className="flex items-end">
-                  <Button type="submit" disabled={submitting}>
-                    {submitting ? "Verifying..." : "Execute 3-Way Match Verification"}
+                {matchForm.items.length > 0 && (
+                  <div className="space-y-2 md:col-span-2">
+                    <h3 className="font-semibold">Invoice lines</h3>
+                    <p className="text-ux-secondary text-orac-text-secondary">
+                      Copy the quantity and unit price from the invoice. Leave both fields blank for items the supplier did not bill.
+                    </p>
+                    {matchForm.items.map((item, index) => (
+                      <div key={index} className="grid gap-3 rounded-lg border border-orac-border p-3 sm:grid-cols-2">
+                        {item.extra ? (
+                          <label className="text-ux-secondary text-orac-text-primary sm:col-span-2">
+                            Additional invoice item code
+                            <input
+                              value={item.item_code}
+                              className="orac-control mt-1 block w-full rounded-lg border border-orac-border p-2"
+                              onChange={(e) => updateMatchItem(index, { item_code: e.target.value })}
+                            />
+                          </label>
+                        ) : (
+                        <div className="sm:col-span-2">
+                          <p className="font-semibold">{item.description || item.item_code} · {item.item_code}</p>
+                          <p className="text-ux-secondary text-orac-text-secondary">
+                            Ordered {item.ordered_quantity} at {formatCurrency(item.ordered_unit_price)}
+                            {matchReceipt && ` · Received ${(matchReceipt.items ?? []).reduce((count, line) =>
+                              line.item_code === item.item_code ? count + Number(line.received_quantity || 0) : count, 0)}`}
+                          </p>
+                        </div>
+                        )}
+                        {[["quantity", "Billed quantity"], ["unit_price", "Billed unit price (USD)"]].map(([field, label]) => (
+                          <label key={field} className="text-ux-secondary text-orac-text-primary">
+                            {label}
+                            <input
+                              aria-label={`${label} for ${item.item_code || `additional item ${index + 1}`}`}
+                              type="number"
+                              min="0"
+                              step="any"
+                              value={item[field]}
+                              className="orac-control mt-1 block w-full rounded-lg border border-orac-border p-2"
+                              onChange={(e) => updateMatchItem(index, { [field]: e.target.value })}
+                            />
+                          </label>
+                        ))}
+                      </div>
+                    ))}
+                    <Button type="button" variant="secondary" onClick={() => updateMatchForm({
+                      items: [...matchForm.items, { item_code: "", quantity: "", unit_price: "", extra: true }]
+                    })}>
+                      Add invoice item
+                    </Button>
+                  </div>
+                )}
+
+                <div className="flex items-end md:col-span-2">
+                  <Button type="submit" disabled={submitting || !matchReceipt}>
+                    {submitting ? "Checking..." : "Check invoice match"}
                   </Button>
                 </div>
+                </fieldset>
               </form>
             </div>
 
@@ -516,29 +611,29 @@ export default function ProcurementPage({ user }) {
               <div className={`p-6 border rounded-lg shadow-sm space-y-4 ${matchResult.is_match ? "bg-emerald-50 border-emerald-300" : "bg-red-50 border-red-300"}`}>
                 <div className="flex justify-between items-center">
                   <h3 className={`text-lg font-bold ${matchResult.is_match ? "text-emerald-900" : "text-red-900"}`}>
-                    {matchResult.is_match ? "3-WAY MATCH PASSED — PAYMENT AUTHORIZED" : "3-WAY MATCH FAILED — PAYMENT BLOCKED"}
+                    {matchResult.is_match ? "Invoice match passed" : "Invoice discrepancies found"}
                   </h3>
                   <Badge variant={matchResult.is_match ? "success" : "danger"}>
-                    {matchResult.status}
+                    {matchResult.is_match ? "Passed" : "Needs review"}
                   </Badge>
                 </div>
 
                 <div className="grid grid-cols-2 md:grid-cols-4 gap-4 text-sm">
                   <div>
-                    <span className="text-xs text-gray-500">PO Amount</span>
-                    <p className="font-semibold">{formatCurrency(matchResult.po_amount)}</p>
+                    <span className="text-xs text-gray-500">PO value for billed items</span>
+                    <p className="font-semibold">{formatCurrency(matchResult.summary.po_subtotal)}</p>
                   </div>
                   <div>
-                    <span className="text-xs text-gray-500">Invoiced Amount</span>
-                    <p className="font-semibold">{formatCurrency(matchResult.invoice_amount)}</p>
+                    <span className="text-xs text-gray-500">Declared invoice total</span>
+                    <p className="font-semibold">{formatCurrency(matchResult.summary.invoice_total)}</p>
                   </div>
                   <div>
-                    <span className="text-xs text-gray-500">Variance Amount</span>
-                    <p className="font-semibold">{formatCurrency(matchResult.variance_amount)}</p>
+                    <span className="text-xs text-gray-500">Sum of invoice lines</span>
+                    <p className="font-semibold">{formatCurrency(matchResult.summary.invoice_subtotal)}</p>
                   </div>
                   <div>
-                    <span className="text-xs text-gray-500">Variance %</span>
-                    <p className="font-semibold">{(matchResult.variance_percent || 0).toFixed(2)}%</p>
+                    <span className="text-xs text-gray-500">Received value for billed items</span>
+                    <p className="font-semibold">{formatCurrency(matchResult.summary.grn_verified_value)}</p>
                   </div>
                 </div>
 
