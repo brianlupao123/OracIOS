@@ -135,6 +135,55 @@ test("fail closed on a pool error, with one generic response -- never a 429, nev
   assert.deepEqual(other.res.body, result.res.body, "the same generic failure, regardless of which group failed");
 });
 
+test("SEC-RL-01 (3 December 2026): a pool failure is classified in the server log, without ever logging the connection string, query text, or request data", async () => {
+  const originalConsoleError = console.error;
+  const logs = [];
+  console.error = (...args) => logs.push(args);
+  try {
+    // A real driver-style error carries a SQLSTATE .code -- e.g. 57014 (statement_timeout).
+    const driverError = Object.assign(new Error("canceling statement due to statement timeout"), { code: "57014" });
+    const pool = makeFakePool({ rejectWith: driverError });
+    const mw = createPublicEndpointLimits({ env: {}, pool });
+    await run(mw, post("/leads"));
+
+    assert.equal(logs.length, 1, "exactly one failure log per failed check");
+    const [message, detail] = logs[0];
+    assert.equal(message, "Rate limit check failed");
+    assert.equal(detail.group, "leads");
+    assert.equal(detail.errorCode, "57014");
+    assert.equal(detail.isClientSideTimeout, false, "a real driver error must not be classified as the client-side race timer");
+    assert.equal(typeof detail.elapsedMs, "number");
+
+    const serialized = JSON.stringify(detail).toLowerCase();
+    assert.equal(serialized.includes("statement timeout"), false, "the error's own message text must never be logged");
+    assert.equal(serialized.includes("password"), false);
+    assert.equal(serialized.includes("postgres"), false);
+  } finally {
+    console.error = originalConsoleError;
+  }
+});
+
+test("SEC-RL-01 (3 December 2026): a client-side race timeout is classified distinctly from a thrown driver error", async () => {
+  const originalConsoleError = console.error;
+  const logs = [];
+  console.error = (...args) => logs.push(args);
+  try {
+    // hitRateLimitCounter's own race (pool.js) rejects with exactly this Error, with no .code, when its
+    // client-side timer fires first -- simulated directly here rather than via a real 500ms wait, since
+    // the middleware hardcodes RATE_LIMIT_QUERY_TIMEOUT_MS and does not expose it for injection.
+    const pool = makeFakePool({ rejectWith: new Error("RATE_LIMIT_QUERY_TIMEOUT") });
+    const mw = createPublicEndpointLimits({ env: {}, pool });
+    await run(mw, post("/leads"));
+
+    assert.equal(logs.length, 1);
+    const [, detail] = logs[0];
+    assert.equal(detail.isClientSideTimeout, true, "the race timer's own error must be distinguishable from a thrown driver error");
+    assert.equal(detail.errorCode, null, "the client-side timer's own Error has no SQLSTATE");
+  } finally {
+    console.error = originalConsoleError;
+  }
+});
+
 test("fail closed on a pool timeout as well as a pool rejection", async () => {
   const pool = makeFakePool({ delayMs: 50 });
   const mw = createPublicEndpointLimits({ env: {}, pool, groupLimits: {} });

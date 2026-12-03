@@ -231,13 +231,25 @@ export function createPublicEndpointLimits({ env = process.env, now = Date.now, 
     const windowStart = Math.floor(now() / cfg.windowMs) * cfg.windowMs;
 
     if (pool) {
+      const checkStartedAt = now();
       try {
         const count = await hitRateLimitCounter({
           pool, budgetGroup: group, limiterKey, windowStart, timeoutMs: RATE_LIMIT_QUERY_TIMEOUT_MS
         });
         if (count > limit) { tooMany(res, windowStart + cfg.windowMs, now); return false; }
         return true;
-      } catch {
+      } catch (err) {
+        // SEC-RL-01 (3 December 2026): classify the failure so it can be told apart after the fact --
+        // never the connection string, query text, or any request/account data, only a SQLSTATE/driver
+        // error code (if any), the error's own name, whether it was this file's own client-side race
+        // timer (see hitRateLimitCounter in pool.js) rather than a thrown driver error, and elapsed time.
+        console.error("Rate limit check failed", {
+          group,
+          elapsedMs: now() - checkStartedAt,
+          errorCode: err && err.code ? err.code : null,
+          errorName: err && err.name ? err.name : null,
+          isClientSideTimeout: Boolean(err && err.message === "RATE_LIMIT_QUERY_TIMEOUT")
+        });
         // SEC-RL-01: fail closed for every group -- the shared limiter being unreachable is not a
         // green light. Generic response, identical regardless of group; see tempUnavailable().
         tempUnavailable(res);
