@@ -591,7 +591,7 @@ export default function VirtualSurveysPage({ user }) {
 
       {/* Book Survey Modal */}
       {bookModalOpen && (
-        <Modal isOpen title="Book Virtual Technical Survey Appointment" onClose={() => {
+        <Modal isOpen nativeDialog title="Book Virtual Technical Survey Appointment" onClose={() => {
           if (!submitting) setBookModalOpen(false);
         }}>
           <form onSubmit={handleBookSurvey} className="space-y-4">
