@@ -9,10 +9,16 @@ import Button from "../components/ui/Button.jsx";
 import Badge from "../components/ui/Badge.jsx";
 import SectionTitle from "../components/ui/SectionTitle.jsx";
 
+const METRIC_UNITS = {
+  vibration_rms_mms: "mm/s RMS",
+  bearing_temp_celsius: "°C",
+  casing_wear_depth_mm: "mm"
+};
+
 const TABS = [
   { id: "overview", label: "Overview & Plant Fleet Health" },
   { id: "ingest", label: "Live Sensor Ingestion & Vibration Stream" },
-  { id: "alerts", label: "Condition Alerts & Predictive USD Quotes" },
+  { id: "alerts", label: "Condition Alerts" },
   { id: "sync", label: "Offline Mobile Sync Journal" }
 ];
 
@@ -23,7 +29,7 @@ export default function PlantTelemetryPage({ user }) {
   const [successMsg, setSuccessMsg] = useState("");
 
   const [summary, setSummary] = useState(null);
-  const [alertsList, setAlertsList] = useState([]);
+  const [alertsList, setAlertsList] = useState(null);
   const [syncJournal, setSyncJournal] = useState([]);
   const [selectedTagTelemetry, setSelectedTagTelemetry] = useState(null);
 
@@ -57,17 +63,17 @@ export default function PlantTelemetryPage({ user }) {
     setLoading(true);
     setError("");
     try {
-      const [sumRes, altRes, synRes, tagRes] = await Promise.all([
-        telemetry.getSummary().catch(() => ({ data: null })),
-        telemetry.listAlerts().catch(() => ({ data: [] })),
-        sync.getJournal().catch(() => ({ data: [] })),
-        telemetry.getEquipmentTelemetry("TAG-PU-101").catch(() => ({ data: null }))
+      const [nextSummary, nextAlerts, nextJournal, nextEquipment] = await Promise.all([
+        telemetry.getSummary().catch(() => null),
+        telemetry.listAlerts().catch(() => null),
+        sync.getJournal().catch(() => []),
+        telemetry.getEquipmentTelemetry("TAG-PU-101").catch(() => null)
       ]);
 
-      setSummary(sumRes?.data || null);
-      setAlertsList(altRes?.data || []);
-      setSyncJournal(synRes?.data || []);
-      setSelectedTagTelemetry(tagRes?.data || null);
+      setSummary(nextSummary);
+      setAlertsList(nextAlerts);
+      setSyncJournal(nextJournal);
+      setSelectedTagTelemetry(nextEquipment);
     } catch (err) {
       setError(err.message || "Failed to load telemetry data");
     } finally {
@@ -85,7 +91,7 @@ export default function PlantTelemetryPage({ user }) {
     setError("");
     setSuccessMsg("");
     try {
-      const res = await telemetry.ingest({
+      const { telemetry: reading, alert } = await telemetry.ingest({
         sensor_id: sensorForm.sensor_id,
         equipment_tag_id: sensorForm.equipment_tag_id,
         equipment_tag_name: sensorForm.equipment_tag_name,
@@ -100,13 +106,9 @@ export default function PlantTelemetryPage({ user }) {
         }
       });
 
-      const { telemetry: tel, alert, quote } = res.data;
-      let msg = `Sensor reading logged: Status ${tel.status}.`;
+      let msg = `Sensor reading logged: Status ${reading.status}.`;
       if (alert) {
         msg += ` Threshold alert triggered (${alert.alert_type} - ${alert.severity}).`;
-      }
-      if (quote) {
-        msg += ` Predictive USD quote ${quote.quote_number} automatically generated!`;
       }
       setSuccessMsg(msg);
       setIngestModalOpen(false);
@@ -141,12 +143,12 @@ export default function PlantTelemetryPage({ user }) {
     <div className="space-y-6">
       <PageHeaderBanner
         badge="Subsystems 12 & 13"
-        description="Plant IoT Condition Monitoring, Slurry Pump Vibration Analysis, Predictive Maintenance USD Quotations, and Offline Mobile Synchronization."
+        description="Monitor equipment condition, review sensor alerts, and inspect the offline sync journal."
         title="Plant Telemetry & Sync Engine"
       />
 
       <div className="flex flex-wrap items-center justify-between gap-4 border-b border-gray-200 dark:border-gray-800 pb-3">
-        <TabNav activeTab={activeTab} onTabChange={setActiveTab} tabs={TABS} />
+        <TabNav tabs={TABS} activeId={activeTab} onChange={setActiveTab} label="Plant telemetry sections" />
         <div className="flex items-center gap-2">
           <Button
             onClick={() => {
@@ -178,7 +180,7 @@ export default function PlantTelemetryPage({ user }) {
       {loading ? (
         <PageLoadingSkeleton />
       ) : (
-        <div role="tabpanel">
+        <div role="tabpanel" id={`panel-${activeTab}`} aria-labelledby={`tab-${activeTab}`}>
           {activeTab === "overview" && (
             <div className="space-y-6">
               {/* Plant Telemetry KPI Ribbon */}
@@ -188,7 +190,7 @@ export default function PlantTelemetryPage({ user }) {
                     MONITORED PUMPS & ASSETS
                   </div>
                   <div className="mt-2 text-3xl font-bold text-gray-900 dark:text-white">
-                    {summary?.monitored_equipment_count || 1}
+                    {summary?.monitored_equipment_count ?? 'Unavailable'}
                   </div>
                   <div className="mt-1 text-xs text-gray-500 dark:text-gray-400">Telemetry gateways connected</div>
                 </div>
@@ -197,29 +199,29 @@ export default function PlantTelemetryPage({ user }) {
                   <div className="text-xs font-semibold text-gray-500 dark:text-gray-400">ACTIVE CRITICAL ALERTS</div>
                   <div className="mt-2 flex items-baseline gap-2">
                     <span className="text-3xl font-bold text-red-600 dark:text-red-400">
-                      {summary?.critical_alerts_count || 0}
+                      {summary?.critical_alerts_count ?? 'Unavailable'}
                     </span>
-                    <span className="text-xs text-gray-400">Requires relining</span>
+                    <span className="text-xs text-gray-400">Review required</span>
                   </div>
-                  <div className="mt-1 text-xs text-gray-500 dark:text-gray-400">Vibration &gt; 7.1 mm/s or Wear &gt; 8mm</div>
+                  <div className="mt-1 text-xs text-gray-500 dark:text-gray-400">Vibration, temperature or wear thresholds</div>
                 </div>
 
                 <div className="rounded-xl border border-gray-200 dark:border-gray-800 bg-white dark:bg-gray-900 p-4 shadow-sm">
-                  <div className="text-xs font-semibold text-gray-500 dark:text-gray-400">PREDICTIVE USD QUOTES (S-08)</div>
+                  <div className="text-xs font-semibold text-gray-500 dark:text-gray-400">ACTIVE WARNING ALERTS</div>
                   <div className="mt-2 flex items-baseline gap-2">
                     <span className="text-3xl font-bold text-emerald-600 dark:text-emerald-400">
-                      {summary?.auto_predictive_quotes_generated || 0}
+                      {summary?.warning_alerts_count ?? 'Unavailable'}
                     </span>
-                    <span className="text-xs text-gray-400">Drafted automatically</span>
+                    <span className="text-xs text-gray-400">Review required</span>
                   </div>
-                  <div className="mt-1 text-xs text-gray-500 dark:text-gray-400">Pre-emptive lining quote generation</div>
+                  <div className="mt-1 text-xs text-gray-500 dark:text-gray-400">Early equipment condition warnings</div>
                 </div>
 
                 <div className="rounded-xl border border-gray-200 dark:border-gray-800 bg-white dark:bg-gray-900 p-4 shadow-sm">
                   <div className="text-xs font-semibold text-gray-500 dark:text-gray-400">PLANT FLEET HEALTH</div>
                   <div className="mt-2">
                     <Badge tone={summary?.critical_alerts_count > 0 ? "danger" : "success"}>
-                      {summary?.fleet_health_index || "OPTIMAL"}
+                      {summary?.fleet_health_index ?? "Unavailable"}
                     </Badge>
                   </div>
                   <div className="mt-1 text-xs text-gray-500 dark:text-gray-400">Zimplats, Unki, Mimosa overall</div>
@@ -233,7 +235,7 @@ export default function PlantTelemetryPage({ user }) {
                   <div className="rounded-lg border border-gray-200 dark:border-gray-800 bg-gray-50 dark:bg-gray-800 p-4">
                     <div className="text-xs font-semibold text-gray-500 dark:text-gray-400">Vibration RMS (ISO 10816-3)</div>
                     <div className="mt-1 text-2xl font-bold text-gray-900 dark:text-white">
-                      {selectedTagTelemetry?.latest_vibration_rms || 2.1} mm/s
+                      {selectedTagTelemetry?.latest_vibration_rms ?? "Not recorded"} mm/s
                     </div>
                     <div className="mt-1 text-xs text-gray-500 dark:text-gray-400">Normal &le; 4.5 | Critical &gt; 7.1</div>
                   </div>
@@ -241,7 +243,7 @@ export default function PlantTelemetryPage({ user }) {
                   <div className="rounded-lg border border-gray-200 dark:border-gray-800 bg-gray-50 dark:bg-gray-800 p-4">
                     <div className="text-xs font-semibold text-gray-500 dark:text-gray-400">Bearing Temperature</div>
                     <div className="mt-1 text-2xl font-bold text-gray-900 dark:text-white">
-                      {selectedTagTelemetry?.latest_bearing_temp || 52.0} °C
+                      {selectedTagTelemetry?.latest_bearing_temp ?? "Not recorded"} °C
                     </div>
                     <div className="mt-1 text-xs text-gray-500 dark:text-gray-400">Normal &le; 75.0 | Critical &gt; 90.0</div>
                   </div>
@@ -249,14 +251,14 @@ export default function PlantTelemetryPage({ user }) {
                   <div className="rounded-lg border border-gray-200 dark:border-gray-800 bg-gray-50 dark:bg-gray-800 p-4">
                     <div className="text-xs font-semibold text-gray-500 dark:text-gray-400">Ultrasonic Wear Depth</div>
                     <div className="mt-1 text-2xl font-bold text-emerald-600 dark:text-emerald-400">
-                      {selectedTagTelemetry?.latest_casing_wear_depth || 3.2} mm
+                      {selectedTagTelemetry?.latest_casing_wear_depth ?? "Not recorded"} mm
                     </div>
                     <div className="mt-1 text-xs text-gray-500 dark:text-gray-400">Warning &gt; 6.0 | Critical &gt; 8.0</div>
                   </div>
                 </div>
 
                 <div className="rounded-lg border border-gray-200 dark:border-gray-800 bg-gray-50 dark:bg-gray-950 p-4 text-xs text-gray-700 dark:text-gray-300">
-                  <strong>Predictive Maintenance Policy:</strong> When casing ultrasonic wear reaches 8.0 mm or bearing vibration exceeds 7.1 mm/s RMS, the ORAC AI engine auto-generates a commercial quote for replacement cold-vulcanized rubber lining kits, allocating certified specialist artisan labor in strict USD.
+                  <strong>Predictive Maintenance Policy:</strong> Readings at or above a warning or critical threshold appear in Condition Alerts. Review the reading and record the maintenance action. Quotations start separately in the commercial workflow.
                 </div>
               </div>
             </div>
@@ -287,74 +289,35 @@ export default function PlantTelemetryPage({ user }) {
 
           {activeTab === "alerts" && (
             <div className="space-y-4">
-              <div className="flex items-center justify-between">
-                <SectionTitle title="Plant Condition Alerts & Predictive Quotations Register" />
-                <span className="text-xs text-gray-500 dark:text-gray-400">{alertsList.length} total alerts recorded</span>
-              </div>
-
-              {alertsList.length === 0 ? (
-                <div className="rounded-xl border border-gray-200 dark:border-gray-800 bg-white dark:bg-gray-900 p-8 text-center text-gray-500 dark:text-gray-400">
-                  <div className="text-2xl text-emerald-600 dark:text-emerald-400">✓</div>
-                  <div className="mt-2 font-medium text-gray-900 dark:text-white">Zero Active Threshold Alerts</div>
-                  <div className="mt-1 text-xs">All monitored equipment operating within ISO vibration and wear tolerances.</div>
-                </div>
+              <SectionTitle title="Plant Condition Alerts" />
+              {alertsList === null ? (
+                <ErrorBanner message="Condition alerts are unavailable." />
               ) : (
-                <div className="overflow-x-auto rounded-xl border border-gray-200 dark:border-gray-800 bg-white dark:bg-gray-900">
-                  <DataTable
-                    columns={[
-                      {
-                        header: "Alert Type",
-                        accessor: "alert_type",
-                        cell: (row) => (
-                          <div>
-                            <div className="font-semibold text-gray-900 dark:text-white">{row.alert_type}</div>
-                            <div className="text-xs font-mono text-gray-500 dark:text-gray-400">{row.equipment_tag_id}</div>
-                          </div>
-                        )
-                      },
-                      {
-                        header: "Severity",
-                        accessor: "severity",
-                        cell: (row) => (
-                          <Badge tone={row.severity === "CRITICAL" ? "danger" : "warning"}>
-                            {row.severity}
-                          </Badge>
-                        )
-                      },
-                      {
-                        header: "Metric Value",
-                        accessor: "trigger_value",
-                        cell: (row) => (
-                          <div className="text-xs">
-                            <span className="font-bold text-red-600 dark:text-red-400">{row.trigger_value}</span>
-                            <span className="text-gray-400"> (Limit: {row.threshold_value})</span>
-                          </div>
-                        )
-                      },
-                      {
-                        header: "Status",
-                        accessor: "status",
-                        cell: (row) => (
-                          <Badge tone={row.status === "ACTIVE" ? "danger" : "success"}>
-                            {row.status}
-                          </Badge>
-                        )
-                      },
-                      {
-                        header: "Auto-Quote (USD S-08)",
-                        accessor: "auto_quote_id",
-                        cell: (row) => row.auto_quote_id ? (
-                          <div className="text-xs font-mono text-emerald-600 dark:text-emerald-400">
-                            {row.auto_quote_id}
-                          </div>
-                        ) : (
-                          <span className="text-xs text-gray-400">None</span>
-                        )
-                      },
-                      {
-                        header: "Action",
-                        accessor: "id",
-                        cell: (row) => row.status === "ACTIVE" ? (
+                <DataTable
+                  columns={["Equipment & Site", "Condition", "Severity", "Reading & Threshold", "Recorded At", "Status", "Historical Quote", "Action"]}
+                  rows={alertsList}
+                  emptyText="No condition alerts recorded"
+                  hideEmptyColumns
+                  renderRow={(row) => (
+                    <tr key={row.id}>
+                      <td className="px-4 py-3">
+                        <div>{row.equipment_tag_id}</div>
+                        <div className="text-xs text-orac-text-muted">{row.mine_site || "Site not recorded"}</div>
+                      </td>
+                      <td className="px-4 py-3">{row.alert_type}</td>
+                      <td className="px-4 py-3">
+                        <Badge tone={row.severity === "CRITICAL" ? "danger" : "warning"}>{row.severity}</Badge>
+                      </td>
+                      <td className="px-4 py-3">
+                        {row.trigger_value} / {row.threshold_value} {METRIC_UNITS[row.trigger_metric]}
+                      </td>
+                      <td className="px-4 py-3">{row.created_at ? new Date(row.created_at).toLocaleString() : "Not recorded"}</td>
+                      <td className="px-4 py-3">
+                        <Badge tone={row.status === "ACTIVE" ? "danger" : "success"}>{row.status}</Badge>
+                      </td>
+                      <td className="px-4 py-3">{row.auto_quote_id}</td>
+                      <td className="px-4 py-3">
+                        {row.status === "ACTIVE" && (
                           <Button
                             onClick={() => {
                               setSelectedAlert(row);
@@ -365,14 +328,11 @@ export default function PlantTelemetryPage({ user }) {
                           >
                             Resolve Alert
                           </Button>
-                        ) : (
-                          <span className="text-xs text-gray-500">Resolved</span>
-                        )
-                      }
-                    ]}
-                    data={alertsList}
-                  />
-                </div>
+                        )}
+                      </td>
+                    </tr>
+                  )}
+                />
               )}
             </div>
           )}
@@ -391,55 +351,22 @@ export default function PlantTelemetryPage({ user }) {
 
               <div className="overflow-x-auto rounded-xl border border-gray-200 dark:border-gray-800 bg-white dark:bg-gray-900">
                 <DataTable
-                  columns={[
-                    {
-                      header: "Mutation ID",
-                      accessor: "client_mutation_id",
-                      cell: (row) => (
-                        <div className="font-mono text-xs text-gray-700 dark:text-gray-300">
-                          {row.client_mutation_id}
-                        </div>
-                      )
-                    },
-                    {
-                      header: "Entity & Target",
-                      accessor: "entity_type",
-                      cell: (row) => (
-                        <div className="text-xs">
-                          <span className="font-semibold text-gray-900 dark:text-white">{row.entity_type}</span>
-                          <span className="text-gray-500 dark:text-gray-400"> ({row.entity_id})</span>
-                        </div>
-                      )
-                    },
-                    {
-                      header: "Operation",
-                      accessor: "operation",
-                      cell: (row) => (
-                        <Badge tone={row.operation === "INSERT" ? "success" : "info"}>
-                          {row.operation}
-                        </Badge>
-                      )
-                    },
-                    {
-                      header: "Sync Status",
-                      accessor: "sync_status",
-                      cell: (row) => (
-                        <Badge tone={row.sync_status === "COMMITTED" ? "success" : "warning"}>
-                          {row.sync_status}
-                        </Badge>
-                      )
-                    },
-                    {
-                      header: "Synced At",
-                      accessor: "server_timestamp",
-                      cell: (row) => (
-                        <div className="text-xs text-gray-500 dark:text-gray-400">
-                          {new Date(row.server_timestamp).toLocaleString()}
-                        </div>
-                      )
-                    }
-                  ]}
-                  data={syncJournal}
+                  columns={["Mutation ID", "Entity & Target", "Operation", "Sync Status", "Synced At"]}
+                  rows={syncJournal}
+                  emptyText="No offline sync entries recorded"
+                  renderRow={(row) => (
+                    <tr key={row.id ?? row.client_mutation_id}>
+                      <td className="px-4 py-3 font-mono">{row.client_mutation_id}</td>
+                      <td className="px-4 py-3">{row.entity_type} ({row.entity_id})</td>
+                      <td className="px-4 py-3">{row.operation}</td>
+                      <td className="px-4 py-3">
+                        <Badge tone={row.sync_status === "COMMITTED" ? "success" : "warning"}>{row.sync_status}</Badge>
+                      </td>
+                      <td className="px-4 py-3">
+                        {row.server_timestamp ? new Date(row.server_timestamp).toLocaleString() : "Not recorded"}
+                      </td>
+                    </tr>
+                  )}
                 />
               </div>
             </div>
