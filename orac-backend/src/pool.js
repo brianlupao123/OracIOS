@@ -149,8 +149,18 @@ export async function closeRateLimitPool() {
 // that itself fails, the connection is treated as unhealthy and discarded (release(true)) rather than
 // returned to the pool for reuse. The original error (with its real SQLSTATE) is always rethrown, never
 // masked by a secondary rollback failure.
-async function withBoundedTransaction(targetPool, boundMs, work) {
-  const client = await targetPool.connect(); // checkout expiry/failure: nothing checked out, propagates as-is
+//
+// SEC-RL-01 checkout-vs-execution correction (3 December 2026): checkout (targetPool.connect(), in
+// withBoundedTransactionFromPool below) is bounded solely by the pool's own connectionTimeoutMillis
+// (10s) -- never by boundMs. A diagnosis (this date) proved that racing checkout together with the
+// transaction against the same boundMs budget produces a fail-closed 503 on a single, genuinely
+// legitimate request whenever the connection happens to be cold (first request after Fly/Neon
+// idle-scale-down) -- zero real contention, pure false positive. hitRateLimitCounter() below now checks
+// out its client BEFORE starting its race, so only the already-checked-out transaction (BEGIN through
+// COMMIT/ROLLBACK) is ever timed against boundMs; this function takes an already-checked-out `client`
+// rather than checking one out itself, so it has no opinion on how its caller bounds (or doesn't bound)
+// checkout.
+async function withBoundedTransaction(client, boundMs, work) {
   let released = false;
   const releaseOnce = (poison) => {
     if (released) return;
@@ -176,6 +186,14 @@ async function withBoundedTransaction(targetPool, boundMs, work) {
   }
 }
 
+// Checks out a client (expiry/failure: nothing checked out, propagates as-is) and runs it through
+// withBoundedTransaction() above. Used by callers (sweepExpiredRateLimitCounters) that do not race
+// checkout+transaction against a client-side timer at all.
+async function withBoundedTransactionFromPool(targetPool, boundMs, work) {
+  const client = await targetPool.connect();
+  return withBoundedTransaction(client, boundMs, work);
+}
+
 // Atomic shared increment: INSERT ... ON CONFLICT ... DO UPDATE is row-level atomic in PostgreSQL, so two
 // concurrent callers against the same (budget_group, limiter_key, window_start) -- whether two requests on
 // one machine or two different Fly machines -- serialise correctly on that one row. No application-level
@@ -186,8 +204,10 @@ async function withBoundedTransaction(targetPool, boundMs, work) {
 // sufficient (a prior revision's contract; tests/distributedRateLimit.test.js's fake pool was updated to
 // match).
 export async function hitRateLimitCounter({ pool: targetPool, budgetGroup, limiterKey, windowStart, timeoutMs = RATE_LIMIT_QUERY_TIMEOUT_MS }) {
-  const operation = withBoundedTransaction(targetPool, RATE_LIMIT_QUERY_TIMEOUT_MS, async (client) => {
-    const result = await client.query(
+  const client = await targetPool.connect(); // checkout: bounded only by the pool's own connectionTimeoutMillis, never by timeoutMs
+
+  const transactionWork = withBoundedTransaction(client, timeoutMs, async (c) => {
+    const result = await c.query(
       `INSERT INTO rate_limit_counters (budget_group, limiter_key, window_start, count, updated_at)
        VALUES ($1, $2, $3, 1, now())
        ON CONFLICT (budget_group, limiter_key, window_start)
@@ -204,7 +224,7 @@ export async function hitRateLimitCounter({ pool: targetPool, budgetGroup, limit
     timer.unref?.();
   });
   try {
-    return await Promise.race([operation, timeoutPromise]);
+    return await Promise.race([transactionWork, timeoutPromise]);
   } finally {
     clearTimeout(timer);
   }
@@ -220,7 +240,7 @@ export async function hitRateLimitCounter({ pool: targetPool, budgetGroup, limit
 export async function sweepExpiredRateLimitCounters({ pool: targetPool = rateLimitPool } = {}) {
   const RATE_LIMIT_RETENTION_MS = 30 * 60 * 1000; // 2x the longest configured window (15 minutes)
   const cutoff = Date.now() - RATE_LIMIT_RETENTION_MS;
-  return withBoundedTransaction(targetPool, RATE_LIMIT_QUERY_TIMEOUT_MS, (client) =>
+  return withBoundedTransactionFromPool(targetPool, RATE_LIMIT_QUERY_TIMEOUT_MS, (client) =>
     client.query("DELETE FROM rate_limit_counters WHERE window_start < $1", [cutoff])
   );
 }

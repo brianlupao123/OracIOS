@@ -198,18 +198,30 @@ test("checkout expiry: a pool.connect() rejection propagates and nothing is chec
   assert.equal(pool.releases.length, 0, "nothing was ever checked out, so there is nothing to release");
 });
 
-test("late checkout: a connect() that resolves after the caller's own race has already timed out still runs to completion and releases its client -- never leaks a checked-out connection", async () => {
+// SEC-RL-01 checkout-vs-execution correction (3 December 2026): a real staging 503, reproduced by Brian
+// on a genuine password-reset attempt, traced to this exact scenario -- checkout racing the same budget as
+// execution meant a cold (but otherwise healthy) connection alone could trip RATE_LIMIT_QUERY_TIMEOUT with
+// zero real contention. Checkout is now bounded only by the pool itself, never by timeoutMs.
+test("checkout delay alone does not trip the race: a slow connect() is bounded only by the pool, never by timeoutMs", async () => {
   const pool = makeFakePool({ connectDelayMs: 100 });
+  const result = await hitRateLimitCounter({ pool, budgetGroup: "leads", limiterKey: "slow-checkout", windowStart: 1000, timeoutMs: 10 });
+  assert.equal(result, 1, "a slow checkout must not cause a false RATE_LIMIT_QUERY_TIMEOUT -- only the transaction itself is bounded by timeoutMs");
+  assert.equal(pool.releases.length, 1);
+  assert.equal(pool.releases[0].poison, false);
+});
+
+test("late transaction: a real-work query that resolves after the caller's own race has already timed out still runs to completion and releases its client -- never leaks a checked-out connection", async () => {
+  const pool = makeFakePool({ delayMs: 100 });
   await assert.rejects(
-    hitRateLimitCounter({ pool, budgetGroup: "leads", limiterKey: "late-checkout", windowStart: 1000, timeoutMs: 10 }),
+    hitRateLimitCounter({ pool, budgetGroup: "leads", limiterKey: "late-transaction", windowStart: 1000, timeoutMs: 10 }),
     /RATE_LIMIT_QUERY_TIMEOUT/,
-    "the caller's own race must time out well before the slow checkout resolves"
+    "the caller's own race must time out well before the slow real-work query resolves -- this is genuine execution-side contention, still bounded by timeoutMs"
   );
   // The abandoned operation is still running in the background; give it room to finish on its own.
   await new Promise((r) => setTimeout(r, 200));
-  assert.equal(pool.releases.length, 1, "the late-arriving client must still be released exactly once, even though nobody is still awaiting the call");
+  assert.equal(pool.releases.length, 1, "the late-finishing transaction must still release its client exactly once, even though nobody is still awaiting the call");
   assert.equal(pool.releases[0].poison, false, "a normal completion after the fact releases cleanly");
-  assert.equal(pool.calls.length, 1, "the real query still ran to completion and committed once the connection was finally available");
+  assert.equal(pool.calls.length, 1, "the real query still ran to completion and committed once given time");
 });
 
 test("SQL cancellation (a rejected real-work query) triggers a rollback and a clean release, not a poisoned one", async () => {
