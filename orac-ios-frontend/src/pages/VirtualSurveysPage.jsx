@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { surveys } from "../api/client.js";
 import DataTable from "../components/DataTable.jsx";
 import Modal from "../components/Modal.jsx";
@@ -45,6 +45,9 @@ export default function VirtualSurveysPage({ user }) {
   const [summary, setSummary] = useState(null);
   const [surveyList, setSurveyList] = useState([]);
   const [selectedSurveyId, setSelectedSurveyId] = useState(null);
+  const [pendingSurveyId, setPendingSurveyId] = useState(null);
+  const switchDialog = useRef(null);
+  const switchTrigger = useRef(null);
   const selectedSurvey = surveyList.find((survey) => survey.id === selectedSurveyId) ?? null;
 
   // Modals & submittals
@@ -97,7 +100,22 @@ export default function VirtualSurveysPage({ user }) {
   function handleSurveyChange(event) {
     const nextId = event.target.value;
     if (surveyBusy || nextId === selectedSurveyId) return;
-    if (hasUnsavedEvidence && !window.confirm("Discard your unsaved changes and switch surveys?")) return;
+    if (hasUnsavedEvidence) {
+      switchTrigger.current = event.currentTarget;
+      setPendingSurveyId(nextId);
+      switchDialog.current.showModal();
+      return;
+    }
+    switchSurvey(nextId);
+  }
+
+  function closeSwitchDialog() {
+    switchDialog.current.close();
+    setPendingSurveyId(null);
+    switchTrigger.current?.focus();
+  }
+
+  function switchSurvey(nextId) {
     setEvidenceDraft(null);
     setAiResult(null);
     setMeetingLink(null);
@@ -444,7 +462,7 @@ export default function VirtualSurveysPage({ user }) {
 
                   <div className="flex justify-end pt-2">
                     <Button variant="primary" type="submit" disabled={surveyBusy}>
-                      {submitting ? "Saving Notes..." : "Complete & Save Inspection Notes"}
+                      {submitting ? "Saving Notes..." : "Save and mark completed"}
                     </Button>
                   </div>
                 </form>
@@ -555,6 +573,21 @@ export default function VirtualSurveysPage({ user }) {
           )}
         </div>
       )}
+
+      <dialog ref={switchDialog} aria-labelledby="survey-switch-title" aria-describedby="survey-switch-description"
+        onCancel={(event) => { event.preventDefault(); closeSwitchDialog(); }}
+        className="m-auto w-[min(90vw,28rem)] rounded-lg bg-orac-surface p-5 text-orac-text-primary shadow-xl backdrop:bg-black/40">
+        <h2 id="survey-switch-title" className="text-lg font-semibold">Switch survey?</h2>
+        <p id="survey-switch-description" className="mt-2 text-ux-secondary">Discard your unsaved changes and switch surveys?</p>
+        <div className="mt-4 flex flex-wrap justify-end gap-2">
+          <Button autoFocus onClick={closeSwitchDialog}>Keep editing</Button>
+          <Button variant="danger" onClick={() => {
+            const nextId = pendingSurveyId;
+            closeSwitchDialog();
+            if (nextId && !surveyBusy) switchSurvey(nextId);
+          }}>Discard and switch</Button>
+        </div>
+      </dialog>
 
       {/* Book Survey Modal */}
       {bookModalOpen && (

@@ -3,12 +3,32 @@ import Modal from "./Modal.jsx";
 import Button from "./ui/Button.jsx";
 import Badge from "./ui/Badge.jsx";
 import Input from "./ui/Input.jsx";
+import Field from "./ui/Field.jsx";
 import Select from "./ui/Select.jsx";
 import StatusBadge from "./StatusBadge.jsx";
 import { collections } from "../api/client.js";
 import { formatMoney } from "../lib/format.js";
 
-export default function RecordOfWorkDossier({ isOpen, onClose, initialClient = null, initialSite = null }) {
+const QUOTE_VALUE_ROLES = new Set(["Admin", "Management", "Finance", "Sales"]);
+const INVOICE_VALUE_ROLES = new Set(["Admin", "Management", "Finance"]);
+
+function loadCommercialRecords(name) {
+  return collections.list(name).then(
+    (records) => ({ records, message: "" }),
+    (error) => ({ records: [], message: error?.status === 403 ? "Restricted for your role" : "Records could not be loaded." })
+  );
+}
+
+function amountText(allowed, ...values) {
+  if (!allowed) return "Restricted";
+  const value = values.find((amount) =>
+    (typeof amount === "number" || (typeof amount === "string" && amount.trim())) &&
+    Number.isFinite(Number(amount))
+  );
+  return value === undefined ? "Not recorded" : formatMoney(value);
+}
+
+export default function RecordOfWorkDossier({ isOpen, onClose, user, initialClient = null, initialSite = null }) {
   const [loading, setLoading] = useState(false);
   const [clients, setClients] = useState([]);
   const [mineSites, setMineSites] = useState([]);
@@ -16,6 +36,7 @@ export default function RecordOfWorkDossier({ isOpen, onClose, initialClient = n
   const [selectedSiteId, setSelectedSiteId] = useState("");
   const [dateFrom, setDateFrom] = useState("2026-10-01");
   const [dateTo, setDateTo] = useState("2026-10-31");
+  const dateOrderError = dateFrom && dateTo && dateTo < dateFrom ? "Choose an end date on or after the start date." : "";
 
   // Operational collections
   const [quotes, setQuotes] = useState([]);
@@ -24,30 +45,38 @@ export default function RecordOfWorkDossier({ isOpen, onClose, initialClient = n
   const [worksheets, setWorksheets] = useState([]);
   const [monthlyWorksheets, setMonthlyWorksheets] = useState([]);
   const [invoices, setInvoices] = useState([]);
+  const [quotesMessage, setQuotesMessage] = useState("");
+  const [invoicesMessage, setInvoicesMessage] = useState("");
+  const showQuoteValues = QUOTE_VALUE_ROLES.has(user?.role);
+  const showInvoiceValues = INVOICE_VALUE_ROLES.has(user?.role);
 
   useEffect(() => {
     if (!isOpen) return;
+    let active = true;
     setLoading(true);
 
     Promise.all([
       collections.list("clients").catch(() => []),
       collections.list("mine_sites").catch(() => []),
-      collections.list("quotes").catch(() => []),
+      loadCommercialRecords("quotes"),
       collections.list("contracts").catch(() => []),
       collections.list("dispatch_cards").catch(() => []),
       collections.list("field_worksheets").catch(() => []),
       collections.list("monthly_worksheets").catch(() => []),
-      collections.list("invoices").catch(() => [])
+      loadCommercialRecords("invoices")
     ])
       .then(([cls, sites, q, c, d, w, mw, inv]) => {
+        if (!active) return;
         setClients(cls || []);
         setMineSites(sites || []);
-        setQuotes(q || []);
+        setQuotes(q.records || []);
+        setQuotesMessage(q.message);
         setContracts(c || []);
         setDispatches(d || []);
         setWorksheets(w || []);
         setMonthlyWorksheets(mw || []);
-        setInvoices(inv || []);
+        setInvoices(inv.records || []);
+        setInvoicesMessage(inv.message);
 
         if (initialClient?.id) {
           setSelectedClientId(initialClient.id);
@@ -59,8 +88,9 @@ export default function RecordOfWorkDossier({ isOpen, onClose, initialClient = n
           setSelectedSiteId(initialSite.id);
         }
       })
-      .finally(() => setLoading(false));
-  }, [isOpen, initialClient, initialSite]);
+      .finally(() => { if (active) setLoading(false); });
+    return () => { active = false; };
+  }, [isOpen, user?.id, user?.role, initialClient, initialSite]);
 
   if (!isOpen) return null;
 
@@ -176,22 +206,24 @@ export default function RecordOfWorkDossier({ isOpen, onClose, initialClient = n
                 ))}
               </Select>
             </div>
-            <div>
-              <label className="mb-1 block text-ux-caption font-semibold text-orac-text-primary">Date From</label>
+            <Field id="dossier-start-date" label="Date From">
               <Input
+                id="dossier-start-date"
                 type="date"
+                max={dateTo || undefined}
                 value={dateFrom}
                 onChange={(e) => setDateFrom(e.target.value)}
               />
-            </div>
-            <div>
-              <label className="mb-1 block text-ux-caption font-semibold text-orac-text-primary">Date To</label>
+            </Field>
+            <Field id="dossier-end-date" label="Date To" error={dateOrderError}>
               <Input
+                id="dossier-end-date"
                 type="date"
+                min={dateFrom || undefined}
                 value={dateTo}
                 onChange={(e) => setDateTo(e.target.value)}
               />
-            </div>
+            </Field>
           </div>
           <div className="flex flex-wrap items-center justify-between gap-3 pt-2 border-t border-orac-border-default/60">
             <div className="flex items-center gap-2">
@@ -200,7 +232,7 @@ export default function RecordOfWorkDossier({ isOpen, onClose, initialClient = n
               <Button variant="secondary" onClick={() => setPreset("all")}>All Available</Button>
             </div>
             <div className="flex items-center gap-2">
-              <Button variant="secondary" onClick={handlePrint}>🖨️ Print Official Dossier</Button>
+              <Button variant="secondary" onClick={handlePrint} disabled={Boolean(dateOrderError)}>🖨️ Print Official Dossier</Button>
               <Button variant="primary" onClick={onClose}>Close</Button>
             </div>
           </div>
@@ -250,7 +282,7 @@ export default function RecordOfWorkDossier({ isOpen, onClose, initialClient = n
             </div>
             <div className="rounded-lg border border-orac-border-default bg-orac-canvas p-3.5">
               <span className="text-ux-caption font-semibold text-orac-text-muted">Commercial Quotations</span>
-              <div className="text-ux-title font-bold text-orac-text-primary mt-1">{clientQuotes.length}</div>
+              <div className="text-ux-title font-bold text-orac-text-primary mt-1">{quotesMessage || clientQuotes.length}</div>
             </div>
           </div>
 
@@ -258,10 +290,10 @@ export default function RecordOfWorkDossier({ isOpen, onClose, initialClient = n
           <div className="space-y-3">
             <div className="flex items-center justify-between border-b border-orac-border-default/60 pb-2">
               <span className="text-ux-label font-bold text-orac-text-primary">1. Commercial Scope (Quotations & Client POs)</span>
-              <Badge tone="neutral">{clientQuotes.length} quotes</Badge>
+              {!quotesMessage && <Badge tone="neutral">{clientQuotes.length} quotes</Badge>}
             </div>
             {clientQuotes.length === 0 ? (
-              <p className="text-ux-caption text-orac-text-muted italic py-2">No commercial quotes registered for this scope.</p>
+              <p className="text-ux-caption text-orac-text-muted italic py-2">{quotesMessage || "No commercial quotes registered for this scope."}</p>
             ) : (
               <div className="overflow-x-auto rounded-lg border border-orac-border-default">
                 <table className="w-full text-left text-ux-caption border-collapse">
@@ -281,7 +313,7 @@ export default function RecordOfWorkDossier({ isOpen, onClose, initialClient = n
                         <td className="px-3 py-2 text-orac-text-primary">{q.title || q.scope_of_work || "Site Works"}</td>
                         <td className="px-3 py-2 font-mono text-orac-text-secondary">{q.po_number || q.client_po || "—"}</td>
                         <td className="px-3 py-2"><StatusBadge status={q.status || "Draft"} /></td>
-                        <td className="px-3 py-2 text-right font-mono font-semibold text-orac-text-primary">{formatMoney(q.total_amount || q.grand_total || 0)}</td>
+                        <td className="px-3 py-2 text-right font-mono font-semibold text-orac-text-primary">{amountText(showQuoteValues, q.total_amount, q.grand_total)}</td>
                       </tr>
                     ))}
                   </tbody>
@@ -362,12 +394,12 @@ export default function RecordOfWorkDossier({ isOpen, onClose, initialClient = n
               <div className="rounded-lg border border-orac-border-default p-3 space-y-2 bg-orac-canvas">
                 <span className="text-ux-caption font-bold text-orac-text-primary">Billing & Invoices</span>
                 {clientInvoices.length === 0 ? (
-                  <p className="text-ux-caption text-orac-text-muted italic">No commercial invoices generated for this selection.</p>
+                  <p className="text-ux-caption text-orac-text-muted italic">{invoicesMessage || "No commercial invoices generated for this selection."}</p>
                 ) : (
                   clientInvoices.map((inv) => (
                     <div key={inv.id} className="flex items-center justify-between text-ux-caption py-1 border-b border-orac-border-default/50 last:border-none">
                       <span className="font-semibold text-orac-text-primary">{inv.invoice_number || inv.id}</span>
-                      <span className="font-mono text-orac-text-primary">{formatMoney(inv.total_amount || 0)}</span>
+                      <span className="font-mono text-orac-text-primary">{amountText(showInvoiceValues, inv.total_amount)}</span>
                       <StatusBadge status={inv.status || "Issued"} />
                     </div>
                   ))

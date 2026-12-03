@@ -899,6 +899,7 @@ export default function AdminPage({ user }) {
       <TradesAndRatesModal isOpen={tradesModalOpen} onClose={() => setTradesModalOpen(false)} users={users} />
       <RecordOfWorkDossier
         isOpen={dossierModal.open}
+        user={user}
         onClose={() => setDossierModal({ open: false, client: null, site: null })}
         initialClient={dossierModal.client}
         initialSite={dossierModal.site}

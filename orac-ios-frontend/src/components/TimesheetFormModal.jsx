@@ -337,11 +337,14 @@ export default function TimesheetFormModal({ isOpen, onClose, user, dispatches, 
 
         <fieldset className="space-y-3">
           <legend className="text-sm font-semibold text-gray-500">Hours</legend>
+          <p id="timesheet-hours-hint" className="text-ux-secondary text-orac-text-secondary">
+            Enter actual hours in each band. For example, enter 8 normal hours and 1.5 hours in the 1.5× overtime band without multiplying them.
+          </p>
           <div className="grid grid-cols-3 gap-3">
             {[["normal", "Normal"], ["ot_15", "1.5"], ["ot_20", "2.0"]].map(([k, label]) => (
               <div key={k}>
                 <label htmlFor={`ts-${k}`} className={labelCls}>{label}</label>
-                <input id={`ts-${k}`} type="number" inputMode="decimal" min="0" max="24" step="0.25" value={form[k]} onChange={(e) => set({ [k]: e.target.value })} className={inputCls} />
+                <input id={`ts-${k}`} aria-describedby="timesheet-hours-hint" type="number" inputMode="decimal" min="0" max="24" step="0.25" value={form[k]} onChange={(e) => set({ [k]: e.target.value })} className={inputCls} />
               </div>
             ))}
           </div>

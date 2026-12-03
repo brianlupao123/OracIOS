@@ -36,6 +36,47 @@ const ROLE_GREETING = {
   "Human Resources":       "Human Resources & Workforce"
 };
 
+const ROLE_FIRST_STEPS = {
+  Admin: ["Review pending access requests.", "Confirm roles and client assignments before granting access.", "Review pilot issues with their owners."],
+  Management: ["Review open operational priorities.", "Check overdue work and outstanding approvals.", "Escalate exceptions to the responsible team."],
+  Sales: ["Review incoming enquiries.", "Prepare a quote against the agreed scope.", "Track the client PO and its verification status."],
+  Operations: ["Check that the job is ready for dispatch.", "Assign the site, workers and schedule.", "Follow up on field records and outstanding sign-offs."],
+  Technician: ["Open your assigned job and confirm the site.", "Record actual work and hours against that job.", "Check for returned timesheets and correct them."],
+  Supervisor: ["Open the team's submitted timesheets.", "Compare recorded hours and evidence with the job.", "Approve or return each record with a reason."],
+  Finance: ["Check the received PO against the quote.", "Review approved work and invoice readiness.", "Reconcile draft billing and the review export."],
+  "Client Viewer": ["Find the quote for your organisation.", "Check the scope and submit PO evidence where requested.", "Review the status of your documents."],
+  "Procurement & Stores": ["Review requests awaiting action.", "Record received stock against the supplier order.", "Compare invoice figures with the order and receipt."],
+  "Fleet & Facilities": ["Review fleet availability.", "Check inspection or maintenance exceptions.", "Follow up on unresolved fleet issues."],
+  "HSE & Quality": ["Review open safety issues.", "Log incidents under the recorded classification.", "Follow up on unresolved actions."],
+  "Human Resources": ["Review workforce profiles.", "Check induction and certification status.", "Follow up on missing or expired evidence."]
+};
+
+function RoleFirstSteps({ user }) {
+  const key = `orac:first-steps:${user.id}:${user.role}`;
+  const [dismissed, setDismissed] = useState(() => {
+    try { return localStorage.getItem(key) === "dismissed"; } catch { return false; }
+  });
+  const steps = ROLE_FIRST_STEPS[user.role];
+  if (dismissed || !steps) return null;
+
+  function dismiss() {
+    setDismissed(true);
+    try { localStorage.setItem(key, "dismissed"); } catch { /* The card stays dismissed until reload. */ }
+  }
+
+  return (
+    <section aria-label="Your job in ORAC" className="rounded-lg border border-orac-border-default bg-orac-surface p-4">
+      <div className="flex items-start justify-between gap-3">
+        <h2 className="text-ux-sub font-semibold text-orac-text-primary">Your job in ORAC</h2>
+        <Button variant="ghost" size="sm" onClick={dismiss}>Dismiss</Button>
+      </div>
+      <ol className="list-decimal space-y-1 pl-5 text-ux-secondary text-orac-text-secondary">
+        {steps.map((step) => <li key={step}>{step}</li>)}
+      </ol>
+    </section>
+  );
+}
+
 const QUOTE_DASHBOARD_ROLES = ["Admin", "Management", "Sales", "Finance", "Operations", "Client Viewer"];
 // Match the dashboard's field-data audiences. Fleet and HSE use their own summaries.
 const OPERATIONAL_DASHBOARD_ROLES = ["Admin", "Management", "Operations", "Supervisor", "Technician"];
@@ -446,6 +487,7 @@ export default function DashboardPage({ user }) {
       />
 
       {/* Quick Actions — Role-specific 1-click shortcuts (Africa University Acacia style) */}
+      <RoleFirstSteps key={`${user.id}:${user.role}`} user={user} />
       <QuickActionsBar user={user} />
 
       {/* Urgent / actionable work comes first, ahead of general totals, so the
@@ -620,10 +662,10 @@ export default function DashboardPage({ user }) {
             emptyText="No timesheets"
             renderRow={(ws) => (
               <tr key={ws.id} className="transition-colors hover:bg-orac-row-hover">
-                <td className="px-6 py-4 font-medium text-orac-text-primary">{ws.activity || "—"}</td>
-                <td className="px-6 py-4 tabular-nums text-right">{ws.hours ?? "—"}</td>
+                <td className="px-6 py-4 font-medium text-orac-text-primary">{ws.activity || "Not recorded"}</td>
+                <td className="px-6 py-4 tabular-nums text-right">{ws.hours ?? "Not recorded"}</td>
                 <td className="px-6 py-4"><StatusBadge status={ws.status} /></td>
-                <td className="px-6 py-4 text-orac-text-muted">{ws.worker_name || ws.technician_name || technicianNames[ws.technician_id] || "—"}</td>
+                <td className="px-6 py-4 text-orac-text-muted">{ws.worker_name || ws.technician_name || technicianNames[ws.technician_id] || "Not recorded"}</td>
               </tr>
             )}
           />

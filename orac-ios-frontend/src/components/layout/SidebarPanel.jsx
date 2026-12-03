@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useId, useState } from "react";
 import { Link, NavLink, useLocation } from "react-router-dom";
 import BrandMark from "../ui/BrandMark.jsx";
 import Button from "../ui/Button.jsx";
@@ -110,11 +110,10 @@ function SidebarItem({ item, pathname, search, onNavigate }) {
   );
 }
 
-function SidebarGroup({ group, pathname, search, onNavigate }) {
+function SidebarGroup({ group, pathname, search, onNavigate, expanded, onToggle }) {
   const hasActive = group.items.some((item) => isPathActive(item, pathname));
-  const [open, setOpen] = useState(true);
-  useEffect(() => { if (hasActive) setOpen(true); }, [hasActive]);
-  const listId = `sidebar-group-${group.id}`;
+  const open = hasActive || expanded;
+  const listId = useId();
   const single = group.items.length === 1;
 
   return (
@@ -124,7 +123,8 @@ function SidebarGroup({ group, pathname, search, onNavigate }) {
  variant="bare"
           aria-expanded={open}
           aria-controls={listId}
-          onClick={() => setOpen((v) => !v)}
+          onClick={onToggle}
+          disabled={hasActive}
           className="orac-sidebar-group-label"
         >
           <span>{group.label}</span>
@@ -149,6 +149,26 @@ function SidebarGroup({ group, pathname, search, onNavigate }) {
 export default function SidebarPanel({ user, navGroups, onLogout, onNavigate, onClose }) {
   const { pathname, search } = useLocation();
   const initials = (user?.name || user?.email || "U").slice(0, 2).toUpperCase();
+  const storageKey = `orac:sidebar-groups:${user?.id || user?.role || "unknown"}`;
+  const [expandedGroups, setExpandedGroups] = useState([]);
+
+  useEffect(() => {
+    try {
+      const saved = JSON.parse(sessionStorage.getItem(storageKey) || "[]");
+      setExpandedGroups(Array.isArray(saved) ? saved : []);
+    } catch {
+      setExpandedGroups([]);
+    }
+  }, [storageKey]);
+
+  function saveGroups(groups) {
+    setExpandedGroups(groups);
+    try {
+      sessionStorage.setItem(storageKey, JSON.stringify(groups));
+    } catch {
+      // Navigation remains usable with browser storage disabled.
+    }
+  }
 
   return (
     <div className="flex h-full min-h-0 flex-col">
@@ -166,8 +186,17 @@ export default function SidebarPanel({ user, navGroups, onLogout, onNavigate, on
       </div>
 
       <nav aria-label="Primary" className="orac-sidebar-nav">
+        {expandedGroups.length > 0 && (
+          <Button variant="bare" className="min-h-10 px-3 text-left orac-sidebar-muted" onClick={() => saveGroups([])}>
+            Collapse other groups
+          </Button>
+        )}
         {navGroups.map((group) => (
-          <SidebarGroup key={group.id} group={group} pathname={pathname} search={search} onNavigate={onNavigate} />
+          <SidebarGroup key={group.id} group={group} pathname={pathname} search={search} onNavigate={onNavigate}
+            expanded={expandedGroups.includes(group.id)}
+            onToggle={() => saveGroups(expandedGroups.includes(group.id)
+              ? expandedGroups.filter((id) => id !== group.id)
+              : [...expandedGroups, group.id])} />
         ))}
       </nav>
 

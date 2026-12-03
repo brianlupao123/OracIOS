@@ -828,7 +828,7 @@ export default function QuickActionsBar({ user }) {
       </div>
 
       {dossierOpen && (
-        <RecordOfWorkDossier isOpen={dossierOpen} onClose={() => setDossierOpen(false)} />
+        <RecordOfWorkDossier isOpen={dossierOpen} user={user} onClose={() => setDossierOpen(false)} />
       )}
 
       {tradesModalOpen && (

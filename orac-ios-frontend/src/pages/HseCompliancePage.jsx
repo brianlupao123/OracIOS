@@ -13,6 +13,13 @@ import Input from "../components/ui/Input.jsx";
 
 const emptyAttendee = () => ({ technician_id: "", name: "", signature_present: false });
 
+const INCIDENT_SEVERITIES = {
+  NEAR_MISS: { label: "Near miss", variant: "warning" },
+  FIRST_AID: { label: "First aid", variant: "info" },
+  LOST_TIME_INJURY: { label: "Lost-time injury", variant: "danger" },
+  FATALITY: { label: "Fatality", variant: "danger" }
+};
+
 const TABS = [
   { id: "overview", label: "Overview & Safety Metrics" },
   { id: "ppe", label: "Pre-Dispatch PPE Gate (S-11)" },
@@ -325,8 +332,8 @@ export default function HseCompliancePage({ user }) {
                 key: "severity",
                 label: "Severity",
                 render: (val) => (
-                  <Badge variant={val === "NEAR_MISS" ? "warning" : val === "FIRST_AID" ? "info" : "danger"}>
-                    {val}
+                  <Badge variant={INCIDENT_SEVERITIES[val]?.variant || "neutral"}>
+                    {INCIDENT_SEVERITIES[val]?.label || (val === "MEDICAL_TREATMENT" ? "Medical treatment" : "Classification not recorded")}
                   </Badge>
                 )
               },
@@ -612,20 +619,18 @@ export default function HseCompliancePage({ user }) {
                   className="mt-1 block w-full rounded-md border border-gray-300 dark:border-gray-700 bg-white dark:bg-gray-800 px-3 py-2 text-sm text-gray-900 dark:text-white"
                 />
               </div>
-              <div>
-                <label htmlFor="hse-incident-severity" className="block text-sm font-medium text-gray-700 dark:text-gray-300">Severity</label>
+              <Field id="hse-incident-severity" label="Severity" hint="Choose the recorded incident classification. If unsure, check with HSE before submitting. Medical treatment is proposed and under HSE review.">
                 <select
                   id="hse-incident-severity"
                   value={incidentForm.severity}
                   onChange={(e) => setIncidentForm({ ...incidentForm, severity: e.target.value })}
                   className="mt-1 block w-full rounded-md border border-gray-300 dark:border-gray-700 bg-white dark:bg-gray-800 px-3 py-2 text-sm text-gray-900 dark:text-white"
                 >
-                  <option value="NEAR_MISS">Near miss</option>
-                  <option value="FIRST_AID">First aid</option>
-                  <option value="LOST_TIME_INJURY">Lost-time injury</option>
-                  <option value="FATALITY">Fatality</option>
+                  {Object.entries(INCIDENT_SEVERITIES).map(([code, { label }]) => (
+                    <option key={code} value={code}>{label}</option>
+                  ))}
                 </select>
-              </div>
+              </Field>
             </div>
 
             <div>

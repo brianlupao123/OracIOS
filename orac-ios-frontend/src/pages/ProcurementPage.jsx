@@ -8,6 +8,7 @@ import { ErrorBanner, PageLoadingSkeleton } from "../components/PageStates.jsx";
 import Button from "../components/ui/Button.jsx";
 import Badge from "../components/ui/Badge.jsx";
 import SectionTitle from "../components/ui/SectionTitle.jsx";
+import Field from "../components/ui/Field.jsx";
 import { canReceiveSupplierOrder, openReceiptLines, buildReceiptPayload } from "../procurementReceipt.js";
 
 const TABS = [
@@ -18,6 +19,14 @@ const TABS = [
   { id: "sivs", label: "Store Issue (SIV)" },
   { id: "matching", label: "3-Way Match Audit" }
 ];
+
+const MATCH_LINE_REASONS = {
+  ITEM_NOT_ON_PO: "Item is missing from the purchase order.",
+  PRICE_VARIANCE_EXCEEDED: "Billed price exceeds the allowed variance.",
+  BILLED_EXCEEDS_RECEIVED_QUANTITY: "Billed quantity exceeds received quantity.",
+  RECEIVED_EXCEEDS_PO_AUTHORIZATION: "Received quantity exceeds the ordered quantity.",
+  PARTIAL_INVOICE_OMITTED_ITEM: "Received, not yet invoiced."
+};
 
 function formatCurrency(val) {
   const num = Number(val) || 0;
@@ -92,6 +101,11 @@ export default function ProcurementPage({ user }) {
   const [matchResult, setMatchResult] = useState(null);
   const matchGrns = grns.filter((grn) => grn.supplier_po_id === matchForm.supplier_po_id);
   const matchReceipt = matchGrns.find((grn) => grn.id === matchForm.grn_id);
+  const billedItems = matchForm.items.filter((item) =>
+    item.quantity !== "" || item.unit_price !== "" || (item.extra && item.item_code.trim()));
+  const hasMatchEvidence = Boolean(matchReceipt && matchForm.invoice_number.trim() && matchForm.invoice_amount !== ""
+    && billedItems.length && billedItems.every((item) => item.item_code.trim() && item.quantity !== "" && item.unit_price !== ""));
+  const matchStarted = Boolean(matchForm.supplier_po_id || matchForm.invoice_number || matchForm.invoice_amount !== "");
 
   const canApprove = ["Admin", "Management", "Procurement & Stores"].includes(user?.role);
 
@@ -243,9 +257,7 @@ export default function ProcurementPage({ user }) {
     setError("");
     setSuccessMsg("");
     setMatchResult(null);
-    const billed = matchForm.items.filter((item) => item.quantity !== "" || item.unit_price !== "" || (item.extra && item.item_code.trim()));
-    if (!matchReceipt || !matchForm.invoice_number.trim() || matchForm.invoice_amount === ""
-      || billed.length === 0 || billed.some((item) => !item.item_code.trim() || item.quantity === "" || item.unit_price === "")) {
+    if (!hasMatchEvidence) {
       setError("Choose the matching receipt and enter the invoice number, total, item code, quantity and unit price for each billed item.");
       return;
     }
@@ -260,7 +272,7 @@ export default function ProcurementPage({ user }) {
           total_amount: Number(matchForm.invoice_amount),
           invoice_date: matchForm.invoice_date,
           currency: "USD",
-          items: billed.map(({ item_code, quantity, unit_price }) => ({
+          items: billedItems.map(({ item_code, quantity, unit_price }) => ({
             item_code: item_code.trim(),
             quantity: Number(quantity),
             unit_price: Number(unit_price)
@@ -599,7 +611,7 @@ export default function ProcurementPage({ user }) {
                 )}
 
                 <div className="flex items-end md:col-span-2">
-                  <Button type="submit" disabled={submitting || !matchReceipt}>
+                  <Button type="submit" disabled={submitting || !hasMatchEvidence}>
                     {submitting ? "Checking..." : "Check invoice match"}
                   </Button>
                 </div>
@@ -607,11 +619,18 @@ export default function ProcurementPage({ user }) {
               </form>
             </div>
 
+            {!matchResult && !submitting && (
+              <p role="status" className="text-ux-secondary text-orac-text-secondary">
+                {matchStarted && !hasMatchEvidence
+                  ? "Cannot compare yet. Choose a goods receipt and enter the invoice number, total, and both quantity and unit price for each billed item."
+                  : "Not checked. Run the check once the order, receipt and invoice figures are ready."}
+              </p>
+            )}
             {matchResult && (
               <div className={`p-6 border rounded-lg shadow-sm space-y-4 ${matchResult.is_match ? "bg-emerald-50 border-emerald-300" : "bg-red-50 border-red-300"}`}>
                 <div className="flex justify-between items-center">
                   <h3 className={`text-lg font-bold ${matchResult.is_match ? "text-emerald-900" : "text-red-900"}`}>
-                    {matchResult.is_match ? "Invoice match passed" : "Invoice discrepancies found"}
+                    {matchResult.is_match ? "Invoice match passed on entered figures" : "Invoice discrepancies found"}
                   </h3>
                   <Badge variant={matchResult.is_match ? "success" : "danger"}>
                     {matchResult.is_match ? "Passed" : "Needs review"}
@@ -637,6 +656,33 @@ export default function ProcurementPage({ user }) {
                   </div>
                 </div>
 
+                {matchResult.line_analysis?.length > 0 && (
+                  <div className="overflow-x-auto">
+                    <table className="w-full border-collapse text-left text-ux-secondary">
+                      <caption className="pb-2 text-left font-semibold">Invoice line comparison</caption>
+                      <thead>
+                        <tr>
+                          {["Item", "Ordered", "Received", "Billed", "Result"].map((label) => (
+                            <th key={label} scope="col" className="p-2">{label}</th>
+                          ))}
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {matchResult.line_analysis.map((line) => (
+                          <tr key={line.item_code} className="border-t border-orac-border-default">
+                            <th scope="row" className="p-2">{line.item_code}</th>
+                            <td className="p-2">{line.po_qty}</td>
+                            <td className="p-2">{line.grn_received_qty}</td>
+                            <td className="p-2">{line.invoice_billed_qty}</td>
+                            <td className="p-2">{line.reasons?.length
+                              ? line.reasons.map((reason) => MATCH_LINE_REASONS[reason] || "Review this line.").join(" ")
+                              : "No line variance found."}</td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
                 {matchResult.discrepancies?.length > 0 && (
                   <div className="mt-4 p-4 bg-white border border-red-200 rounded-lg">
                     <h4 className="text-sm font-semibold text-red-800 mb-2">Audit Discrepancies Detected:</h4>
@@ -667,41 +713,41 @@ export default function ProcurementPage({ user }) {
             />
           </div>
 
-          <div>
-            <label className="block text-xs font-semibold text-gray-700 mb-1">Priority</label>
-            <select
-              className="w-full border border-gray-300 rounded-lg p-2 text-sm"
-              value={prForm.priority}
-              onChange={(e) => setPrForm({ ...prForm, priority: e.target.value })}
-            >
-              <option value="LOW">LOW</option>
-              <option value="MEDIUM">MEDIUM</option>
-              <option value="HIGH">HIGH</option>
-              <option value="URGENT">URGENT</option>
-            </select>
-          </div>
+          <fieldset>
+            <legend className="text-ux-label font-medium">Priority</legend>
+            <div className="flex flex-wrap gap-3">
+              {["Low", "Medium", "High", "Urgent"].map((label) => (
+                <label key={label} className="inline-flex min-h-11 items-center gap-2 text-ux-secondary">
+                  <input type="radio" name="procurement-priority" value={label.toUpperCase()}
+                    checked={prForm.priority === label.toUpperCase()}
+                    onChange={(event) => setPrForm({ ...prForm, priority: event.target.value })} />
+                  {label}
+                </label>
+              ))}
+            </div>
+          </fieldset>
 
-          <div>
-            <label className="block text-xs font-semibold text-gray-700 mb-1">Justification</label>
+          <Field id="procurement-justification" label="Justification" hint="State what the request supports and why the items are needed.">
             <textarea
+              id="procurement-justification"
               className="w-full border border-gray-300 rounded-lg p-2 text-sm"
               rows={2}
               value={prForm.justification}
               onChange={(e) => setPrForm({ ...prForm, justification: e.target.value })}
               required
             />
-          </div>
+          </Field>
 
-          <div>
-            <label className="block text-xs font-semibold text-gray-700 mb-1">Required By Date</label>
+          <Field id="procurement-required-by" label="Required by" hint="Choose the date by which the items need to be available.">
             <input
+              id="procurement-required-by"
               type="date"
               className="w-full border border-gray-300 rounded-lg p-2 text-sm"
               value={prForm.required_by_date}
               onChange={(e) => setPrForm({ ...prForm, required_by_date: e.target.value })}
               required
             />
-          </div>
+          </Field>
 
           <div>
             <label className="block text-xs font-semibold text-gray-700 mb-1">Item Details</label>

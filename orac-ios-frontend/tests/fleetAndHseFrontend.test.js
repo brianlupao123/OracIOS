@@ -81,10 +81,10 @@ test("HSE incident severity options match the backend incident schema", () => {
   const severityEnum = schemas.match(/CreateIncidentReportSchema = z\.object\(\{[^]*?severity: z\.enum\((\[[^\]]*\])\)/)?.[1];
   assert.ok(options, "Incident severity select must exist");
   assert.ok(severityEnum, "Backend incident severity enum must exist");
-  assert.deepEqual(
-    Array.from(options.matchAll(/<option value="([^"]+)"/g), (match) => match[1]).sort(),
-    JSON.parse(severityEnum).sort()
-  );
+  const definitions = page.match(/const INCIDENT_SEVERITIES = \{([^]*?)\n\};/)?.[1];
+  assert.ok(definitions, "Severity labels must be defined");
+  assert.match(options, /Object\.entries\(INCIDENT_SEVERITIES\)/);
+  assert.deepEqual(Array.from(definitions.matchAll(/^\s*([A-Z_]+):/gm), (match) => match[1]).sort(), JSON.parse(severityEnum).sort());
 });
 
 test("FleetManagementPage and HseCompliancePage source code adhere to ORAC tripwires and UX rules", () => {
