@@ -55,7 +55,7 @@ test("mode is own for Technician, kiosk for Supervisor, none for anyone else", (
 test("App registers /attendance behind the same GuardedRoute as every other page", () => {
   const app = read("../src/App.jsx");
   assert.match(app, /<Route path="\/attendance" element=\{<GuardedRoute user=\{user\} path="\/attendance"><AttendancePage user=\{user\} \/><\/GuardedRoute>\} \/>/);
-  assert.match(app, /import AttendancePage from "\.\/pages\/AttendancePage\.jsx"/);
+  assert.match(app, /const AttendancePage = lazy\(\(\) => import\("\.\/pages\/AttendancePage\.jsx"\)\)/);
 });
 
 test("the page refuses to render any control for a role with no attendance mode", () => {

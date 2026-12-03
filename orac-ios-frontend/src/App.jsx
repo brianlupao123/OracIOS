@@ -4,7 +4,7 @@ import { artisanVaultEnabled } from "./artisanFlags.js";
 import { surveysEnabled } from "./surveyFlags.js";
 import { feedbackAndQrEnabled } from "./feedbackFlags.js";
 import { iotAndSyncEnabled } from "./iotAndSyncFlags.js";
-import React, { useEffect, useState } from "react";
+import React, { lazy, Suspense, useEffect, useState } from "react";
 import { Routes, Route, Navigate } from "react-router-dom";
 import { auth, onSessionExpired, uatState } from "./api/client.js";
 import { canAccessRoute } from "./accessPolicy.js";
@@ -14,46 +14,50 @@ import ForgotPassword from "./pages/ForgotPassword.jsx";
 import ResetPassword from "./pages/ResetPassword.jsx";
 import RequestAccess from "./pages/RequestAccess.jsx";
 import EnrollmentPage from "./pages/EnrollmentPage.jsx";
-import DashboardPage from "./pages/DashboardPage.jsx";
-import WorksheetsPage from "./pages/WorksheetsPage.jsx";
-import InventoryPage from "./pages/InventoryPage.jsx";
-import ProcurementPage from "./pages/ProcurementPage.jsx";
-import FleetManagementPage from "./pages/FleetManagementPage.jsx";
-import HseCompliancePage from "./pages/HseCompliancePage.jsx";
-import ArtisanVaultPage from "./pages/ArtisanVaultPage.jsx";
-import VirtualSurveysPage from "./pages/VirtualSurveysPage.jsx";
-import ClientFeedbackPage from "./pages/ClientFeedbackPage.jsx";
-import QrToolsPage from "./pages/QrToolsPage.jsx";
-import PlantTelemetryPage from "./pages/PlantTelemetryPage.jsx";
-import ReportsPage from "./pages/ReportsPage.jsx";
-import AdminPage from "./pages/AdminPage.jsx";
-import ImporterPage from "./pages/ImporterPage.jsx";
-import ClientPortalPage from "./pages/ClientPortalPage.jsx";
-import ServiceRequestTriagePage from "./pages/ServiceRequestTriagePage.jsx";
-import QuotationsPage from "./pages/QuotationsPage.jsx";
-import FinanceCommercialPage from "./pages/FinanceCommercialPage.jsx";
-import InternalRequestsPage from "./pages/InternalRequestsPage.jsx";
-import KioskModePage from "./pages/KioskModePage.jsx";
-import AttendancePage from "./pages/AttendancePage.jsx";
-import ContractsPage from "./pages/ContractsPage.jsx";
 import PortalLayout from "./layouts/PortalLayout.jsx";
 import AccessDeniedPage from "./pages/AccessDeniedPage.jsx";
-import OperationalDataPage from "./pages/OperationalDataPage.jsx";
-import DocumentsPage from "./pages/DocumentsPage.jsx";
-import DailyTimesheetPage from "./pages/DailyTimesheetPage.jsx";
-import ContractorLogPage from "./pages/ContractorLogPage.jsx";
-import DailyTimesheetPrintPage from "./pages/DailyTimesheetPrintPage.jsx";
-import ContractorLogPrintPage from "./pages/ContractorLogPrintPage.jsx";
-import WorksheetRegisterPage from "./pages/WorksheetRegisterPage.jsx";
-import TimesheetWorkflowPage from "./pages/TimesheetWorkflowPage.jsx";
-import WorksheetRegisterPrintPage from "./pages/WorksheetRegisterPrintPage.jsx";
-import LegacyHistoryPage from "./pages/LegacyHistoryPage.jsx";
-import DispatchJobCardPage from "./pages/DispatchJobCardPage.jsx";
-import DispatchIndexPage from "./pages/DispatchIndexPage.jsx";
-import InvoiceReadinessPage from "./pages/InvoiceReadinessPage.jsx";
+
+import { PageLoadingSkeleton } from "./components/PageStates.jsx";
+
+const AttendancePage = lazy(() => import("./pages/AttendancePage.jsx"));
+const InternalRequestsPage = lazy(() => import("./pages/InternalRequestsPage.jsx"));
+const DashboardPage = lazy(() => import("./pages/DashboardPage.jsx"));
+const WorksheetsPage = lazy(() => import("./pages/WorksheetsPage.jsx"));
+const InventoryPage = lazy(() => import("./pages/InventoryPage.jsx"));
+const ProcurementPage = lazy(() => import("./pages/ProcurementPage.jsx"));
+const FleetManagementPage = lazy(() => import("./pages/FleetManagementPage.jsx"));
+const HseCompliancePage = lazy(() => import("./pages/HseCompliancePage.jsx"));
+const ArtisanVaultPage = lazy(() => import("./pages/ArtisanVaultPage.jsx"));
+const VirtualSurveysPage = lazy(() => import("./pages/VirtualSurveysPage.jsx"));
+const ClientFeedbackPage = lazy(() => import("./pages/ClientFeedbackPage.jsx"));
+const QrToolsPage = lazy(() => import("./pages/QrToolsPage.jsx"));
+const PlantTelemetryPage = lazy(() => import("./pages/PlantTelemetryPage.jsx"));
+const ReportsPage = lazy(() => import("./pages/ReportsPage.jsx"));
+const AdminPage = lazy(() => import("./pages/AdminPage.jsx"));
+const ImporterPage = lazy(() => import("./pages/ImporterPage.jsx"));
+const ClientPortalPage = lazy(() => import("./pages/ClientPortalPage.jsx"));
+const ServiceRequestTriagePage = lazy(() => import("./pages/ServiceRequestTriagePage.jsx"));
+const QuotationsPage = lazy(() => import("./pages/QuotationsPage.jsx"));
+const FinanceCommercialPage = lazy(() => import("./pages/FinanceCommercialPage.jsx"));
+const KioskModePage = lazy(() => import("./pages/KioskModePage.jsx"));
+const ContractsPage = lazy(() => import("./pages/ContractsPage.jsx"));
+const OperationalDataPage = lazy(() => import("./pages/OperationalDataPage.jsx"));
+const DocumentsPage = lazy(() => import("./pages/DocumentsPage.jsx"));
+const DailyTimesheetPage = lazy(() => import("./pages/DailyTimesheetPage.jsx"));
+const ContractorLogPage = lazy(() => import("./pages/ContractorLogPage.jsx"));
+const DailyTimesheetPrintPage = lazy(() => import("./pages/DailyTimesheetPrintPage.jsx"));
+const ContractorLogPrintPage = lazy(() => import("./pages/ContractorLogPrintPage.jsx"));
+const WorksheetRegisterPage = lazy(() => import("./pages/WorksheetRegisterPage.jsx"));
+const TimesheetWorkflowPage = lazy(() => import("./pages/TimesheetWorkflowPage.jsx"));
+const WorksheetRegisterPrintPage = lazy(() => import("./pages/WorksheetRegisterPrintPage.jsx"));
+const LegacyHistoryPage = lazy(() => import("./pages/LegacyHistoryPage.jsx"));
+const DispatchJobCardPage = lazy(() => import("./pages/DispatchJobCardPage.jsx"));
+const DispatchIndexPage = lazy(() => import("./pages/DispatchIndexPage.jsx"));
+const InvoiceReadinessPage = lazy(() => import("./pages/InvoiceReadinessPage.jsx"));
 
 function GuardedRoute({ user, path, children }) {
-  return canAccessRoute(user.role, path) ? children : <AccessDeniedPage />;
+  if (!canAccessRoute(user.role, path)) return <AccessDeniedPage />;
+  return <Suspense fallback={<PageLoadingSkeleton label="Loading page" />}>{children}</Suspense>;
 }
 
 export default function App() {
@@ -116,7 +120,11 @@ export default function App() {
       <Route path="/*" element={
         <PortalLayout user={user} onLogout={() => { auth.logout(); setUser(null); }}>
           <Routes>
-        <Route path="/" element={<DashboardPage user={user} />} />
+        <Route path="/" element={
+          <Suspense fallback={<PageLoadingSkeleton label="Loading dashboard" />}>
+            <DashboardPage user={user} />
+          </Suspense>
+        } />
         <Route path="/portal" element={<GuardedRoute user={user} path="/portal"><ClientPortalPage /></GuardedRoute>} />
         <Route path="/service-requests" element={<GuardedRoute user={user} path="/service-requests"><ServiceRequestTriagePage /></GuardedRoute>} />
         <Route path="/quotations" element={<GuardedRoute user={user} path="/quotations"><QuotationsPage user={user} /></GuardedRoute>} />
