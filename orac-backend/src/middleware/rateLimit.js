@@ -1,6 +1,6 @@
 import jwt from "jsonwebtoken";
 import { config } from "../config.js";
-import { hitRateLimitCounter, RATE_LIMIT_QUERY_TIMEOUT_MS } from "../pool.js";
+import { hitRateLimitCounter } from "../pool.js";
 import { hashLimiterIp } from "../rateLimitSecret.js";
 
 // In-memory, per-process rate limiting for the unauthenticated API surface.
@@ -186,11 +186,6 @@ export const RATE_LIMIT_GROUP_DEFAULTS = Object.freeze({
   "leads": 60
 });
 
-// RATE_LIMIT_QUERY_TIMEOUT_MS is imported from pool.js, which now also enforces it server-side (statement_timeout
-// and lock_timeout on the dedicated rateLimitPool) -- this file's own use of it below (the Promise.race in
-// hitRateLimitCounter) is a second, independent backstop, not the sole mechanism. See pool.js and
-// ORAC_SEC_RL01_CONCURRENCY_DECISION_RECORD_20261202.md.
-
 // Never store a raw IP. HMAC-SHA256 under a secret dedicated to this purpose -- never JWT_SECRET, the
 // attendance secret, or the badge secret (key separation). See rateLimitSecret.js for the fallback/fail-
 // closed policy: a fixed local value in development/test, a hard failure (both here and, earlier, at
@@ -235,7 +230,7 @@ export function createPublicEndpointLimits({ env = process.env, now = Date.now, 
       const timing = {};
       try {
         const count = await hitRateLimitCounter({
-          pool, budgetGroup: group, limiterKey, windowStart, timeoutMs: RATE_LIMIT_QUERY_TIMEOUT_MS, timing
+          pool, budgetGroup: group, limiterKey, windowStart, timing
         });
         if (count > limit) { tooMany(res, windowStart + cfg.windowMs, now); return false; }
         return true;

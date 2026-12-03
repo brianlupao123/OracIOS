@@ -116,6 +116,9 @@ export const RATE_LIMIT_POOL_MAX_CONNECTIONS = 2;
 // mechanism actually relied upon now is the transaction-local `SET LOCAL` in withBoundedTransaction()
 // below, independently proven (same compatibility tests) to survive the pooler.
 export const RATE_LIMIT_QUERY_TIMEOUT_MS = 500;
+// Bound the complete round trip separately from PostgreSQL's lock and statement
+// limits. Fly staging measured 265 ms for setup alone before the work query.
+const RATE_LIMIT_TRANSACTION_TIMEOUT_MS = 1500;
 
 export const rateLimitPool = process.env.DATABASE_URL
   ? new Pool({
@@ -138,7 +141,7 @@ export async function closeRateLimitPool() {
 // Set both limits in the explicit transaction. Sending the setup as one
 // simple-protocol query saves two round trips and pins the same backend
 // through COMMIT when the connection goes through a transaction pooler.
-async function withBoundedTransaction(client, boundMs, work, timing = {}) {
+async function withBoundedTransaction(client, { queryTimeoutMs, transactionTimeoutMs }, work, timing) {
   let released = false;
   let expired = false;
   let timer;
@@ -160,7 +163,7 @@ async function withBoundedTransaction(client, boundMs, work, timing = {}) {
   const transaction = async () => {
     try {
       markPhase("setup");
-      await client.query(`BEGIN; SET LOCAL statement_timeout = '${boundMs}ms'; SET LOCAL lock_timeout = '${boundMs}ms'`);
+      await client.query(`BEGIN; SET LOCAL statement_timeout = '${queryTimeoutMs}ms'; SET LOCAL lock_timeout = '${queryTimeoutMs}ms'`);
       if (expired) throw timeoutError;
       timing.setupMs = Math.round(performance.now() - timing.phaseStartedAt);
       markPhase("statement");
@@ -194,7 +197,7 @@ async function withBoundedTransaction(client, boundMs, work, timing = {}) {
       recordPhaseElapsed();
       releaseOnce(true);
       reject(timeoutError);
-    }, boundMs);
+    }, transactionTimeoutMs);
     timer.unref?.();
   });
   try {
@@ -204,8 +207,15 @@ async function withBoundedTransaction(client, boundMs, work, timing = {}) {
   }
 }
 
-async function withBoundedTransactionFromPool(targetPool, boundMs, work, timing = {}) {
-  if (!Number.isSafeInteger(boundMs) || boundMs <= 0) throw new RangeError("Invalid rate limit deadline");
+async function withBoundedTransactionFromPool(targetPool, work, {
+  queryTimeoutMs = RATE_LIMIT_QUERY_TIMEOUT_MS,
+  transactionTimeoutMs = RATE_LIMIT_TRANSACTION_TIMEOUT_MS,
+  timing = {}
+} = {}) {
+  if (!Number.isSafeInteger(queryTimeoutMs) || queryTimeoutMs <= 0 ||
+      !Number.isSafeInteger(transactionTimeoutMs) || transactionTimeoutMs <= 0) {
+    throw new RangeError("Invalid rate limit deadline");
+  }
   timing.phase = "checkout";
   const startedAt = performance.now();
   let client;
@@ -215,7 +225,7 @@ async function withBoundedTransactionFromPool(targetPool, boundMs, work, timing 
     timing.checkoutMs = Math.round(performance.now() - startedAt);
     timing.phaseElapsedMs = timing.checkoutMs;
   }
-  return withBoundedTransaction(client, boundMs, work, timing);
+  return withBoundedTransaction(client, { queryTimeoutMs, transactionTimeoutMs }, work, timing);
 }
 
 // Atomic shared increment: INSERT ... ON CONFLICT ... DO UPDATE is row-level atomic in PostgreSQL, so two
@@ -227,8 +237,8 @@ async function withBoundedTransactionFromPool(targetPool, boundMs, work, timing 
 // checks out its own client and manages its own transaction, so a bare `.query()`-only object is no longer
 // sufficient (a prior revision's contract; tests/distributedRateLimit.test.js's fake pool was updated to
 // match).
-export async function hitRateLimitCounter({ pool: targetPool, budgetGroup, limiterKey, windowStart, timeoutMs = RATE_LIMIT_QUERY_TIMEOUT_MS, timing }) {
-  return withBoundedTransactionFromPool(targetPool, timeoutMs, async (c) => {
+export async function hitRateLimitCounter({ pool: targetPool, budgetGroup, limiterKey, windowStart, timeoutMs, transactionTimeoutMs, timing }) {
+  return withBoundedTransactionFromPool(targetPool, async (c) => {
     const result = await c.query(
       `INSERT INTO rate_limit_counters (budget_group, limiter_key, window_start, count, updated_at)
        VALUES ($1, $2, $3, 1, now())
@@ -238,7 +248,7 @@ export async function hitRateLimitCounter({ pool: targetPool, budgetGroup, limit
       [budgetGroup, limiterKey, windowStart]
     );
     return result.rows[0].count;
-  }, timing);
+  }, { queryTimeoutMs: timeoutMs, transactionTimeoutMs, timing });
 }
 
 // Sweeps expired rate-limit windows so the table never grows unbounded, through the same bounded,
@@ -251,7 +261,7 @@ export async function hitRateLimitCounter({ pool: targetPool, budgetGroup, limit
 export async function sweepExpiredRateLimitCounters({ pool: targetPool = rateLimitPool } = {}) {
   const RATE_LIMIT_RETENTION_MS = 30 * 60 * 1000; // 2x the longest configured window (15 minutes)
   const cutoff = Date.now() - RATE_LIMIT_RETENTION_MS;
-  return withBoundedTransactionFromPool(targetPool, RATE_LIMIT_QUERY_TIMEOUT_MS, (client) =>
+  return withBoundedTransactionFromPool(targetPool, (client) =>
     client.query("DELETE FROM rate_limit_counters WHERE window_start < $1", [cutoff])
   );
 }

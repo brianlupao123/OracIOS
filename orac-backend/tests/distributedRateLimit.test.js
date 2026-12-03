@@ -92,7 +92,7 @@ test("hitRateLimitCounter: query parameters never carry a raw value, only the ex
 test("hitRateLimitCounter: times out instead of hanging when the pool is slow, and propagates a query error", async () => {
   const slowPool = makeFakePool({ delayMs: 200 });
   await assert.rejects(
-    hitRateLimitCounter({ pool: slowPool, budgetGroup: "leads", limiterKey: "k", windowStart: 1000, timeoutMs: 20 }),
+    hitRateLimitCounter({ pool: slowPool, budgetGroup: "leads", limiterKey: "k", windowStart: 1000, transactionTimeoutMs: 20 }),
     /RATE_LIMIT_QUERY_TIMEOUT/
   );
   const brokenPool = makeFakePool({ rejectWith: new Error("connection refused") });
@@ -254,7 +254,7 @@ test("checkout expiry: a pool.connect() rejection propagates and nothing is chec
 // zero real contention. Checkout is now bounded only by the pool itself, never by timeoutMs.
 test("checkout delay alone does not trip the race: a slow connect() is bounded only by the pool, never by timeoutMs", async () => {
   const pool = makeFakePool({ connectDelayMs: 100 });
-  const result = await hitRateLimitCounter({ pool, budgetGroup: "leads", limiterKey: "slow-checkout", windowStart: 1000, timeoutMs: 10 });
+  const result = await hitRateLimitCounter({ pool, budgetGroup: "leads", limiterKey: "slow-checkout", windowStart: 1000, transactionTimeoutMs: 10 });
   assert.equal(result, 1, "a slow checkout must not cause a false RATE_LIMIT_QUERY_TIMEOUT -- only the transaction itself is bounded by timeoutMs");
   assert.equal(pool.releases.length, 1);
   assert.equal(pool.releases[0].poison, false);
@@ -264,7 +264,7 @@ test("a timed-out statement discards the connection without issuing a late COMMI
   const pool = makeFakePool({ delayMs: 100 });
   const timing = {};
   await assert.rejects(
-    hitRateLimitCounter({ pool, budgetGroup: "leads", limiterKey: "late-transaction", windowStart: 1000, timeoutMs: 10, timing }),
+    hitRateLimitCounter({ pool, budgetGroup: "leads", limiterKey: "late-transaction", windowStart: 1000, transactionTimeoutMs: 10, timing }),
     /RATE_LIMIT_QUERY_TIMEOUT/
   );
   assert.equal(timing.phase, "statement");
@@ -274,8 +274,8 @@ test("a timed-out statement discards the connection without issuing a late COMMI
   assert.deepEqual(pool.releases, [{ poison: true }]);
 });
 
-test("three bounded round trips leave room for realistic delay without changing PostgreSQL limits", async () => {
-  const pool = makeFakePool({ roundTripMs: 105 });
+test("recovery allows the measured setup latency while keeping both PostgreSQL limits at 500 ms", async () => {
+  const pool = makeFakePool({ roundTripMs: 265 });
   const middleware = createPublicEndpointLimits({ env: {}, pool });
   const result = await run(middleware, post("/auth/request-password-reset"));
   assert.equal(result.passed, true);
