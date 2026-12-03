@@ -94,11 +94,9 @@ export async function ensureRateLimitTableExists() {
 
 // SEC-RL-01 corrective revision (2 December 2026) -- containment fix. A concurrency diagnosis
 // (ORAC_SEC_RL01_CONCURRENCY_DECISION_RECORD_20261202.md) proved directly that hitRateLimitCounter()'s
-// client-side timeout below (Promise.race) does NOT cancel the underlying query or release its connection:
-// a "timed out" call keeps its connection checked out of whatever pool it used for the query's real
-// duration, however long that is. Sharing one small pool between the rate limiter and the rest of the
-// application therefore let a burst on ONE counter row exhaust every connection the whole app depends on.
-//
+// A caller deadline alone does not interrupt a database operation. Sharing a
+// small pool with the rest of the app allowed limiter contention to starve
+// unrelated database requests.
 // The fix is this SEPARATE, dedicated pool, used ONLY for rate-limit counter queries (hitRateLimitCounter
 // and the cleanup sweep below) -- never for the JSON-blob `store` table or anything else. It is created
 // only when PostgreSQL mode is actually configured (DATABASE_URL set); `null` otherwise, mirroring the
@@ -137,61 +135,87 @@ export async function closeRateLimitPool() {
   if (rateLimitPool) await rateLimitPool.end();
 }
 
-// SEC-RL-01 corrective revision (2 December 2026) -- the actual, Neon-pooler-proof enforcement mechanism.
-// Checks out ONE client, opens a transaction, sets statement_timeout and lock_timeout LOCAL to that
-// transaction only (never session-level, never via pool.on('connect') -- a failed transaction must not
-// leave an unexpected GUC behind on a connection the pool may hand to an unrelated caller next), runs
-// `work(client)`, and commits. The client is ALWAYS released exactly once, independently of whatever the
-// caller's own client-side race (in hitRateLimitCounter, below) is doing -- this function runs to
-// completion on its own even if the caller has already stopped waiting on it, so a "timed out" call can
-// never leak a checked-out client. On any failure after BEGIN (including a genuine SQL cancellation --
-// 55P03 lock_timeout or 57014 statement_timeout -- which aborts the transaction), ROLLBACK is attempted; if
-// that itself fails, the connection is treated as unhealthy and discarded (release(true)) rather than
-// returned to the pool for reuse. The original error (with its real SQLSTATE) is always rethrown, never
-// masked by a secondary rollback failure.
-//
-// SEC-RL-01 checkout-vs-execution correction (3 December 2026): checkout (targetPool.connect(), in
-// withBoundedTransactionFromPool below) is bounded solely by the pool's own connectionTimeoutMillis
-// (10s) -- never by boundMs. A diagnosis (this date) proved that racing checkout together with the
-// transaction against the same boundMs budget produces a fail-closed 503 on a single, genuinely
-// legitimate request whenever the connection happens to be cold (first request after Fly/Neon
-// idle-scale-down) -- zero real contention, pure false positive. hitRateLimitCounter() below now checks
-// out its client BEFORE starting its race, so only the already-checked-out transaction (BEGIN through
-// COMMIT/ROLLBACK) is ever timed against boundMs; this function takes an already-checked-out `client`
-// rather than checking one out itself, so it has no opinion on how its caller bounds (or doesn't bound)
-// checkout.
-async function withBoundedTransaction(client, boundMs, work) {
+// Set both limits in the explicit transaction. Sending the setup as one
+// simple-protocol query saves two round trips and pins the same backend
+// through COMMIT when the connection goes through a transaction pooler.
+async function withBoundedTransaction(client, boundMs, work, timing = {}) {
   let released = false;
-  const releaseOnce = (poison) => {
+  let expired = false;
+  let timer;
+  const timeoutError = new Error("RATE_LIMIT_QUERY_TIMEOUT");
+  const releaseOnce = (discard) => {
     if (released) return;
     released = true;
-    try { client.release(poison); } catch { /* releasing is best-effort; never let it mask the real error */ }
+    try { client.release(discard); } catch { /* Do not mask the transaction result. */ }
   };
-  try {
-    await client.query("BEGIN");
-    await client.query(`SET LOCAL statement_timeout = '${boundMs}ms'`);
-    await client.query(`SET LOCAL lock_timeout = '${boundMs}ms'`);
-    const result = await work(client);
-    await client.query("COMMIT");
-    releaseOnce(false);
-    return result;
-  } catch (err) {
+  const markPhase = (phase) => {
+    timing.phase = phase;
+    timing.phaseStartedAt = performance.now();
+    timing.phaseElapsedMs = null;
+  };
+  const recordPhaseElapsed = () => {
+    timing.phaseElapsedMs = Math.round(performance.now() - timing.phaseStartedAt);
+  };
+
+  const transaction = async () => {
     try {
-      await client.query("ROLLBACK");
+      markPhase("setup");
+      await client.query(`BEGIN; SET LOCAL statement_timeout = '${boundMs}ms'; SET LOCAL lock_timeout = '${boundMs}ms'`);
+      if (expired) throw timeoutError;
+      timing.setupMs = Math.round(performance.now() - timing.phaseStartedAt);
+      markPhase("statement");
+      const result = await work(client);
+      if (expired) throw timeoutError;
+      timing.statementMs = Math.round(performance.now() - timing.phaseStartedAt);
+      markPhase("commit");
+      await client.query("COMMIT");
+      return result;
+    } catch (error) {
+      if (expired) throw timeoutError;
+      recordPhaseElapsed();
+      const failedPhase = { ...timing };
+      markPhase("rollback");
+      try {
+        await client.query("ROLLBACK");
+      } catch {
+        releaseOnce(true);
+      }
+      if (expired) throw timeoutError;
+      Object.assign(timing, failedPhase);
+      throw error;
+    } finally {
       releaseOnce(false);
-    } catch {
-      releaseOnce(true);
     }
-    throw err;
+  };
+
+  const deadline = new Promise((_, reject) => {
+    timer = setTimeout(() => {
+      expired = true;
+      recordPhaseElapsed();
+      releaseOnce(true);
+      reject(timeoutError);
+    }, boundMs);
+    timer.unref?.();
+  });
+  try {
+    return await Promise.race([transaction(), deadline]);
+  } finally {
+    clearTimeout(timer);
   }
 }
 
-// Checks out a client (expiry/failure: nothing checked out, propagates as-is) and runs it through
-// withBoundedTransaction() above. Used by callers (sweepExpiredRateLimitCounters) that do not race
-// checkout+transaction against a client-side timer at all.
-async function withBoundedTransactionFromPool(targetPool, boundMs, work) {
-  const client = await targetPool.connect();
-  return withBoundedTransaction(client, boundMs, work);
+async function withBoundedTransactionFromPool(targetPool, boundMs, work, timing = {}) {
+  if (!Number.isSafeInteger(boundMs) || boundMs <= 0) throw new RangeError("Invalid rate limit deadline");
+  timing.phase = "checkout";
+  const startedAt = performance.now();
+  let client;
+  try {
+    client = await targetPool.connect();
+  } finally {
+    timing.checkoutMs = Math.round(performance.now() - startedAt);
+    timing.phaseElapsedMs = timing.checkoutMs;
+  }
+  return withBoundedTransaction(client, boundMs, work, timing);
 }
 
 // Atomic shared increment: INSERT ... ON CONFLICT ... DO UPDATE is row-level atomic in PostgreSQL, so two
@@ -203,10 +227,8 @@ async function withBoundedTransactionFromPool(targetPool, boundMs, work) {
 // checks out its own client and manages its own transaction, so a bare `.query()`-only object is no longer
 // sufficient (a prior revision's contract; tests/distributedRateLimit.test.js's fake pool was updated to
 // match).
-export async function hitRateLimitCounter({ pool: targetPool, budgetGroup, limiterKey, windowStart, timeoutMs = RATE_LIMIT_QUERY_TIMEOUT_MS }) {
-  const client = await targetPool.connect(); // checkout: bounded only by the pool's own connectionTimeoutMillis, never by timeoutMs
-
-  const transactionWork = withBoundedTransaction(client, timeoutMs, async (c) => {
+export async function hitRateLimitCounter({ pool: targetPool, budgetGroup, limiterKey, windowStart, timeoutMs = RATE_LIMIT_QUERY_TIMEOUT_MS, timing }) {
+  return withBoundedTransactionFromPool(targetPool, timeoutMs, async (c) => {
     const result = await c.query(
       `INSERT INTO rate_limit_counters (budget_group, limiter_key, window_start, count, updated_at)
        VALUES ($1, $2, $3, 1, now())
@@ -216,18 +238,7 @@ export async function hitRateLimitCounter({ pool: targetPool, budgetGroup, limit
       [budgetGroup, limiterKey, windowStart]
     );
     return result.rows[0].count;
-  });
-
-  let timer;
-  const timeoutPromise = new Promise((_resolve, reject) => {
-    timer = setTimeout(() => reject(new Error("RATE_LIMIT_QUERY_TIMEOUT")), timeoutMs);
-    timer.unref?.();
-  });
-  try {
-    return await Promise.race([transactionWork, timeoutPromise]);
-  } finally {
-    clearTimeout(timer);
-  }
+  }, timing);
 }
 
 // Sweeps expired rate-limit windows so the table never grows unbounded, through the same bounded,

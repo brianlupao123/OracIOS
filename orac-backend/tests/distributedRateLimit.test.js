@@ -7,17 +7,11 @@ import { makeReq, makeRes, run } from "./_http.js";
 // SEC-RL-01 (approved 2 December 2026). Pure-logic and fake-pool tests only -- no real database needed;
 // the real-PostgreSQL multi-instance proof lives in distributedRateLimitRealPostgres.test.js (opt-in).
 
-// A minimal in-memory stand-in for a pg.Pool, implementing the .connect()-based contract
-// withBoundedTransaction() (src/pool.js) actually uses as of the corrective revision: checkout a client,
-// BEGIN, two SET LOCAL statements, the real work query, COMMIT (or ROLLBACK on failure), release. Only the
-// "real work" query (the counter upsert, or the cleanup sweep's DELETE) is tracked in `calls` and can be
-// delayed/made to reject -- BEGIN/SET LOCAL always succeed instantly, matching every existing assertion
-// here, which only ever examined the real query. COMMIT and ROLLBACK can each be made to reject
-// independently, and every checkout's eventual release() (clean or poisoned) is recorded in `releases`,
-// so the corrective revision's own connection-safety guarantees (always released exactly once, poisoned
-// only when rollback itself fails) can be asserted directly.
+// The fake records SQL round trips and releases. It deliberately allows a
+// pending query to finish after discard so the no-late-COMMIT guard is tested.
 function makeFakePool({
   delayMs = 0,
+  roundTripMs = 0,
   rejectWith,
   connectDelayMs = 0,
   connectRejectWith,
@@ -27,10 +21,12 @@ function makeFakePool({
   const rows = new Map(); // "group|key|window" -> count
   const calls = [];
   const releases = [];
+  const statements = [];
   let connectCount = 0;
   return {
     calls,
     releases,
+    statements,
     get connectCount() { return connectCount; },
     async connect() {
       if (connectDelayMs) await new Promise((r) => setTimeout(r, connectDelayMs));
@@ -39,7 +35,9 @@ function makeFakePool({
       return {
         async query(sql, params) {
           const trimmed = sql.trim().toUpperCase();
-          if (trimmed === "BEGIN" || trimmed.startsWith("SET LOCAL")) return { rows: [] };
+          statements.push(trimmed);
+          if (roundTripMs) await new Promise((r) => setTimeout(r, roundTripMs));
+          if (trimmed.startsWith("BEGIN;")) return { rows: [] };
           if (trimmed === "COMMIT") {
             if (commitRejectWith) throw commitRejectWith;
             return { rows: [] };
@@ -153,6 +151,9 @@ test("SEC-RL-01 (3 December 2026): a pool failure is classified in the server lo
     assert.equal(detail.errorCode, "57014");
     assert.equal(detail.isClientSideTimeout, false, "a real driver error must not be classified as the client-side race timer");
     assert.equal(typeof detail.elapsedMs, "number");
+    assert.equal(detail.phase, "statement");
+    assert.equal(typeof detail.checkoutMs, "number");
+    assert.equal(typeof detail.phaseElapsedMs, "number");
 
     const serialized = JSON.stringify(detail).toLowerCase();
     assert.equal(serialized.includes("statement timeout"), false, "the error's own message text must never be logged");
@@ -259,18 +260,29 @@ test("checkout delay alone does not trip the race: a slow connect() is bounded o
   assert.equal(pool.releases[0].poison, false);
 });
 
-test("late transaction: a real-work query that resolves after the caller's own race has already timed out still runs to completion and releases its client -- never leaks a checked-out connection", async () => {
+test("a timed-out statement discards the connection without issuing a late COMMIT", async () => {
   const pool = makeFakePool({ delayMs: 100 });
+  const timing = {};
   await assert.rejects(
-    hitRateLimitCounter({ pool, budgetGroup: "leads", limiterKey: "late-transaction", windowStart: 1000, timeoutMs: 10 }),
-    /RATE_LIMIT_QUERY_TIMEOUT/,
-    "the caller's own race must time out well before the slow real-work query resolves -- this is genuine execution-side contention, still bounded by timeoutMs"
+    hitRateLimitCounter({ pool, budgetGroup: "leads", limiterKey: "late-transaction", windowStart: 1000, timeoutMs: 10, timing }),
+    /RATE_LIMIT_QUERY_TIMEOUT/
   );
-  // The abandoned operation is still running in the background; give it room to finish on its own.
-  await new Promise((r) => setTimeout(r, 200));
-  assert.equal(pool.releases.length, 1, "the late-finishing transaction must still release its client exactly once, even though nobody is still awaiting the call");
-  assert.equal(pool.releases[0].poison, false, "a normal completion after the fact releases cleanly");
-  assert.equal(pool.calls.length, 1, "the real query still ran to completion and committed once given time");
+  assert.equal(timing.phase, "statement");
+  assert.deepEqual(pool.releases, [{ poison: true }]);
+  await new Promise((r) => setTimeout(r, 130));
+  assert.equal(pool.statements.includes("COMMIT"), false);
+  assert.deepEqual(pool.releases, [{ poison: true }]);
+});
+
+test("three bounded round trips leave room for realistic delay without changing PostgreSQL limits", async () => {
+  const pool = makeFakePool({ roundTripMs: 105 });
+  const middleware = createPublicEndpointLimits({ env: {}, pool });
+  const result = await run(middleware, post("/auth/request-password-reset"));
+  assert.equal(result.passed, true);
+  assert.equal(pool.statements.length, 3);
+  assert.equal(pool.statements[0], "BEGIN; SET LOCAL STATEMENT_TIMEOUT = '500MS'; SET LOCAL LOCK_TIMEOUT = '500MS'");
+  assert.match(pool.statements[1], /^INSERT INTO RATE_LIMIT_COUNTERS/);
+  assert.equal(pool.statements[2], "COMMIT");
 });
 
 test("SQL cancellation (a rejected real-work query) triggers a rollback and a clean release, not a poisoned one", async () => {

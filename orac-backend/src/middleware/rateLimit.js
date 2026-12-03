@@ -232,9 +232,10 @@ export function createPublicEndpointLimits({ env = process.env, now = Date.now, 
 
     if (pool) {
       const checkStartedAt = now();
+      const timing = {};
       try {
         const count = await hitRateLimitCounter({
-          pool, budgetGroup: group, limiterKey, windowStart, timeoutMs: RATE_LIMIT_QUERY_TIMEOUT_MS
+          pool, budgetGroup: group, limiterKey, windowStart, timeoutMs: RATE_LIMIT_QUERY_TIMEOUT_MS, timing
         });
         if (count > limit) { tooMany(res, windowStart + cfg.windowMs, now); return false; }
         return true;
@@ -246,6 +247,11 @@ export function createPublicEndpointLimits({ env = process.env, now = Date.now, 
         console.error("Rate limit check failed", {
           group,
           elapsedMs: now() - checkStartedAt,
+          checkoutMs: timing.checkoutMs ?? null,
+          phase: timing.phase ?? null,
+          phaseElapsedMs: timing.phaseElapsedMs ?? null,
+          setupMs: timing.setupMs ?? null,
+          statementMs: timing.statementMs ?? null,
           errorCode: err && err.code ? err.code : null,
           errorName: err && err.name ? err.name : null,
           isClientSideTimeout: Boolean(err && err.message === "RATE_LIMIT_QUERY_TIMEOUT")
