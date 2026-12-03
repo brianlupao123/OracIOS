@@ -22,6 +22,7 @@ export default function RequestAccess() {
   const [submitted, setSubmitted] = useState(false);
   const [busy, setBusy] = useState(false);
   const roleHelp = useRef(null);
+  const [roleHelpOpen, setRoleHelpOpen] = useState(false);
 
   useEffect(() => {
     function dismissRoleHelp(event) {
@@ -131,15 +132,15 @@ export default function RequestAccess() {
                   <p id="request-role-hint" className="mt-1.5 text-ux-secondary text-orac-text-secondary">
                     Choose the role that matches your work. Admin access is assigned separately.
                   </p>
-                  <details ref={roleHelp} className="mt-1 text-ux-secondary text-orac-text-secondary" onKeyDown={(event) => {
+                  <details ref={roleHelp} onToggle={(event) => setRoleHelpOpen(event.currentTarget.open)} className="mt-1 text-ux-secondary text-orac-text-secondary" onKeyDown={(event) => {
                     if (event.key === "Escape" && event.currentTarget.open) {
                       event.stopPropagation();
                       event.currentTarget.open = false;
                       event.currentTarget.querySelector("summary")?.focus();
                     }
                   }}>
-                    <summary className="w-fit cursor-pointer py-2 font-semibold text-orac-accent">Help choosing a role</summary>
-                    <dl className="space-y-2 rounded-lg border border-orac-border p-3">
+                    <summary aria-expanded={roleHelpOpen} aria-controls="request-role-glossary" className="w-fit cursor-pointer py-2 font-semibold text-orac-accent">Help choosing a role</summary>
+                    <dl id="request-role-glossary" className="space-y-2 rounded-lg border border-orac-border p-3">
                       {ROLE_OPTIONS.map(({ value, label, hint }) => (
                         <div key={value}>
                           <dt className="font-semibold text-orac-text-primary">{label}</dt>
