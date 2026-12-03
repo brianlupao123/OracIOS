@@ -102,6 +102,18 @@ test("hitRateLimitCounter: times out instead of hanging when the pool is slow, a
   );
 });
 
+test("the default transaction deadline covers delayed exchanges while PostgreSQL keeps its 500ms limits", async () => {
+  const pool = makeFakePool({ roundTripMs: 550 });
+  const count = await hitRateLimitCounter({
+    pool, budgetGroup: "password-reset", limiterKey: "synthetic-key", windowStart: 1000
+  });
+
+  assert.equal(count, 1);
+  assert.equal(pool.statements[0], "BEGIN; SET LOCAL STATEMENT_TIMEOUT = '500MS'; SET LOCAL LOCK_TIMEOUT = '500MS'");
+  assert.equal(pool.statements.at(-1), "COMMIT");
+  assert.deepEqual(pool.releases, [{ poison: false }]);
+});
+
 // ---- middleware-level, with a fake pool injected (proves the Postgres-backed branch, not only the
 // in-memory fallback every other test in rateLimit.test.js exercises) ----
 

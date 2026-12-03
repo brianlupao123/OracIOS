@@ -116,9 +116,10 @@ export const RATE_LIMIT_POOL_MAX_CONNECTIONS = 2;
 // mechanism actually relied upon now is the transaction-local `SET LOCAL` in withBoundedTransaction()
 // below, independently proven (same compatibility tests) to survive the pooler.
 export const RATE_LIMIT_QUERY_TIMEOUT_MS = 500;
-// Bound the complete round trip separately from PostgreSQL's lock and statement
-// limits. Fly staging measured 265 ms for setup alone before the work query.
-const RATE_LIMIT_TRANSACTION_TIMEOUT_MS = 1500;
+// Bound setup, the counter exchange and COMMIT separately from PostgreSQL's
+// per-statement execution limit. Staging saw 832 ms of setup and another 669 ms
+// waiting on the counter, before it could send COMMIT.
+const RATE_LIMIT_TRANSACTION_TIMEOUT_MS = 2500;
 
 export const rateLimitPool = process.env.DATABASE_URL
   ? new Pool({
@@ -126,6 +127,9 @@ export const rateLimitPool = process.env.DATABASE_URL
       ...(process.env.PGPASSWORD ? { password: process.env.PGPASSWORD } : {}),
       ssl: sslConfig(process.env.DATABASE_URL),
       max: RATE_LIMIT_POOL_MAX_CONNECTIONS,
+      // Retain one healthy client after first use. A stale or failed client can
+      // still be discarded, and the pool does not open a connection at import.
+      min: 1,
       connectionTimeoutMillis: 10000,
       idleTimeoutMillis: 30000,
       statement_timeout: RATE_LIMIT_QUERY_TIMEOUT_MS,

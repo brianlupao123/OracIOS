@@ -33,6 +33,7 @@ test("rateLimitPool is a real, independent pg.Pool-shaped object when DATABASE_U
        hasQuery: typeof rateLimitPool?.query === "function",
        isSameObjectAsMainPool: rateLimitPool === pool,
        rateLimitPoolMax: rateLimitPool?.options?.max,
+       rateLimitPoolMin: rateLimitPool?.options?.min,
        mainPoolMax: pool.options.max
      }));
      await Promise.all([rateLimitPool.end(), pool.end()]);
@@ -48,6 +49,7 @@ test("rateLimitPool is a real, independent pg.Pool-shaped object when DATABASE_U
   assert.equal(parsed.hasQuery, true);
   assert.equal(parsed.isSameObjectAsMainPool, false, "the dedicated pool must never be the same object as the main pool");
   assert.equal(parsed.rateLimitPoolMax, 2, "the containment ceiling constant must be 2 by default");
+  assert.equal(parsed.rateLimitPoolMin, 1, "retain one established client between public requests");
   assert.notEqual(parsed.mainPoolMax, parsed.rateLimitPoolMax, "control: the main pool's own size (5) is unrelated to the containment ceiling");
 });
 

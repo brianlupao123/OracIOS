@@ -406,9 +406,20 @@ test("SEC-RL-01: two independent pools (simulating two Fly machines) share one a
       statement_timeout: RATE_LIMIT_QUERY_TIMEOUT_MS,
       lock_timeout: RATE_LIMIT_QUERY_TIMEOUT_MS
     };
-    poolA = new pg.Pool(poolOptions);
-    poolB = new pg.Pool(poolOptions);
-    await ensureRateLimitTable(poolA);
+    // Match server startup: create the table on a separate connection before
+    // exercising the dedicated pools' short runtime statement limits.
+    const setupPool = new pg.Pool({
+      connectionString: pgServer.connectionString,
+      connectionTimeoutMillis: 10_000,
+      statement_timeout: 10_000
+    });
+    try {
+      await ensureRateLimitTable(setupPool);
+    } finally {
+      await setupPool.end();
+    }
+    poolA = new pg.Pool({ ...poolOptions, min: 1 });
+    poolB = new pg.Pool({ ...poolOptions, min: 1 });
   });
 
   t.after(async () => {
