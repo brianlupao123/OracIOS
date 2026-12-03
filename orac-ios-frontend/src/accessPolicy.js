@@ -198,7 +198,7 @@ export function canAccessRoute(role, path) {
     return ["/", "/hse", "/operational-data", "/documents"].includes(path);
   }
   if (role === "Human Resources") {
-    return ["/", "/artisans", "/admin", "/operational-data", "/documents"].includes(path);
+    return ["/", "/artisans", "/operational-data", "/documents"].includes(path);
   }
 
   const allowedRoles = ROUTE_ACCESS[path];
