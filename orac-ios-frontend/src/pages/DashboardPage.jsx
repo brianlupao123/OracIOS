@@ -645,7 +645,9 @@ export default function DashboardPage({ user }) {
               <tr key={d.id} className="transition-colors hover:bg-orac-row-hover">
                 <td className="px-6 py-4 font-medium text-orac-text-primary">{d.dispatch_number || d.id}</td>
                 <td className="px-6 py-4"><StatusBadge status={d.status} /></td>
-                <td className="px-6 py-4 text-orac-text-muted">{d.site_name || d.mine_site || siteNames[d.site_id] || equipmentSiteMap[d.equipment_tag_id] || "—"}</td>
+                <td className="px-6 py-4 text-orac-text-muted">
+                  {d.site_name || d.mine_site || siteNames[d.site_id] || equipmentSiteMap[d.equipment_tag_id] || "Site not recorded"}
+                </td>
               </tr>
             )}
           />
