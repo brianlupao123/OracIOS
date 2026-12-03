@@ -348,7 +348,7 @@ test("every button does something and the important ones are present", () => {
 });
 
 test("the guarded route is wired into App.jsx through the central policy", () => {
-  assert.match(app, /import InternalRequestsPage from "\.\/pages\/InternalRequestsPage\.jsx"/);
+  assert.match(app, /const InternalRequestsPage = lazy\(\(\) => import\("\.\/pages\/InternalRequestsPage\.jsx"\)\)/);
   assert.match(app, /<Route path="\/internal-requests" element=\{<GuardedRoute user=\{user\} path="\/internal-requests"><InternalRequestsPage user=\{user\} \/><\/GuardedRoute>\} \/>/);
   assert.equal((app.match(/path="\/internal-requests"/g) || []).length, 2, "one Route path and one GuardedRoute path");
   assert.match(page, /export default function InternalRequestsPage/);

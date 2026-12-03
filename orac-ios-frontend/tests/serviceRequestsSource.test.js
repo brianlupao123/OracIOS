@@ -60,7 +60,7 @@ test("conversion needs an explicit confirmation and states what it does not crea
 });
 
 test("the guarded route and the portal panel are wired in", () => {
-  assert.match(app, /import ServiceRequestTriagePage from "\.\/pages\/ServiceRequestTriagePage\.jsx"/);
+  assert.match(app, /const ServiceRequestTriagePage = lazy\(\(\) => import\("\.\/pages\/ServiceRequestTriagePage\.jsx"\)\)/);
   assert.match(app, /<Route path="\/service-requests" element=\{<GuardedRoute user=\{user\} path="\/service-requests"><ServiceRequestTriagePage \/><\/GuardedRoute>\} \/>/);
   assert.match(portal, /import ServiceRequestPanel from "\.\.\/components\/ServiceRequestPanel\.jsx"/);
   assert.match(portal, /<ServiceRequestPanel \/>/);
