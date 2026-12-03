@@ -16,6 +16,21 @@ const TABS = [
   { id: "ai_minutes", label: "Dash AI Minutes & Quotations" }
 ];
 
+const surveyDateTime = new Intl.DateTimeFormat("en-GB", {
+  timeZone: "Africa/Harare",
+  dateStyle: "medium",
+  timeStyle: "short"
+});
+
+function formatSurveyTime(value) {
+  if (!value) return "";
+  // Match the booking API's interpretation of an offset-free Zimbabwe slot.
+  const timestamp = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/.test(value)
+    ? Date.parse(value + "+02:00")
+    : Date.parse(value);
+  return Number.isFinite(timestamp) ? surveyDateTime.format(timestamp) : "";
+}
+
 function formatCurrency(val) {
   const num = Number(val) || 0;
   return `USD $${num.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
@@ -34,6 +49,7 @@ export default function VirtualSurveysPage({ user }) {
 
   // Modals & submittals
   const [bookModalOpen, setBookModalOpen] = useState(false);
+  const [bookError, setBookError] = useState("");
   const [meetingLink, setMeetingLink] = useState(null);
   const [joining, setJoining] = useState(false);
   const [submitting, setSubmitting] = useState(false);
@@ -48,7 +64,7 @@ export default function VirtualSurveysPage({ user }) {
     equipment_tag_id: "",
     equipment_tag_name: "",
     mine_site: "",
-    scheduled_at: new Date(Date.now() + 26 * 60 * 60_000).toISOString().slice(0, 16),
+    scheduled_at: "",
     duration_minutes: 60,
     host_specialist_id: user?.id || "u-specialist",
     host_specialist_name: user?.name || "Lead Rubber Lining Specialist",
@@ -119,15 +135,20 @@ export default function VirtualSurveysPage({ user }) {
   async function handleBookSurvey(e) {
     e.preventDefault();
     setSubmitting(true);
+    setBookError("");
     setError("");
     setSuccessMsg("");
     try {
       const res = await surveys.bookSurvey(bookForm);
       const record = res.data ?? res;
+      const scheduledTime = formatSurveyTime(record.scheduled_at);
       setSuccessMsg(record.meeting_is_mock
         ? "Survey saved for local testing. Live video is unavailable."
-        : "Virtual Technical Survey booked.");
+        : scheduledTime
+          ? `Virtual Technical Survey booked for ${scheduledTime} (Zimbabwe time).`
+          : "Virtual Technical Survey booked.");
       setBookModalOpen(false);
+      setBookForm((previous) => ({ ...previous, scheduled_at: "" }));
       if (!hasUnsavedEvidence && record.id) {
         setEvidenceDraft(null);
         setAiResult(null);
@@ -135,7 +156,7 @@ export default function VirtualSurveysPage({ user }) {
       }
       await loadAll(hasUnsavedEvidence ? undefined : record.id);
     } catch (err) {
-      setError(err.message);
+      setBookError(err.message || "The survey could not be booked. Check the details and try again.");
     } finally {
       setSubmitting(false);
     }
@@ -281,7 +302,10 @@ export default function VirtualSurveysPage({ user }) {
         <div role="tabpanel" aria-labelledby="tab-surveys" className="space-y-4">
           <div className="flex justify-between items-center">
             <SectionTitle title="Technical Consultation Appointments" />
-            <Button variant="primary" onClick={() => setBookModalOpen(true)}>
+            <Button variant="primary" onClick={() => {
+              setBookError("");
+              setBookModalOpen(true);
+            }}>
               Book Technical Survey
             </Button>
           </div>
@@ -296,8 +320,8 @@ export default function VirtualSurveysPage({ user }) {
               { key: "mine_site", label: "Mining Site" },
               {
                 key: "scheduled_at",
-                label: "Scheduled At",
-                render: (val) => val ? new Date(val).toLocaleString() : "-"
+                label: "Scheduled (Zimbabwe time)",
+                render: (val) => formatSurveyTime(val) || "-"
               },
               { key: "host_specialist_name", label: "Lead Specialist" },
               {
@@ -534,8 +558,11 @@ export default function VirtualSurveysPage({ user }) {
 
       {/* Book Survey Modal */}
       {bookModalOpen && (
-        <Modal isOpen title="Book Virtual Technical Survey Appointment" onClose={() => setBookModalOpen(false)}>
+        <Modal isOpen title="Book Virtual Technical Survey Appointment" onClose={() => {
+          if (!submitting) setBookModalOpen(false);
+        }}>
           <form onSubmit={handleBookSurvey} className="space-y-4">
+            {bookError && <ErrorBanner message={bookError} />}
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
               <div>
                 <label className="block text-sm font-medium text-gray-700 dark:text-gray-300">Client ID</label>
@@ -594,14 +621,20 @@ export default function VirtualSurveysPage({ user }) {
                 />
               </div>
               <div>
-                <label className="block text-sm font-medium text-gray-700 dark:text-gray-300">Scheduled date and time (Zimbabwe)</label>
+                <label htmlFor="survey-scheduled-at" className="block text-sm font-medium text-gray-700 dark:text-gray-300">Scheduled date and time (Zimbabwe)</label>
                 <input
+                  id="survey-scheduled-at"
+                  aria-describedby="survey-scheduled-at-hint"
                   type="datetime-local"
                   required
                   value={bookForm.scheduled_at}
                   onChange={(e) => setBookForm({ ...bookForm, scheduled_at: e.target.value })}
                   className="mt-1 block w-full rounded-md border border-gray-300 dark:border-gray-700 bg-white dark:bg-gray-800 px-3 py-2 text-sm text-gray-900 dark:text-white"
                 />
+                <p id="survey-scheduled-at-hint" className="mt-1 text-sm text-orac-text-muted">
+                  Choose a future date and time in Zimbabwe (CAT).
+                  {formatSurveyTime(bookForm.scheduled_at) && ` Selected: ${formatSurveyTime(bookForm.scheduled_at)}.`}
+                </p>
               </div>
             </div>
 
@@ -617,8 +650,9 @@ export default function VirtualSurveysPage({ user }) {
                 />
               </div>
               <div>
-                <label className="block text-sm font-medium text-gray-700 dark:text-gray-300">Client Engineer Email</label>
+                <label htmlFor="survey-engineer-email" className="block text-sm font-medium text-gray-700 dark:text-gray-300">Client Engineer Email (optional)</label>
                 <input
+                  id="survey-engineer-email"
                   type="email"
                   value={bookForm.client_engineer_email}
                   onChange={(e) => setBookForm({ ...bookForm, client_engineer_email: e.target.value })}
@@ -628,7 +662,7 @@ export default function VirtualSurveysPage({ user }) {
             </div>
 
             <div className="flex justify-end space-x-3 pt-4 border-t border-gray-200 dark:border-gray-700">
-              <Button variant="secondary" onClick={() => setBookModalOpen(false)}>
+              <Button variant="secondary" disabled={submitting} onClick={() => setBookModalOpen(false)}>
                 Cancel
               </Button>
               <Button variant="primary" type="submit" disabled={submitting}>
