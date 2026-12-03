@@ -617,6 +617,7 @@ html[data-theme="dark"] [data-record-id]:focus { outline-color: #7CC4F0; }
 .orac-sidebar-signout { background: transparent; flex: none; min-height: 36px; padding: 0 0.75rem; border: 1px solid rgba(255,255,255,.3); border-radius: 0.5rem; font-size: 0.875rem; font-weight: 600; color: #fff; }
 .orac-sidebar-signout:hover { background: rgba(255,255,255,.12); }
 .orac-sidebar-close { background: transparent; display: inline-flex; flex-shrink: 0; height: 44px; width: 44px; align-items: center; justify-content: center; border: 1px solid rgba(255,255,255,.3); border-radius: 0.5rem; color: #fff; }
+.orac-navigation-dialog .orac-sidebar-brand { gap: 0.5rem; padding-inline: 0.75rem; }
 .orac-navigation-dialog::backdrop { background: rgb(15 23 42 / 40%); }
 .orac-sidebar :focus-visible { outline: 2px solid #9fd0f5; outline-offset: 2px; }
 

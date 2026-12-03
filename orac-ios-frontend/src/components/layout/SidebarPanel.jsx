@@ -175,8 +175,8 @@ export default function SidebarPanel({ user, navGroups, onLogout, onNavigate, on
       <div className="orac-sidebar-brand">
         <BrandMark size={44} />
         <div className="min-w-0 flex-1">
-          <div className="truncate text-ux-sub font-extrabold tracking-wide">ORAC SYSTEMS</div>
-          <div className="truncate text-ux-secondary orac-sidebar-muted">Operational Portal</div>
+          <div className="break-words text-ux-sub font-extrabold tracking-wide">ORAC SYSTEMS</div>
+          <div className="break-words text-ux-secondary orac-sidebar-muted">Operational Portal</div>
         </div>
         {onClose && (
           <Button variant="bare" onClick={onClose} aria-label="Close navigation menu" className="orac-sidebar-close">

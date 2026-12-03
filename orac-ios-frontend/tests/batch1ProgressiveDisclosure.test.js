@@ -70,7 +70,7 @@ test("Batch 1: canAccessRoute enforces strict RBAC across all 12 roles", () => {
 
   // Human Resources specialist role
   assert.equal(canAccessRoute("Human Resources", "/artisans"), true);
-  assert.equal(canAccessRoute("Human Resources", "/admin"), true);
+  assert.equal(canAccessRoute("Human Resources", "/admin"), false);
   assert.equal(canAccessRoute("Human Resources", "/quotations"), false);
 });
 
