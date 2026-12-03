@@ -408,6 +408,10 @@ export default function RecordOfWorkDossier({ isOpen, onClose, user, initialClie
             </div>
           </div>
 
+          <p className="hidden text-ux-caption text-orac-text-muted print:block">
+            Printed by {user?.role || "role not recorded"}.
+          </p>
+
           {/* Sign-off / Verification Footer */}
           <div className="pt-6 border-t border-orac-border-default grid grid-cols-2 sm:grid-cols-3 gap-6 text-ux-caption text-orac-text-muted">
             <div>
