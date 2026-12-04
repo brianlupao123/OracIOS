@@ -10,7 +10,7 @@ import Button from "../components/ui/Button.jsx";
 import QuickActionsBar from "../components/QuickActionsBar.jsx";
 import { canAccessRoute } from "../accessPolicy.js";
 import { formatMoney } from "../lib/format.js";
-import { ROLE_DASHBOARDS, getDashboardActions } from "../features/dashboard/roleDashboardModel.js";
+import { ROLE_DASHBOARDS, getDashboardActions, isSubsystemDisabledForRole } from "../features/dashboard/roleDashboardModel.js";
 import { useDashboardRead } from "../features/dashboard/useDashboardRead.js";
 import { useSharedDashboardReads } from "../features/dashboard/portalDashboardReads.js";
 
@@ -205,6 +205,8 @@ function DashboardContent({ user }) {
   const capabilities = { attendance: attendanceRead.value?.enabled === true };
   const priorities = getDashboardActions(role, model?.needsYou ?? [], capabilities);
   const next = getDashboardActions(role, model?.next ?? [], capabilities);
+  const subsystemDisabled = isSubsystemDisabledForRole(role);
+  const disabledSubsystemMessage = "This workspace isn't enabled yet. Contact your administrator.";
   const overview = (model?.overview ?? []).filter(({ id }) => Number.isSafeInteger(counts[id]) && counts[id] >= 0);
   const hasQuotesTable = QUOTE_DASHBOARD_ROLES.includes(role);
   const hasDispatchesTable = canLoadOperationalData;
@@ -223,11 +225,13 @@ function DashboardContent({ user }) {
       </header>
 
       <TaskSection id="evidence-section-role-priorities" title="Needs you now" items={priorities}
-        counts={counts} overviewIds={overview.map(({ id }) => id)} prioritized emptyMessage="There are no priority actions available in your workspace." />
+        counts={counts} overviewIds={overview.map(({ id }) => id)} prioritized
+        emptyMessage={subsystemDisabled ? disabledSubsystemMessage : "There are no priority actions available in your workspace."} />
       <ReadStatus read={statsRead} label="dashboard counts" />
       <ReadStatus read={specialistRead} label="workspace counts" />
       <ReadStatus read={accessRead} label="access requests" />
-      <TaskSection title="Next" items={next} counts={counts} />
+      <TaskSection title="Next" items={next} counts={counts}
+        emptyMessage={subsystemDisabled ? disabledSubsystemMessage : undefined} />
 
       {overview.length > 0 && (
         <section className="space-y-2">

@@ -1,7 +1,25 @@
 import { canAccessRoute } from "../../accessPolicy.js";
+import { procurementEnabled } from "../../procurementFlags.js";
+import { fleetHseEnabled } from "../../fleetAndHseFlags.js";
 
 const action = (id, label, route, count, requires) => ({ id, label, route, count, requires });
 const metric = (id, label) => ({ id, label });
+
+// Roles whose entire dashboard sits behind a display-only subsystem flag (see
+// procurementFlags.js / fleetAndHseFlags.js). When the flag is off, every one of
+// their actions is routed through a gated path and getDashboardActions filters
+// all of them out — indistinguishable from a genuinely empty queue unless callers
+// check this separately.
+const SUBSYSTEM_FLAG_BY_ROLE = {
+  "Procurement & Stores": procurementEnabled,
+  "Fleet & Facilities": fleetHseEnabled,
+  "HSE & Quality": fleetHseEnabled
+};
+
+export function isSubsystemDisabledForRole(role) {
+  const isEnabled = SUBSYSTEM_FLAG_BY_ROLE[role];
+  return typeof isEnabled === "function" && !isEnabled();
+}
 
 export const ROLE_DASHBOARDS = {
   Admin: {

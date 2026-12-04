@@ -12,7 +12,7 @@ import { ErrorBanner, PageEmptyState, PageLoadingSkeleton } from "../components/
 import { v5CommercialEnabled } from "../v5CommercialFlags.js";
 import { recordAnalysisVisible } from "../recordAnalysisFlags.js";
 import {
-  EMPTY_QUOTE_LINE, formatAmount, formatUSD, buildCreateQuotePayload, buildUpdateQuotePayload, canApproveQuote, canDispatchQuote, canSendQuote,
+  EMPTY_QUOTE_LINE, formatAmount, formatUSD, buildCreateQuotePayload, buildUpdateQuotePayload, canApproveQuote, canCreateQuote, canDispatchQuote, canSendQuote,
   lineTotal, prefillFromLead, quoteActionsFor, quoteTotal, validateQuoteForm,
   CANONICAL_UNITS_OF_MEASURE, COST_TYPES, ITEM_TYPES, TAX_STATUSES, PROVISIONAL_VAT_NOTICE, calculateQuoteBreakdown
 } from "../quoteModel.js";
@@ -90,7 +90,9 @@ export default function QuotationsPage({ user }) {
   const [filterMode, setFilterMode] = useState("all");
   const [emailPreviewQuote, setEmailPreviewQuote] = useState(null);
   const pendingQuoteStatus = useRef(new Map());
+  const formErrorRef = useRef(null);
   const isManagement = user?.role === "Management";
+  const userCanCreateQuote = canCreateQuote(user?.role);
   const v5Visible = v5CommercialEnabled() && ["Sales", "Admin"].includes(user.role);
   const analysisVisible = recordAnalysisVisible();
 
@@ -267,6 +269,10 @@ export default function QuotationsPage({ user }) {
   function removeLine(index) {
     setForm((current) => ({ ...current, lines: current.lines.filter((_, i) => i !== index) }));
   }
+
+  useEffect(() => {
+    if (formError) formErrorRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
+  }, [formError]);
 
   async function submitForm(event) {
     event.preventDefault();
@@ -453,11 +459,15 @@ export default function QuotationsPage({ user }) {
   return (
     <div className="space-y-6">
       <PageHeaderBanner
-        eyebrow="Sales"
+        eyebrow={userCanCreateQuote ? "Sales" : "Management"}
         title="Quotations"
-        subtitle="Create, edit and send quotations. Once a quote is sent, only Management, an independent Sales colleague, or Admin fallback can approve it."
+        subtitle={userCanCreateQuote
+          ? "Create, edit and send quotations. Once a quote is sent, only Management, an independent Sales colleague, or Admin fallback can approve it."
+          : "Review quotations and respond to those awaiting your approval. Admin and Sales create, edit and send quotations."}
         iconPath={ICONS.document}
-        aside={<button type="button" onClick={() => openCreate()} className="inline-flex min-h-11 items-center justify-center rounded-md border border-orac-blue bg-orac-blue px-3 py-2 text-sm font-semibold text-white hover:brightness-105">New quotation</button>}
+        aside={userCanCreateQuote
+          ? <button type="button" onClick={() => openCreate()} className="inline-flex min-h-11 items-center justify-center rounded-md border border-orac-blue bg-orac-blue px-3 py-2 text-sm font-semibold text-white hover:brightness-105">New quotation</button>
+          : null}
       />
 
       {error && <ErrorBanner message={error} />}
@@ -483,7 +493,7 @@ export default function QuotationsPage({ user }) {
         </div>
       )}
 
-      {openLeads.length > 0 && (
+      {userCanCreateQuote && openLeads.length > 0 && (
         <div className="rounded-lg border border-orac-border-default bg-orac-surface p-5 shadow-sm">
           <h2 className="text-base font-semibold text-orac-text-primary">Leads ready to quote</h2>
           <ul className="mt-3 space-y-2">
@@ -508,9 +518,11 @@ export default function QuotationsPage({ user }) {
             <PageEmptyState
               iconPath={ICONS.document}
               title="No quotations yet"
-              subtitle={openLeads.length
-                ? "Create a quotation or draft one from an open lead above."
-                : "Create a quotation to start the client-to-invoice flow."}
+              subtitle={!userCanCreateQuote
+                ? "No quotations to review yet."
+                : openLeads.length
+                  ? "Create a quotation or draft one from an open lead above."
+                  : "Create a quotation to start the client-to-invoice flow."}
             />
           </div>
         )
@@ -590,7 +602,7 @@ export default function QuotationsPage({ user }) {
 
       <Modal title={modalMode === "create" ? "New quotation" : "Edit draft quotation"} isOpen={Boolean(modalMode)} onClose={closeModal} size="xl">
         <form onSubmit={submitForm} className="space-y-4">
-          {formError && <ErrorBanner message={formError} />}
+          <div ref={formErrorRef}>{formError && <ErrorBanner message={formError} />}</div>
 
           <div>
             <label htmlFor="quote-client" className="mb-1 block text-sm font-semibold text-gray-700">Client</label>

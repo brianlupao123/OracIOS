@@ -1,7 +1,8 @@
 import React, { useEffect, useState } from "react";
 import { collections, reports } from "../api/client.js";
 import DataTable from "../components/DataTable.jsx";
-import { ErrorBanner, PageLoadingSkeleton } from "../components/PageStates.jsx";
+import { ErrorBanner, PageEmptyState, PageLoadingSkeleton } from "../components/PageStates.jsx";
+import { ICONS } from "../components/icons.jsx";
 import RecordLink from "../components/RecordLink.jsx";
 
 const indexes = {
@@ -9,18 +10,22 @@ const indexes = {
     title: "Job Cards",
     record: "job card",
     load: () => collections.list("dispatch_cards"),
-    emptyText: "No job cards are available."
+    emptyText: "No job cards are available.",
+    emptyTitle: "No job cards yet",
+    emptySubtitle: "They'll appear here once a quotation is dispatched to the field."
   },
   "/invoice-readiness": {
     title: "Invoice Readiness",
     record: "invoice readiness",
     load: () => reports.get("invoice-ready"),
-    emptyText: "No dispatches are ready for invoice review."
+    emptyText: "No dispatches are ready for invoice review.",
+    emptyTitle: "Nothing ready for invoicing yet",
+    emptySubtitle: "Dispatches appear here once their work is ready for invoice review."
   }
 };
 
 export default function DispatchIndexPage({ user, path }) {
-  const { title, record, load, emptyText } = indexes[path];
+  const { title, record, load, emptyText, emptyTitle, emptySubtitle } = indexes[path];
   const [result, setResult] = useState(null);
 
   useEffect(() => {
@@ -38,7 +43,13 @@ export default function DispatchIndexPage({ user, path }) {
   return (
     <div className="space-y-4">
       <h1 className="text-ux-section font-semibold text-orac-text-primary">{title}</h1>
-      {result.error ? <ErrorBanner message={result.error.message || "The list could not be loaded."} /> : (
+      {result.error ? (
+        <ErrorBanner message={result.error.message || "The list could not be loaded."} />
+      ) : result.rows.length === 0 ? (
+        <div className="rounded-lg border border-orac-border-default bg-orac-surface shadow-sm">
+          <PageEmptyState iconPath={ICONS.clipboard} title={emptyTitle} subtitle={emptySubtitle} />
+        </div>
+      ) : (
         <DataTable
           columns={["Dispatch"]}
           rows={result.rows}

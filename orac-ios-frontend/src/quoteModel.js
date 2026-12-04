@@ -98,6 +98,11 @@ export function canDispatchQuote(quote, actor) {
 
 export const canSendQuote = (quote, lineCount) => quote?.status === "Draft" && Boolean(quote?.client_id) && lineCount > 0;
 
+// Mirrors ROUTE_ACCESS's own comment in accessPolicy.js: Admin and Sales only.
+// Management has view/approve access to the "/quotations" route but cannot
+// create, edit, send or cancel a quote - the server enforces this independently.
+export const canCreateQuote = (role) => ["Admin", "Sales"].includes(role);
+
 export const EMPTY_QUOTE_LINE = Object.freeze({
   description: "",
   quantity: 1,

@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
-  buildCreateQuotePayload, buildUpdateQuotePayload, canApproveQuote, canSendQuote, lineTotal,
+  buildCreateQuotePayload, buildUpdateQuotePayload, canApproveQuote, canCreateQuote, canSendQuote, lineTotal,
   prefillFromLead, quoteActionsFor, quoteStatusLabel, quoteTotal, validateQuoteForm
 } from "../src/quoteModel.js";
 
@@ -71,6 +71,15 @@ test("a quote can be sent only when Draft, has a client and has at least one lin
   assert.equal(canSendQuote({ status: "Draft", client_id: "c1" }, 0), false);
   assert.equal(canSendQuote({ status: "Draft", client_id: "" }, 1), false);
   assert.equal(canSendQuote({ status: "Sent", client_id: "c1" }, 1), false);
+});
+
+test("only Admin and Sales may create a quote; Management has view/approve access only", () => {
+  assert.equal(canCreateQuote("Admin"), true);
+  assert.equal(canCreateQuote("Sales"), true);
+  assert.equal(canCreateQuote("Management"), false);
+  assert.equal(canCreateQuote("Operations"), false);
+  assert.equal(canCreateQuote("Finance"), false);
+  assert.equal(canCreateQuote(undefined), false);
 });
 
 test("quote status labels are human-readable and fall back safely for unknown values", () => {
