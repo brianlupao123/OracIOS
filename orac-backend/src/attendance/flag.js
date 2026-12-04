@@ -13,3 +13,14 @@ export function attendanceEnabled(env = process.env) {
 export function featureDisabled(res) {
   return res.status(409).json({ success: false, code: "FEATURE_DISABLED", message: "Attendance is not enabled yet." });
 }
+
+// Staging can rehearse signed-in attendance while the public redemption gate is held.
+export function accountlessEnrolmentHeld(res, env = process.env) {
+  if (env.ORAC_ATTENDANCE_ACCOUNTLESS_ENROLMENT !== "disabled") return false;
+  res.status(409).json({
+    success: false,
+    code: "FEATURE_DISABLED",
+    message: "Accountless attendance PIN enrolment is not enabled."
+  });
+  return true;
+}

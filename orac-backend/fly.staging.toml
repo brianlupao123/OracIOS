@@ -28,6 +28,9 @@ primary_region = "jnb"
   STORE_DRIVER = "postgres"
   JWT_EXPIRES_IN = "8h"
   PORT = "8080"
+  # Allow a signed-in attendance rehearsal without opening public PIN enrolment.
+  ORAC_ATTENDANCE_ENABLED = "enabled"
+  ORAC_ATTENDANCE_ACCOUNTLESS_ENROLMENT = "disabled"
   # CORS_ORIGINS, DATABASE_URL, and JWT_SECRET are Fly secrets. Never commit
   # their values to this file.
 

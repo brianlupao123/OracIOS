@@ -1,7 +1,7 @@
 import { randomBytes } from "node:crypto";
 import { requirePermission, roles } from "../permissions.js";
 import { requestNowMs } from "../idempotency.js";
-import { attendanceEnabled, featureDisabled } from "./flag.js";
+import { accountlessEnrolmentHeld, attendanceEnabled, featureDisabled } from "./flag.js";
 import { ATTENDANCE_POLICY } from "./policy.js";
 import { issueBadgeToken, verifyBadgeToken } from "./badge.js";
 import { qrToSvg } from "./qrEncode.js";
@@ -200,6 +200,7 @@ export function clearAttendancePin(req, res) {
 export function issueAttendancePinEnrolmentChallenge(req, res) {
   const actor = getActor(req); requirePermission(actor, "manageAttendancePinEnrolment");
   if (!attendanceEnabled()) return featureDisabled(res);
+  if (accountlessEnrolmentHeld(res)) return;
   ensureEnrolmentCollection(req.db);
   const technician = req.db.users.find((user) => user.id === req.body.technician_id && user.role === roles.TECHNICIAN);
   if (!technician) return res.status(400).json({ success: false, message: "A valid Technician is required." });
@@ -249,6 +250,7 @@ const ENROLMENT_REFUSAL = { success: false, code: "ATTENDANCE_PIN_ENROLMENT_INVA
 
 export async function redeemAttendancePinEnrolmentChallenge(req, res) {
   if (!attendanceEnabled()) return featureDisabled(res);
+  if (accountlessEnrolmentHeld(res)) return;
   ensureEnrolmentCollection(req.db); ensureCollections(req.db);
   const nowMs = requestNowMs(req); const nowIso = new Date(nowMs).toISOString();
 

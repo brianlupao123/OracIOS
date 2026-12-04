@@ -94,6 +94,35 @@ test("redeem needs no session at all, unlike every other attendance route", asyn
   assert.equal(r.status, 400); assert.equal(r.body.code, "ATTENDANCE_PIN_ENROLMENT_INVALID");
 });
 
+test("accountless enrolment hold leaves signed-in attendance available and makes no credential changes", async () => {
+  const flag = "ORAC_ATTENDANCE_ACCOUNTLESS_ENROLMENT";
+  const previous = process.env[flag];
+  process.env[flag] = "disabled";
+  try {
+    const status = await api("GET", "/attendance/status", { user: "u_tech" });
+    assert.equal(status.status, 200);
+    assert.equal(status.body.data.enabled, true);
+
+    const before = disk();
+    const issue = await api("POST", "/attendance/pin-enrolment/challenges", {
+      user: "u_ops",
+      body: { technician_id: "u_tech_noacct" }
+    });
+    const redeem = await api("POST", "/attendance/pin-enrolment/redeem", {
+      body: { technician_id: "u_tech_noacct", badge_token: "unused", code: "unused", pin: GOOD_PIN }
+    });
+    assert.deepEqual([issue.status, issue.body.code], [409, "FEATURE_DISABLED"]);
+    assert.deepEqual([redeem.status, redeem.body.code], [409, "FEATURE_DISABLED"]);
+    const after = disk();
+    for (const key of ["attendance_pin_enrolment_challenges", "attendance_pin_credentials", "audit_logs"]) {
+      assert.deepEqual(after[key], before[key]);
+    }
+  } finally {
+    if (previous === undefined) delete process.env[flag];
+    else process.env[flag] = previous;
+  }
+});
+
 test("issue/revoke role gates: only Operations and HR succeed; every other role, Admin included, is refused", async () => {
   await issueBadge("u_tech_noacct"); // self-contained precondition, independent of test order
   for (const user of ["u_admin", "u_management", "u_sales", "u_finance", "u_tech", "u_supervisor", "u_client", "u_procurement", "u_fleet", "u_hse"]) {
