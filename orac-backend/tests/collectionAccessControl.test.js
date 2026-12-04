@@ -91,6 +91,66 @@ test("Operations retains permitted access to client, quote, and field-work colle
   assert.equal(response.body.data.length, 1);
 });
 
+test("commercial collection amounts follow role access after portfolio and client scoping", () => {
+  const sales = { id: "sales-1", role: "Sales", is_active: true };
+  const client = { id: "client-1", role: "Client Viewer", client_id: "client-a", is_active: true };
+  const invoice = {
+    id: "invoice-a", invoice_number: "INV-001", client_id: "client-a", quotation_id: "quote-a",
+    dispatch_card_id: "dispatch-a", status: "sent", total_amount: 100,
+    outstanding_balance: 45, line_items: [{ amount: 100 }]
+  };
+  const quote = {
+    id: "quote-a", quote_number: "Q-001", client_id: "client-a", sales_owner_id: sales.id,
+    status: "Invoiced", total_amount: 100, grand_total_cents: 10000,
+    work_packages: [{ subtotal_cents: 10000 }]
+  };
+  const line = {
+    id: "line-a", quotation_id: "quote-a", description: "Inspection", quantity: 2,
+    unit_price: 50, line_total: 100, item_code: { internal_cost: 10 }
+  };
+  function read(collection, actor) {
+    const req = requestFor(actor);
+    req.db.quotes = [quote, { id: "quote-b", client_id: "client-b", total_amount: 200 }];
+    req.db.quote_lines = [line, { id: "line-b", quotation_id: "quote-b", unit_price: 200 }];
+    req.db.dispatch_cards.push({ id: "dispatch-b", quotation_id: "quote-b" });
+    req.db.invoices = [invoice, {
+      ...invoice, id: "invoice-b", client_id: "client-b", quotation_id: "quote-b",
+      dispatch_card_id: "dispatch-b"
+    }];
+    const response = createResponse();
+    getCollection(collection)(req, response);
+    assert.equal(response.statusCode, 200);
+    return response.body.data;
+  }
+
+  const operations = { id: "ops-1", role: "Operations", is_active: true };
+  assert.deepEqual(read("quotes", operations)[0], {
+    amounts_withheld: true, id: "quote-a", quote_number: "Q-001", client_id: "client-a",
+    sales_owner_id: sales.id, status: "Invoiced"
+  });
+  assert.deepEqual(read("quote_lines", operations)[0], {
+    amounts_withheld: true, id: "line-a", quotation_id: "quote-a", description: "Inspection", quantity: 2
+  });
+  expectDenied("invoices", operations);
+
+  assert.deepEqual(read("quotes", sales), [quote]);
+  assert.deepEqual(read("quote_lines", sales), [line]);
+  assert.deepEqual(read("invoices", sales), [{
+    amounts_withheld: true, id: "invoice-a", invoice_number: "INV-001", client_id: "client-a",
+    quotation_id: "quote-a", dispatch_card_id: "dispatch-a", status: "sent"
+  }]);
+
+  for (const role of ["Admin", "Management", "Finance"]) {
+    const actor = { id: "staff-1", role, is_active: true };
+    assert.deepEqual(read("quotes", actor)[0], quote);
+    assert.deepEqual(read("quote_lines", actor)[0], line);
+    assert.deepEqual(read("invoices", actor)[0], invoice);
+  }
+  assert.deepEqual(read("quotes", client).map(({ id, total_amount }) => [id, total_amount]), [["quote-a", 100]]);
+  assert.deepEqual(read("quote_lines", client).map(({ id, unit_price }) => [id, unit_price]), [["line-a", 50]]);
+  assert.deepEqual(read("invoices", client).map(({ id, total_amount }) => [id, total_amount]), [["invoice-a", 100]]);
+});
+
 test("Client Viewer quote lines are server-scoped to the viewer's own client", () => {
   const clientViewer = { id: "client-1", role: "Client Viewer", client_id: "client-a", is_active: true };
   const response = createResponse();

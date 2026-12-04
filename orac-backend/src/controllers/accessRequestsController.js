@@ -1,6 +1,7 @@
 import { requirePermission, roles } from "../permissions.js";
-import { issueSetupToken } from "../setupTokens.js";
-import { toPublicUser } from "../accountTokens.js";
+import { hasActiveSetupToken, issueSetupToken, verifySetupToken } from "../setupTokens.js";
+import { resetPageUrl, toPublicUser } from "../accountTokens.js";
+import { getTransportConfig, isRecipientPermitted, sendEmail } from "../services/communicationTransportService.js";
 
 // ── Why this exists instead of open self-signup ──────────────────────────
 // This system's entire permission model assumes roles are assigned by an
@@ -13,9 +14,8 @@ import { toPublicUser } from "../accountTokens.js";
 //   1. Anyone can submit a request (name, email, requested role, reason).
 //   2. Only an Admin can approve it — and the Admin sets the ACTUAL role
 //      at approval time, which does not have to match what was requested.
-//   3. Approval creates a real user record and issues a password-reset
-//      token immediately, the same mechanism as "Forgot password", so the
-//      new user sets their own password rather than being told one.
+//   3. Approval creates the user without a password. Admin separately issues
+//      a one-time setup link for the user to set their own password.
 
 function getActor(req) {
   return req.db.users.find((u) => u.id === req.user.id);
@@ -181,26 +181,26 @@ export const rejectAccessRequest = (req, res) => {
   res.json({ success: true, data: request });
 };
 
-export const issueAccessRequestSetupLink = (req, res) => {
-  const actor = getActor(req);
-  requirePermission(actor, "manageUsers");
-
+function getSetupAccount(req) {
   const request = req.db.access_requests.find((r) => r.id === req.params.id);
-  if (!request) return res.status(404).json({ success: false, message: "Access request not found." });
+  if (!request) return { status: 404, message: "Access request not found." };
   if (request.status !== "Approved") {
-    return res.status(409).json({ success: false, message: "A setup link can only be issued for an approved request." });
+    return { status: 409, message: "A setup link can only be issued for an approved request." };
   }
   const user = req.db.users.find((u) => u.id === request.created_user_id)
     || req.db.users.find((u) => String(u.email || "").toLowerCase() === request.email.toLowerCase() && !u.password_hash);
-  if (!user) return res.status(404).json({ success: false, message: "The account for this request was not found." });
-  if (!user.is_active) return res.status(409).json({ success: false, message: "That account is inactive." });
+  if (!user) return { status: 404, message: "The account for this request was not found." };
+  if (!user.is_active) return { status: 409, message: "That account is inactive." };
   if (user.password_hash) {
-    return res.status(409).json({ success: false, message: "This account has already set a password. A setup link cannot be reissued for it." });
+    return { status: 409, message: "This account has already set a password. A setup link cannot be reissued for it." };
   }
 
+  return { request, user };
+}
+
+function mintSetupLink(req, actor, request, user) {
   const { token, expiresAt } = issueSetupToken(user);
-  // The link is visible to this Admin once. Retain that provenance after the
-  // password is set so the same Admin cannot also authorize TOTP enrollment.
+  // Preserve issuer provenance for the independent TOTP enrollment check.
   user.setup_link_issued_by = actor.id;
   request.setup_link_issue_count = (request.setup_link_issue_count || 0) + 1;
   request.setup_link_last_issued_at = new Date().toISOString();
@@ -210,6 +210,15 @@ export const issueAccessRequestSetupLink = (req, res) => {
     issue_count: request.setup_link_issue_count
   });
 
+  return { token, expiresAt };
+}
+
+export const issueAccessRequestSetupLink = (req, res) => {
+  const actor = getActor(req);
+  requirePermission(actor, "manageUsers");
+  const { request, user, status, message } = getSetupAccount(req);
+  if (status) return res.status(status).json({ success: false, message });
+  const { token, expiresAt } = mintSetupLink(req, actor, request, user);
   res.set("Cache-Control", "no-store");
   res.json({
     success: true,
@@ -221,5 +230,60 @@ export const issueAccessRequestSetupLink = (req, res) => {
     }
   });
 };
+
+export function makeEmailAccessRequestSetupLink(deliver = sendEmail) {
+  return async (req, res) => {
+    const actor = getActor(req);
+    requirePermission(actor, "manageUsers");
+    const { request, user, status, message } = getSetupAccount(req);
+    if (status) return res.status(status).json({ success: false, message });
+
+    const page = process.env.ORAC_SETUP_EMAIL_ENABLED === "true" ? resetPageUrl() : null;
+    const transport = page && getTransportConfig();
+    if (!page || !transport.isConfigured || transport.dryRun || typeof req.checkpointWrite !== "function") {
+      return res.status(503).json({ success: false, message: "Setup email is unavailable. Use the manual setup link." });
+    }
+    const recipient = user.email;
+    if (String(request.email).trim().toLowerCase() !== String(recipient).trim().toLowerCase() || !isRecipientPermitted(recipient)) {
+      return res.status(403).json({ success: false, message: "This account is not approved for setup email." });
+    }
+    if (hasActiveSetupToken(user)) {
+      return res.status(409).json({ success: false, message: "A setup link is still active. Check the inbox or wait for it to expire before emailing another." });
+    }
+
+    const { token, expiresAt } = mintSetupLink(req, actor, request, user);
+    const evidence = { user_id: user.id, expires_at: new Date(expiresAt).toISOString() };
+    req.store.audit(req.db, actor, "access_request", request.id, "ACCESS_REQUEST_SETUP_EMAIL_ATTEMPTED", null, evidence);
+    await req.checkpointWrite();
+
+    // A checkpoint reacquires the transaction. Recheck the destination and link
+    // against the fresh state before handing the credential to the transport.
+    const currentActor = getActor(req);
+    requirePermission(currentActor?.is_active ? currentActor : null, "manageUsers");
+    const current = getSetupAccount(req);
+    if (current.status || current.user.id !== user.id || current.user.email !== recipient
+      || current.request.email !== request.email || !verifySetupToken(current.user, token)) {
+      return res.status(409).json({ success: false, message: "The account changed before the email could be sent." });
+    }
+    page.hash = new URLSearchParams({ email: recipient, token }).toString();
+    try {
+      const result = await deliver({
+        to: recipient,
+        subject: "Set up your ORAC account",
+        body: `Open this one-time link to set your ORAC password. It expires in 30 minutes.\n\n${page.href}`
+      });
+      if (result?.success !== true || result.mode !== "live-smtp") throw new Error("Mail was not accepted");
+    } catch {
+      req.persistOnFailure = true;
+      req.store.audit(req.db, actor, "access_request", request.id, "ACCESS_REQUEST_SETUP_EMAIL_UNCONFIRMED", null, evidence);
+      return res.status(502).json({ success: false, message: "Setup email acceptance could not be confirmed. Check the inbox before asking for another link." });
+    }
+    req.store.audit(req.db, actor, "access_request", request.id, "ACCESS_REQUEST_SETUP_EMAIL_ACCEPTED", null, evidence);
+    res.set("Cache-Control", "no-store");
+    return res.json({ success: true, data: { status: "accepted", expires_at: evidence.expires_at } });
+  };
+}
+
+export const emailAccessRequestSetupLink = makeEmailAccessRequestSetupLink();
 
 export { REQUESTABLE_ROLES };

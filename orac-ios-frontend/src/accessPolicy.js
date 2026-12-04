@@ -35,8 +35,7 @@ export const ROUTE_ACCESS = Object.freeze({
   // are deliberately not granted this route.
   "/quotations": [ROLES.ADMIN, ROLES.MANAGEMENT, ROLES.SALES],
   // Mirrors the backend's invoice / approveAmendment permission set (Admin,
-  // Finance). verifyPo also allows Operations server-side, but Operations'
-  // own workspace is outside this route; no API access is widened or narrowed.
+  // Finance). The backend also limits PO verification to Admin and Finance.
   "/finance": [ROLES.ADMIN, ROLES.FINANCE],
   // Admin can receive and respond to team requests but cannot create them.
   // Client Viewer has no internal-request access. The server still decides

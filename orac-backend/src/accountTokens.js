@@ -54,3 +54,14 @@ const PUBLIC_USER_FIELDS = [
 export function toPublicUser(user) {
   return Object.fromEntries(PUBLIC_USER_FIELDS.filter((key) => Object.hasOwn(user, key)).map((key) => [key, user[key]]));
 }
+
+export function resetPageUrl() {
+  try {
+    const origin = new URL(process.env.FRONTEND_BASE_URL);
+    if (origin.protocol !== "https:" || origin.username || origin.password
+      || origin.pathname !== "/" || origin.search || origin.hash) return null;
+    return new URL("/reset-password", origin);
+  } catch {
+    return null;
+  }
+}

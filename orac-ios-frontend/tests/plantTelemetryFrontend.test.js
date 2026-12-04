@@ -75,7 +75,9 @@ test("PlantTelemetryPage source code adheres to ORAC tripwires and UX rules", ()
 
   // Core domain concepts present
   assert.match(src, /Vibration RMS/);
-  assert.match(src, /Predictive Maintenance Policy/);
+  assert.match(src, /Critical readings raise a condition alert for review/);
+  assert.match(src, /Sales prepares a quotation separately/);
+  assert.match(src, /Historical quotation/);
   assert.match(src, /Offline Mobile Sync Journal/);
   assert.match(src, /role="tabpanel"/);
 });

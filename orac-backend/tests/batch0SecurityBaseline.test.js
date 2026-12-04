@@ -87,6 +87,7 @@ test("Real router blocks unauthenticated ingress to protected endpoints with HTT
   await withServer(app, async (base) => {
     const protectedRoutes = [
       { method: "GET", path: "/dashboard/role-summary" },
+      { method: "POST", path: "/access-requests/fixture-request/setup-email" },
       { method: "POST", path: "/procurement/requests", body: { department: "Mechanical" } },
       { method: "POST", path: "/hse/ppe-checklists", body: { technician_id: "tech-1" } },
       { method: "POST", path: "/telemetry/ingest", body: { equipment_id: "eq-1" } },

@@ -736,7 +736,8 @@ export const accessRequests = {
   },
   reject(id, reason) { return request(`/access-requests/${id}/reject`, { method: "POST", body: JSON.stringify({ reason }) }); },
   // One-time account setup handoff. The response is the only place the link exists.
-  issueSetupLink(id) { return request(`/access-requests/${id}/setup-link`, { method: "POST" }); }
+  issueSetupLink(id) { return request(`/access-requests/${id}/setup-link`, { method: "POST" }); },
+  emailSetupLink(id) { return request(`/access-requests/${id}/setup-email`, { method: "POST" }); }
 };
 
 export const leads = {

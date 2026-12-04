@@ -2,7 +2,7 @@ import { generateToken, revokeSessions } from "../middleware/auth.js";
 import { config } from "../config.js";
 import bcrypt from "bcrypt";
 import crypto from "node:crypto";
-import { RESET_TOKEN_TTL_MS, issueResetToken, verifyResetToken, clearResetToken, toPublicUser } from "../accountTokens.js";
+import { RESET_TOKEN_TTL_MS, issueResetToken, verifyResetToken, clearResetToken, toPublicUser, resetPageUrl } from "../accountTokens.js";
 import { hasActiveSetupToken, verifySetupToken, clearSetupToken } from "../setupTokens.js";
 import { totpRequiredFor } from "../totpPolicy.js";
 import { beginTotpChallenge } from "./totpController.js";
@@ -80,17 +80,6 @@ export const getMe = (req, res) => {
 function findUserByEmail(req, email) {
   const normalized = String(email || "").trim().toLowerCase();
   return req.db.users.find((u) => String(u?.email || "").trim().toLowerCase() === normalized);
-}
-
-function resetPageUrl() {
-  try {
-    const origin = new URL(process.env.FRONTEND_BASE_URL);
-    if (origin.protocol !== "https:" || origin.username || origin.password
-      || origin.pathname !== "/" || origin.search || origin.hash) return null;
-    return new URL("/reset-password", origin);
-  } catch {
-    return null;
-  }
 }
 
 function resetReissueCooldownMs() {

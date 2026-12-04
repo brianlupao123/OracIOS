@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { approveAccessRequest, rejectAccessRequest, issueAccessRequestSetupLink, createAccessRequest } from "../src/controllers/accessRequestsController.js";
+import { approveAccessRequest, rejectAccessRequest, issueAccessRequestSetupLink, makeEmailAccessRequestSetupLink, createAccessRequest } from "../src/controllers/accessRequestsController.js";
 import { resetPassword } from "../src/controllers/authController.js";
 import { handleAuditForNotifications } from "../src/notifications.js";
 import { issueSetupToken, verifySetupToken } from "../src/setupTokens.js";
@@ -227,4 +227,177 @@ test("creating a request notifies Admin, and the request stays listable without 
   assert.equal(f.db.notifications.length, 1);
   f.db.notifications.length = 0; // simulate a lost notification
   assert.equal(f.db.access_requests.filter((x) => x.status === "Pending").length, 2);
+});
+
+
+const setupMailEnv = {
+  ORAC_SETUP_EMAIL_ENABLED: "true",
+  FRONTEND_BASE_URL: "https://portal.example.invalid",
+  SMTP_HOST: "smtp.example.invalid",
+  SMTP_USER: "fictional",
+  SMTP_PASS: "fixture-only",
+  COMMUNICATIONS_DRY_RUN: "false",
+  CONTROLLED_RECIPIENT_ALLOWLIST: "pat@x.test"
+};
+
+async function withSetupMailEnv(overrides, run) {
+  const entries = { ...setupMailEnv, ...overrides };
+  const previous = Object.fromEntries(Object.keys(entries).map((key) => [key, process.env[key]]));
+  Object.assign(process.env, entries);
+  try {
+    await run();
+  } finally {
+    for (const [key, value] of Object.entries(previous)) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+  }
+}
+
+test("setup email commits a hashed single-use link before handing it to the transport", async () => {
+  await withSetupMailEnv({}, async () => {
+    const f = fixture();
+    const approval = call(approveAccessRequest, f, "u_admin", { id: "areq1" }).r;
+    const user = f.db.users.find((candidate) => candidate.id === approval.body.data.user.id);
+    const request = { db: f.db, store: f.store, user: { id: "u_admin" }, params: { id: "areq1" } };
+    let committed;
+    request.checkpointWrite = async () => {
+      committed = structuredClone(request.db);
+      request.db = structuredClone(committed);
+    };
+    let sent = 0;
+    let token;
+    const handler = makeEmailAccessRequestSetupLink(async (message) => {
+      sent++;
+      const link = new URL(message.body.split("\n").at(-1));
+      token = new URLSearchParams(link.hash.slice(1)).get("token");
+      assert.equal(link.origin, "https://portal.example.invalid");
+      assert.equal(link.pathname, "/reset-password");
+      assert.equal(message.to, user.email);
+      const committedUser = committed.users.find((candidate) => candidate.id === user.id);
+      assert.ok(verifySetupToken(committedUser, token));
+      assert.equal(committedUser.setup_link_issued_by, "u_admin");
+      assert.ok(!JSON.stringify(committed).includes(token));
+      return { success: true, mode: "live-smtp" };
+    });
+
+    const response = res();
+    await handler(request, response);
+    assert.equal(response.body.data.status, "accepted");
+    assert.equal(response.headers["Cache-Control"], "no-store");
+    assert.ok(token);
+    assert.ok(!JSON.stringify(response.body).includes(token));
+    assert.ok(!JSON.stringify(f.audits).includes(token));
+    assert.ok(f.audits.some(({ action }) => action === "ACCESS_REQUEST_SETUP_EMAIL_ACCEPTED"));
+
+    const duplicate = res();
+    await handler(request, duplicate);
+    assert.equal(duplicate.statusCode, 409);
+    assert.equal(sent, 1);
+
+    const result = call(resetPassword, { ...f, db: request.db }, null, {}, {
+      email: user.email, token, new_password: "FixtureSetupPassword!42"
+    });
+    assert.equal(result.r.statusCode, 200);
+    const reused = call(resetPassword, { ...f, db: request.db }, null, {}, {
+      email: user.email, token, new_password: "FixtureSetupPassword!43"
+    });
+    assert.equal(reused.r.statusCode, 400);
+  });
+});
+
+test("setup email refuses non-Admin, pending, rejected, inactive and unlisted requests", async () => {
+  await withSetupMailEnv({}, async () => {
+    const f = fixture();
+    const req = { db: f.db, store: f.store, user: { id: "u_sales" }, params: { id: "areq1" },
+      checkpointWrite: async () => assert.fail("refused setup must not write") };
+    const handler = makeEmailAccessRequestSetupLink(async () => assert.fail("refused setup must not send"));
+    await assert.rejects(handler(req, res()), { status: 403 });
+    req.user.id = "u_admin";
+    const pending = res();
+    await handler(req, pending);
+    assert.equal(pending.statusCode, 409);
+    f.db.access_requests[0].status = "Rejected";
+    const rejected = res();
+    await handler(req, rejected);
+    assert.equal(rejected.statusCode, 409);
+    f.db.access_requests[0].status = "Pending";
+    const approved = call(approveAccessRequest, f, "u_admin", { id: "areq1" }).r;
+    const user = f.db.users.find(({ id }) => id === approved.body.data.user.id);
+    user.is_active = false;
+    const inactive = res();
+    await handler(req, inactive);
+    assert.equal(inactive.statusCode, 409);
+    user.is_active = true;
+    process.env.CONTROLLED_RECIPIENT_ALLOWLIST = "someone-else@example.invalid";
+    const unlisted = res();
+    await handler(req, unlisted);
+    assert.equal(unlisted.statusCode, 403);
+    assert.equal(user.reset_token_hash, undefined);
+  });
+});
+
+test("disabled or dry-run setup email leaves the account token untouched", async () => {
+  for (const overrides of [{ ORAC_SETUP_EMAIL_ENABLED: "false" }, { COMMUNICATIONS_DRY_RUN: "true" }, { FRONTEND_BASE_URL: "http://portal.example.invalid" }]) {
+    await withSetupMailEnv(overrides, async () => {
+      const f = fixture();
+      const approved = call(approveAccessRequest, f, "u_admin", { id: "areq1" }).r;
+      const handler = makeEmailAccessRequestSetupLink(async () => assert.fail("disabled setup must not send"));
+      const response = res();
+      await handler({ db: f.db, store: f.store, user: { id: "u_admin" }, params: { id: "areq1" },
+        checkpointWrite: async () => assert.fail("disabled setup must not write") }, response);
+      assert.equal(response.statusCode, 503);
+      assert.equal(f.db.users.find(({ id }) => id === approved.body.data.user.id).reset_token_hash, undefined);
+    });
+  }
+});
+
+test("setup email is not sent when the checkpoint fails or the account changes", async () => {
+  await withSetupMailEnv({}, async () => {
+    for (const change of ["failure", "account", "actor"]) {
+      const f = fixture();
+      const approved = call(approveAccessRequest, f, "u_admin", { id: "areq1" }).r;
+      const response = res();
+      const request = {
+        db: f.db, store: f.store, user: { id: "u_admin" }, params: { id: "areq1" },
+        checkpointWrite: async () => {
+          if (change === "failure") throw new Error("Fixture persistence unavailable");
+          request.db = structuredClone(f.db);
+          if (change === "actor") request.db.users.find(({ id }) => id === "u_admin").is_active = false;
+          else request.db.users.find(({ id }) => id === approved.body.data.user.id).email = "changed@example.invalid";
+        }
+      };
+      const handler = makeEmailAccessRequestSetupLink(async () => assert.fail("stale or unsaved setup must not send"));
+      if (change === "failure") await assert.rejects(handler(request, response), /persistence unavailable/);
+      else if (change === "actor") await assert.rejects(handler(request, response), { status: 403 });
+      else {
+        await handler(request, response);
+        assert.equal(response.statusCode, 409);
+      }
+    }
+  });
+});
+
+test("an uncertain setup email records redacted evidence and prevents an automatic resend", async () => {
+  await withSetupMailEnv({}, async () => {
+    const f = fixture();
+    call(approveAccessRequest, f, "u_admin", { id: "areq1" });
+    const request = { db: f.db, store: f.store, user: { id: "u_admin" }, params: { id: "areq1" }, checkpointWrite: async () => {} };
+    let attempts = 0;
+    const handler = makeEmailAccessRequestSetupLink(async () => {
+      attempts++;
+      throw new Error("fixture private transport detail");
+    });
+    const response = res();
+    await handler(request, response);
+    assert.equal(response.statusCode, 502);
+    assert.equal(request.persistOnFailure, true);
+    const audit = f.audits.find(({ action }) => action === "ACCESS_REQUEST_SETUP_EMAIL_UNCONFIRMED");
+    assert.ok(audit);
+    assert.doesNotMatch(JSON.stringify([audit, response.body]), /fixture private transport detail/);
+    const duplicate = res();
+    await handler(request, duplicate);
+    assert.equal(duplicate.statusCode, 409);
+    assert.equal(attempts, 1);
+  });
 });

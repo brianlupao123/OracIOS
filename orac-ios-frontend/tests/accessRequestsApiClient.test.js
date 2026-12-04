@@ -41,3 +41,10 @@ test("notification endpoints are per-user read endpoints", async () => {
   await notifications.markAllRead();
   assert.equal(last().url, "http://api.test/notifications/read-all");
 });
+
+test("setup email posts an approved request ID and no browser-supplied recipient", async () => {
+  await accessRequests.emailSetupLink("areq_5");
+  assert.equal(last().url, "http://api.test/access-requests/areq_5/setup-email");
+  assert.equal(last().method, "POST");
+  assert.equal(last().body, undefined);
+});

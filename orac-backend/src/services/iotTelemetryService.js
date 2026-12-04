@@ -109,7 +109,6 @@ export function processTelemetryStream(db, store, actor, payload) {
   db.iot_sensor_telemetries.push(telemetryRecord);
 
   let createdAlert = null;
-  let autoQuote = null;
 
   if (evaluation.status !== "NORMAL" && evaluation.breaches.length > 0) {
     const primaryBreach = evaluation.breaches.find((b) => b.severity === "CRITICAL") || evaluation.breaches[0];
@@ -133,78 +132,6 @@ export function processTelemetryStream(db, store, actor, payload) {
       created_at: new Date().toISOString()
     };
 
-    // ── Predictive Maintenance Trigger (Auto-Generate Draft Quotation) ──
-    if (primaryBreach.severity === "CRITICAL") {
-      const quoteId = store.id("quo");
-      const line1Id = store.id("ql");
-      const line2Id = store.id("ql");
-      const line3Id = store.id("ql");
-
-      const lineItems = [
-        {
-          id: line1Id,
-          quote_id: quoteId,
-          description: `Cold Vulcanized 15mm 40-Shore Natural Rubber Lining Kit (${telemetryRecord.equipment_tag_name})`,
-          quantity: 1,
-          unit_price: 2650.00,
-          total_price: 2650.00,
-          currency: "USD"
-        },
-        {
-          id: line2Id,
-          quote_id: quoteId,
-          description: "Certified Slurry Specialist Artisan Labor & Mechanical Surface Prep (16 Hours)",
-          quantity: 16,
-          unit_price: 95.00,
-          total_price: 1520.00,
-          currency: "USD"
-        },
-        {
-          id: line3Id,
-          quote_id: quoteId,
-          description: "Chemlok 205/220 Primer & Heavy-Duty Cold Bonding Compound Kit",
-          quantity: 1,
-          unit_price: 680.00,
-          total_price: 680.00,
-          currency: "USD"
-        }
-      ];
-
-      const subtotal = 4850.00;
-
-      autoQuote = {
-        id: quoteId,
-        quote_number: `Q-IOT-${Date.now().toString().slice(-6)}`,
-        client_id: telemetryRecord.client_id,
-        client_name: telemetryRecord.client_name,
-        mine_site: telemetryRecord.mine_site,
-        equipment_tag_id: telemetryRecord.equipment_tag_id,
-        equipment_tag_name: telemetryRecord.equipment_tag_name,
-        scope_of_work: `Predictive Maintenance: Automated quote triggered by Critical IoT Sensor breach (${primaryBreach.type} at ${primaryBreach.value} on ${telemetryRecord.equipment_tag_name}). Pre-emptive suction liner rubber relining required before steel casing failure.`,
-        currency: "USD", // Sensitive Control S-08
-        subtotal: subtotal,
-        tax_total: 0,
-        total_amount: subtotal,
-        status: "Draft",
-        is_predictive_iot_trigger: true,
-        created_from_alert_id: createdAlert.id,
-        created_at: new Date().toISOString()
-      };
-
-      db.quotes.push(autoQuote);
-      db.quote_lines.push(...lineItems);
-
-      createdAlert.auto_quote_id = quoteId;
-
-      store.audit(db, actor, "quotes", autoQuote.id, "PREDICTIVE_MAINTENANCE_QUOTE_GENERATED", null, {
-        alert_id: createdAlert.id,
-        trigger_metric: primaryBreach.metric,
-        trigger_value: primaryBreach.value,
-        total_amount: autoQuote.total_amount,
-        currency: "USD"
-      });
-    }
-
     db.iot_threshold_alerts.push(createdAlert);
 
     store.audit(db, actor, "iot_threshold_alerts", createdAlert.id, "IOT_THRESHOLD_BREACH_ALERT", null, {
@@ -219,7 +146,7 @@ export function processTelemetryStream(db, store, actor, payload) {
     telemetry: telemetryRecord,
     evaluation,
     alert: createdAlert,
-    quote: autoQuote
+    quote: null
   };
 }
 

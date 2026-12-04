@@ -25,6 +25,7 @@ export default function AdminAccessRequestsPage({ focusId = null }) {
   const [status, setStatus] = useState("loading"); // loading | ready | error
   const [error, setError] = useState("");
   const [actionError, setActionError] = useState("");
+  const [emailNotice, setEmailNotice] = useState("");
   const [decision, setDecision] = useState({}); // id -> { role, client_id, reason }
   const [busyId, setBusyId] = useState(null);
   const [handoff, setHandoff] = useState(null); // { requestId, email, url, expiresAt }
@@ -105,6 +106,22 @@ export default function AdminAccessRequestsPage({ focusId = null }) {
     }
   }
 
+  async function handleEmailLink(request) {
+    setBusyId(request.id);
+    setActionError("");
+    setEmailNotice("");
+    setHandoff(null);
+    try {
+      const result = await accessRequests.emailSetupLink(request.id);
+      if (result?.status !== "accepted") throw new Error("Mail acceptance could not be confirmed.");
+      setEmailNotice(`The mail provider accepted the setup email for ${request.email}. Ask the recipient to confirm it arrived.`);
+    } catch (err) {
+      setActionError(err.message || "The setup email could not be confirmed.");
+    } finally {
+      setBusyId(null);
+    }
+  }
+
   async function copyLink() {
     try {
       await navigator.clipboard.writeText(handoff.url);
@@ -136,6 +153,7 @@ export default function AdminAccessRequestsPage({ focusId = null }) {
           <Button type="button" variant="secondary" onClick={load}>Try again</Button>
         </div>
       )}
+      {emailNotice && <p role="status" className="text-ux-body text-orac-text-secondary">{emailNotice}</p>}
       {actionError && <div role="alert"><ErrorBanner message={actionError} /></div>}
       {focusMissing && (
         <p role="status" className="rounded-lg border border-orac-warning-border bg-orac-warning-surface px-4 py-3 text-ux-body text-orac-warning-text">
@@ -230,9 +248,14 @@ export default function AdminAccessRequestsPage({ focusId = null }) {
                   <td className="px-6 py-4"><StatusBadge status={r.status} /></td>
                   <td className="px-6 py-4">
                     {r.status === "Approved" ? (
-                      <Button type="button" variant="secondary" size="sm" disabled={busyId === r.id} onClick={() => handleIssueLink(r)}>
-                        {busyId === r.id ? "Working…" : "Issue setup link"}
-                      </Button>
+                      <div className="flex flex-wrap gap-2">
+                        <Button type="button" variant="secondary" size="sm" disabled={busyId !== null} onClick={() => handleIssueLink(r)}>
+                          Issue setup link
+                        </Button>
+                        <Button type="button" variant="secondary" size="sm" disabled={busyId !== null} onClick={() => handleEmailLink(r)}>
+                          Email setup link
+                        </Button>
+                      </div>
                     ) : <span className="text-orac-text-muted">&mdash;</span>}
                   </td>
                 </tr>

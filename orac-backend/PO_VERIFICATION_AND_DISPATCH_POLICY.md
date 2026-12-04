@@ -6,7 +6,7 @@
 
 1. Sales prepares and sends the quotation to the client.
 2. The client submits its purchase order to Sales.
-3. Sales verifies the PO before a dispatch may be created.
+3. Sales records the client PO evidence. An authorized Admin or Finance user verifies it before dispatch.
 4. A pending or absent PO does not authorize dispatch. There is no urgent pre-PO bypass.
 5. In production governance, PO verification (`permissions.verifyPo`) is assigned to Admin and Finance only; Sales and Operations are barred from self-verifying POs to enforce independent two-person maker-checker control before dispatch.
 
@@ -35,7 +35,7 @@ The historical checkpoints above remain retained evidence. The latest full local
 
 ### Supplemental real-router HTTP verification (19 October 2026)
 
-`tests/dispatchPoPolicyHttp.test.js` exercises the authenticated API with a temporary JSON store and fictional accounts/records. It confirms Operations cannot dispatch against a pending PO or use the urgent pre-PO path; neither refusal creates a dispatch. Sales can verify the PO and is recorded as verifier; Technician remains unauthorized to dispatch; Operations can proceed after the PO is verified and explicitly transitioned to `PO_Verified`.
+`tests/dispatchPoPolicyHttp.test.js` exercises the authenticated API with a temporary JSON store and fictional accounts/records. It confirms Operations cannot dispatch against a pending PO or use the urgent pre-PO path; neither refusal creates a dispatch. Sales is refused verification, and Finance is recorded as the verifier; Technician remains unauthorized to dispatch; Operations can proceed after the PO is verified and explicitly transitioned to `PO_Verified`.
 
 - Focused policy tests (`dispatchPoPolicyHttp`, `stateMachine`, `financePilotControls`): **26/26 passed**.
 - Latest full `npm.cmd run maintain`: **1,039/1,039 passed**; maintenance gate passed.
@@ -45,7 +45,7 @@ The historical checkpoints above remain retained evidence. The latest full local
 
 The current dirty checkout was rechecked with the real router and temporary fictional JSON stores:
 
-- `node.exe --test tests/dispatchPoPolicyHttp.test.js`: **1/1 passed**. This confirms that an unverified PO and an urgent pre-PO request are both refused, neither refusal persists a dispatch, Sales may verify the PO, a Technician cannot dispatch, and Operations may dispatch only after verification.
+- `node.exe --test tests/dispatchPoPolicyHttp.test.js`: **1/1 passed**. This confirms that an unverified PO and an urgent pre-PO request are both refused, neither refusal persists a dispatch, Sales is refused verification, Finance verifies the PO, a Technician cannot dispatch, and Operations may dispatch only after verification.
 - `node.exe --test tests/invoiceReadinessConsistency.test.js`: **9/9 passed**. This confirms that invoice readiness excludes work with pending review, an enabled variance gate, an already-invoiced dispatch, or a non-dispatch-ready Quote; it also validates source-hour limits and caps values at the remaining verified PO amount.
 
 These are local automated checks, not a payment implementation, a live database test, browser UAT, or release approval.

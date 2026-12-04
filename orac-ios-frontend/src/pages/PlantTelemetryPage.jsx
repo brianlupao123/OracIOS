@@ -12,7 +12,7 @@ import SectionTitle from "../components/ui/SectionTitle.jsx";
 const TABS = [
   { id: "overview", label: "Overview & Plant Fleet Health" },
   { id: "ingest", label: "Live Sensor Ingestion & Vibration Stream" },
-  { id: "alerts", label: "Condition Alerts & Predictive USD Quotes" },
+  { id: "alerts", label: "Condition Alerts" },
   { id: "sync", label: "Offline Mobile Sync Journal" }
 ];
 
@@ -100,13 +100,13 @@ export default function PlantTelemetryPage({ user }) {
         }
       });
 
-      const { telemetry: tel, alert, quote } = res.data;
+      const { telemetry: tel, alert, quote: legacyQuote } = res.data;
       let msg = `Sensor reading logged: Status ${tel.status}.`;
       if (alert) {
         msg += ` Threshold alert triggered (${alert.alert_type} - ${alert.severity}).`;
       }
-      if (quote) {
-        msg += ` Predictive USD quote ${quote.quote_number} automatically generated!`;
+      if (legacyQuote) {
+        msg += " This API release also created a draft quotation. Review it with Sales before use.";
       }
       setSuccessMsg(msg);
       setIngestModalOpen(false);
@@ -141,7 +141,7 @@ export default function PlantTelemetryPage({ user }) {
     <div className="space-y-6">
       <PageHeaderBanner
         badge="Subsystems 12 & 13"
-        description="Plant IoT Condition Monitoring, Slurry Pump Vibration Analysis, Predictive Maintenance USD Quotations, and Offline Mobile Synchronization."
+        description="Monitor plant readings and condition alerts, and review offline synchronization."
         title="Plant Telemetry & Sync Engine"
       />
 
@@ -205,14 +205,14 @@ export default function PlantTelemetryPage({ user }) {
                 </div>
 
                 <div className="rounded-xl border border-gray-200 dark:border-gray-800 bg-white dark:bg-gray-900 p-4 shadow-sm">
-                  <div className="text-xs font-semibold text-gray-500 dark:text-gray-400">PREDICTIVE USD QUOTES (S-08)</div>
+                  <div className="text-xs font-semibold text-gray-500 dark:text-gray-400">HISTORICAL TELEMETRY QUOTES</div>
                   <div className="mt-2 flex items-baseline gap-2">
                     <span className="text-3xl font-bold text-emerald-600 dark:text-emerald-400">
                       {summary?.auto_predictive_quotes_generated || 0}
                     </span>
                     <span className="text-xs text-gray-400">Drafted automatically</span>
                   </div>
-                  <div className="mt-1 text-xs text-gray-500 dark:text-gray-400">Pre-emptive lining quote generation</div>
+                  <div className="mt-1 text-xs text-gray-500 dark:text-gray-400">Quotes created by earlier releases</div>
                 </div>
 
                 <div className="rounded-xl border border-gray-200 dark:border-gray-800 bg-white dark:bg-gray-900 p-4 shadow-sm">
@@ -256,7 +256,7 @@ export default function PlantTelemetryPage({ user }) {
                 </div>
 
                 <div className="rounded-lg border border-gray-200 dark:border-gray-800 bg-gray-50 dark:bg-gray-950 p-4 text-xs text-gray-700 dark:text-gray-300">
-                  <strong>Predictive Maintenance Policy:</strong> When casing ultrasonic wear reaches 8.0 mm or bearing vibration exceeds 7.1 mm/s RMS, the ORAC AI engine auto-generates a commercial quote for replacement cold-vulcanized rubber lining kits, allocating certified specialist artisan labor in strict USD.
+                  <strong>Predictive Maintenance Policy:</strong> Critical readings raise a condition alert for review. Sales prepares a quotation separately if work is needed.
                 </div>
               </div>
             </div>
@@ -288,7 +288,7 @@ export default function PlantTelemetryPage({ user }) {
           {activeTab === "alerts" && (
             <div className="space-y-4">
               <div className="flex items-center justify-between">
-                <SectionTitle title="Plant Condition Alerts & Predictive Quotations Register" />
+                <SectionTitle title="Plant Condition Alerts" />
                 <span className="text-xs text-gray-500 dark:text-gray-400">{alertsList.length} total alerts recorded</span>
               </div>
 
@@ -341,7 +341,7 @@ export default function PlantTelemetryPage({ user }) {
                         )
                       },
                       {
-                        header: "Auto-Quote (USD S-08)",
+                        header: "Historical quotation",
                         accessor: "auto_quote_id",
                         cell: (row) => row.auto_quote_id ? (
                           <div className="text-xs font-mono text-emerald-600 dark:text-emerald-400">

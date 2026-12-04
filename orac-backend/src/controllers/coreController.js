@@ -6,6 +6,7 @@ import { hasPermission, requirePermission, permissions } from "../permissions.js
 import { roles } from "../permissions.js";
 import { isClientViewer, scopeByClient } from "../middleware/clientScope.js";
 import { redactClientForbiddenFields } from "../clientAllowlist.js";
+import { restrictCommercialCollectionAmounts } from "../commercialCollectionAmounts.js";
 import {
   enrichClient,
   enrichMineSite,
@@ -167,9 +168,9 @@ function collectionResponseData(collectionName, data, db, actor) {
     }
   }
   if (isClientViewer(actor)) {
-    result = redactClientForbiddenFields(result);
+    return redactClientForbiddenFields(result);
   }
-  return result;
+  return restrictCommercialCollectionAmounts(collectionName, result, actor.role);
 }
 
 function isTechnicianAssignedToDispatch(dispatch, actor, db) {

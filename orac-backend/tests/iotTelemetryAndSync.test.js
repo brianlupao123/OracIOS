@@ -142,7 +142,7 @@ test("Plant IoT Telemetry: high vibration triggers WARNING alert", () => {
   assert.equal(req.db.iot_threshold_alerts.length, 1);
 });
 
-test("Predictive Maintenance Trigger: critical wear depth auto-generates USD quotation draft (S-08)", () => {
+test("critical wear records an alert without creating a quotation, while preserving historical quotes", () => {
   const { req, res } = createMockReqRes({
     body: {
       sensor_id: "SENS-WEAR-01",
@@ -159,6 +159,11 @@ test("Predictive Maintenance Trigger: critical wear depth auto-generates USD quo
     }
   });
 
+  const existingQuote = { id: "historical-quote", is_predictive_iot_trigger: true, total_amount: 125 };
+  const existingLine = { id: "historical-line", quote_id: existingQuote.id, total_price: 125 };
+  req.db.quotes.push(existingQuote);
+  req.db.quote_lines.push(existingLine);
+
   ingestTelemetry(req, res);
 
   assert.equal(res.getStatusCode(), 201);
@@ -168,25 +173,14 @@ test("Predictive Maintenance Trigger: critical wear depth auto-generates USD quo
   assert.equal(data.data.alert.severity, "CRITICAL");
   assert.equal(data.data.alert.alert_type, "CRITICAL_WEAR_DEPTH");
 
-  // Predictive quote auto-generated
-  assert.ok(data.data.quote, "A predictive draft quote must be generated on critical wear");
-  const quote = data.data.quote;
-  assert.equal(quote.status, "Draft");
-  assert.equal(quote.currency, "USD", "Sensitive Control S-08: Currency must be strictly USD");
-  assert.equal(quote.total_amount, 4850.00);
-  assert.equal(quote.is_predictive_iot_trigger, true);
-
-  // Quote lines generated in DB
-  const quoteLines = req.db.quote_lines.filter((ql) => ql.quote_id === quote.id);
-  assert.equal(quoteLines.length, 3);
-  for (const line of quoteLines) {
-    assert.equal(line.currency, "USD");
-  }
-
-  // Audit log present
-  const audit = req.db.audit_logs.find((a) => a.action === "PREDICTIVE_MAINTENANCE_QUOTE_GENERATED");
-  assert.ok(audit);
-  assert.equal(audit.after.currency, "USD");
+  assert.equal(data.data.quote, null);
+  assert.equal(data.data.alert.auto_quote_id, null);
+  assert.equal(req.db.iot_threshold_alerts.length, 1);
+  assert.deepEqual(req.db.quotes, [existingQuote]);
+  assert.deepEqual(req.db.quote_lines, [existingLine]);
+  assert.ok(req.db.audit_logs.some(({ action, target_id }) =>
+    action === "IOT_THRESHOLD_BREACH_ALERT" && target_id === data.data.alert.id));
+  assert.ok(!req.db.audit_logs.some(({ action }) => action === "PREDICTIVE_MAINTENANCE_QUOTE_GENERATED"));
 });
 
 test("Condition Monitoring Analytics: calculates wear velocity and time to critical failure", () => {

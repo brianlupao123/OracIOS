@@ -17,7 +17,7 @@ import {
   createCatalogItem, updateCatalogItem, getCompanyProfile, updateCompanyProfile,
   assignCommercialOwnership
 } from "../../controllers/adminController.js";
-import { approveAccessRequest, rejectAccessRequest, issueAccessRequestSetupLink } from "../../controllers/accessRequestsController.js";
+import { approveAccessRequest, rejectAccessRequest, issueAccessRequestSetupLink, emailAccessRequestSetupLink } from "../../controllers/accessRequestsController.js";
 import { downloadImportTemplate, previewMasterDataImport, commitMasterDataImport, listImportJobs, getImportJob } from "../../controllers/importController.js";
 import { getSummary, exportPastel, getCollection, reactivateEntity, deactivateEntity } from "../../controllers/coreController.js";
 import { getPastelReviewQuotes, getPastelReviewInvoiceReady, previewLeadImport, commitLeadImport, getOperationalAnalytics } from "../../controllers/operationalDataController.js";
@@ -47,6 +47,7 @@ adminRouter.post("/admin/commercial-ownership/assign", assignCommercialOwnership
 adminRouter.post("/access-requests/:id/approve", approveAccessRequest);
 adminRouter.post("/access-requests/:id/reject", rejectAccessRequest);
 adminRouter.post("/access-requests/:id/setup-link", issueAccessRequestSetupLink);
+adminRouter.post("/access-requests/:id/setup-email", emailAccessRequestSetupLink);
 
 // Imports
 adminRouter.get("/imports/clients/template", downloadImportTemplate("clients"));
