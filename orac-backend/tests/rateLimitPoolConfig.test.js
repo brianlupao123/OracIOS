@@ -53,6 +53,19 @@ test("rateLimitPool is a real, independent pg.Pool-shaped object when DATABASE_U
   assert.notEqual(parsed.mainPoolMax, parsed.rateLimitPoolMax, "control: the main pool's own size (5) is unrelated to the containment ceiling");
 });
 
+test("an idle rate-limit client error is handled without exposing driver details", () => {
+  const result = runInFreshProcess(
+    `import { rateLimitPool } from ${JSON.stringify(new URL("../src/pool.js", import.meta.url).href)};
+     rateLimitPool.emit("error", new Error("synthetic private driver details"));
+     await rateLimitPool.end();
+     process.exit(0);`,
+    { DATABASE_URL: "postgres://postgres@127.0.0.1:1/unreachable-synthetic-db" }
+  );
+  assert.equal(result.status, 0, result.stderr);
+  assert.match(result.stderr, /Unexpected error on idle rate-limit database client/);
+  assert.doesNotMatch(result.stderr, /synthetic private driver details/);
+});
+
 test("RATE_LIMIT_POOL_MAX_CONNECTIONS and RATE_LIMIT_QUERY_TIMEOUT_MS are the approved, exported constants", async () => {
   const { RATE_LIMIT_POOL_MAX_CONNECTIONS, RATE_LIMIT_QUERY_TIMEOUT_MS } = await import("../src/pool.js");
   assert.equal(RATE_LIMIT_POOL_MAX_CONNECTIONS, 2);

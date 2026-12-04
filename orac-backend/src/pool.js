@@ -168,6 +168,12 @@ export const rateLimitPool = process.env.DATABASE_URL
     })
   : null;
 
+// pg-pool removes the failed idle client before emitting this event.
+// Handle it so an idle rate-limit connection cannot terminate the API.
+rateLimitPool?.on("error", () => {
+  console.error("Unexpected error on idle rate-limit database client.");
+});
+
 // Closes only the dedicated rate-limit pool; called from server.js on SIGTERM/SIGINT.
 export async function closeRateLimitPool() {
   if (rateLimitPool) await rateLimitPool.end();
