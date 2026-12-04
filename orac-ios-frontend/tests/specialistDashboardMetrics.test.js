@@ -57,7 +57,8 @@ test("specialist dashboards do not request field collections or link to disabled
   const fieldRoles = dashboard.match(/const OPERATIONAL_DASHBOARD_ROLES = (\[[^\]]+\]);/);
   assert.ok(fieldRoles);
   assert.deepEqual(JSON.parse(fieldRoles[1]), ["Admin", "Management", "Operations", "Supervisor", "Technician"]);
-  assert.match(dashboard, /if \(canLoadOperationalData\) \{\s*loads\.push\(collections\.list\("dispatch_cards"\)\);\s*loads\.push\(collections\.list\("field_worksheets"\)\);/);
-  assert.match(dashboard, /canAccessRoute\(user\.role, path\) \? \(\) => navigate\(path\) : undefined/);
-  assert.match(dashboard, /count \?\? \(specialistMetricsReady \? "Unavailable" : "Loading…"/);
+  assert.match(dashboard, /useDashboardRead\(canLoadOperationalData \? readDispatches : null\)/);
+  assert.match(dashboard, /useDashboardRead\(canLoadOperationalData \? readWorksheets : null\)/);
+  assert.match(dashboard, /!canAccessRoute\(role, specialistPath\)\) return null/);
+  assert.match(dashboard, /read=\{specialistRead\} label="workspace counts"/);
 });

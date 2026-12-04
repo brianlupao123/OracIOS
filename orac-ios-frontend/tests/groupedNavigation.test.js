@@ -62,7 +62,11 @@ test("all twelve roles see only registered sidebar index routes", async () => {
   const roles = [...Object.values(ROLES), "Procurement & Stores", "Fleet & Facilities", "HSE & Quality", "Human Resources"];
 
   for (const role of roles) {
-    const links = sidebarGroups(role).flatMap((group) => group.items);
+    const groups = sidebarGroups(role);
+    assert.ok(groups.every(({ items }) => items.length <= 7), `${role} has an oversized group`);
+    const links = groups.flatMap((group) => group.items);
+    assert.equal(links[0]?.path, "/", `${role} can find Dashboard first`);
+    assert.equal(new Set(links.map(({ path }) => path)).size, links.length);
     for (const link of links) {
       assert.ok(canAccessRoute(role, link.path), `${role}: ${link.path} is not allowed`);
       assert.ok(paths.has(link.path), `${role}: ${link.path} has no index route`);
@@ -71,4 +75,20 @@ test("all twelve roles see only registered sidebar index routes", async () => {
       assert.equal(links.some((link) => link.path === path), canAccessRoute(role, path), `${role}: ${path}`);
     }
   }
+});
+
+test("role work follows Dashboard, and infrequent Admin tools move without disappearing", async () => {
+  const { sidebarGroups } = await import("../src/navModel.js");
+  const admin = sidebarGroups(ROLES.ADMIN);
+  const ops = sidebarGroups(ROLES.OPERATIONS);
+  const supervisor = sidebarGroups(ROLES.SUPERVISOR);
+  const finance = sidebarGroups(ROLES.FINANCE);
+
+  assert.deepEqual(admin[0].items.slice(0, 2).map(({ path }) => path), ["/", "/admin"]);
+  assert.equal(admin.at(-1).id, "more-tools");
+  assert.ok(admin.at(-1).items.some(({ path }) => path === "/imports"));
+  assert.ok(admin.at(-1).items.some(({ path }) => path === "/operational-data"));
+  assert.equal(ops[1].items[0].path, "/job-cards");
+  assert.equal(supervisor[1].items[0].path, "/worksheets");
+  assert.equal(finance[1].items[0].path, "/finance");
 });

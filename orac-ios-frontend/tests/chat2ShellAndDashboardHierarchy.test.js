@@ -48,8 +48,8 @@ test("dashboard no longer renders the duplicate role-metrics progress-bar sectio
 
 test("dashboard renders priorities before the general overview KPIs", () => {
   const file = read("src/pages/DashboardPage.jsx");
-  const prioritiesIndex = file.indexOf("evidence-section-role-priorities");
-  const overviewIndex = file.indexOf("evidence-kpi-clients");
+  const prioritiesIndex = file.indexOf('title="Needs you now"');
+  const overviewIndex = file.indexOf("<SectionTitle>Overview</SectionTitle>");
   assert.ok(prioritiesIndex > -1 && overviewIndex > -1);
   assert.ok(prioritiesIndex < overviewIndex, "priorities section must precede the overview KPI grid");
 });

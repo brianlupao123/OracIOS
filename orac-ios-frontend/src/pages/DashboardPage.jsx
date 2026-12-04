@@ -1,18 +1,17 @@
-import React, { useEffect, useState } from "react";
-import { useNavigate } from "react-router-dom";
-import { artisans, fleet, hse, procurement, summary, collections, quotes as quotesApi } from "../api/client.js";
-import IconStatCard from "../components/IconStatCard.jsx";
+import React, { useEffect, useMemo, useState } from "react";
+import { Link, useNavigate } from "react-router-dom";
+import { artisans, attendance, fleet, hse, procurement, summary, collections, quotes as quotesApi } from "../api/client.js";
 import StatusBadge from "../components/StatusBadge.jsx";
 import DataTable from "../components/DataTable.jsx";
-import PageHeaderBanner from "../components/PageHeaderBanner.jsx";
-import { ErrorBanner, PageLoadingSkeleton } from "../components/PageStates.jsx";
-import { ICONS } from "../components/icons.jsx";
+import PageTitle from "../components/ui/PageTitle.jsx";
 import AIAssistantPanel from "../components/AIAssistantPanel.jsx";
 import SectionTitle from "../components/ui/SectionTitle.jsx";
 import Button from "../components/ui/Button.jsx";
 import QuickActionsBar from "../components/QuickActionsBar.jsx";
 import { canAccessRoute } from "../accessPolicy.js";
 import { formatMoney } from "../lib/format.js";
+import { ROLE_DASHBOARDS, getDashboardActions } from "../features/dashboard/roleDashboardModel.js";
+import { useDashboardRead } from "../features/dashboard/useDashboardRead.js";
 import { loadSpecialistDashboardMetrics } from "../lib/specialistDashboardMetrics.js";
 
 /**
@@ -53,24 +52,23 @@ const ROLE_FIRST_STEPS = {
 
 function RoleFirstSteps({ user }) {
   const key = `orac:first-steps:${user.id}:${user.role}`;
-  const [dismissed, setDismissed] = useState(() => {
-    try { return localStorage.getItem(key) === "dismissed"; } catch { return false; }
-  });
   const steps = ROLE_FIRST_STEPS[user.role];
-  if (dismissed || !steps) return null;
+  const [open, setOpen] = useState(() => {
+    try { return !["seen", "dismissed"].includes(localStorage.getItem(key)); } catch { return true; }
+  });
+  useEffect(() => {
+    if (!steps) return;
+    try { localStorage.setItem(key, "seen"); } catch { /* Guidance stays available on this visit. */ }
+  }, [key, steps]);
 
-  function dismiss() {
-    setDismissed(true);
-    try { localStorage.setItem(key, "dismissed"); } catch { /* The card stays dismissed until reload. */ }
-  }
-
+  if (!steps) return null;
   return (
-    <section aria-label="Your job in ORAC" className="rounded-lg border border-orac-border-default bg-orac-surface p-4">
-      <div className="flex items-start justify-between gap-3">
-        <h2 className="text-ux-sub font-semibold text-orac-text-primary">Your job in ORAC</h2>
-        <Button variant="ghost" size="sm" onClick={dismiss}>Dismiss</Button>
-      </div>
-      <ol className="list-decimal space-y-1 pl-5 text-ux-secondary text-orac-text-secondary">
+    <section className="rounded-lg border border-orac-border-default bg-orac-surface px-4">
+      <Button variant="bare" aria-expanded={open} aria-controls="dashboard-first-steps"
+        onClick={() => setOpen(!open)} className="flex min-h-11 w-full items-center justify-between gap-3 text-left font-semibold">
+        Your job in ORAC <span className="text-ux-secondary font-normal">{open ? "Hide" : "Show"}</span>
+      </Button>
+      <ol id="dashboard-first-steps" hidden={!open} className="list-decimal space-y-1 pb-4 pl-5 text-ux-secondary text-orac-text-secondary">
         {steps.map((step) => <li key={step}>{step}</li>)}
       </ol>
     </section>
@@ -78,29 +76,123 @@ function RoleFirstSteps({ user }) {
 }
 
 const QUOTE_DASHBOARD_ROLES = ["Admin", "Management", "Sales", "Finance", "Operations", "Client Viewer"];
-// Match the dashboard's field-data audiences. Fleet and HSE use their own summaries.
 const OPERATIONAL_DASHBOARD_ROLES = ["Admin", "Management", "Operations", "Supervisor", "Technician"];
-const FIELD_DASHBOARD_ROLES = ["Supervisor", "Technician"];
 const SPECIALIST_SUMMARY_READERS = {
   "/procurement": () => procurement.getSummary(),
   "/fleet": () => fleet.getSummary(),
   "/hse": () => hse.getSummary(),
   "/artisans": () => artisans.getSummary()
 };
+const SPECIALIST_PATHS = {
+  "Procurement & Stores": "/procurement",
+  "Fleet & Facilities": "/fleet",
+  "HSE & Quality": "/hse",
+  "Human Resources": "/artisans"
+};
+
+const EVIDENCE_TARGETS = {
+  clients: "evidence-kpi-clients",
+  quotes: "evidence-kpi-quotes",
+  dispatches: "evidence-kpi-dispatches",
+  invoices: "evidence-kpi-invoices",
+  blocked_amendments: "evidence-kpi-blocked-amendments",
+  pending_supervisor_review: "evidence-kpi-worksheets-review",
+  worksheets: "evidence-kpi-worksheets",
+  returned_for_correction: "evidence-kpi-returned-for-correction"
+};
+
+const loadCollection = (name) => async () => {
+  const rows = await collections.list(name);
+  if (!Array.isArray(rows)) throw new Error("Invalid collection response");
+  return rows;
+};
+const readQuotes = loadCollection("quotes");
+const readDispatches = loadCollection("dispatch_cards");
+const readWorksheets = loadCollection("field_worksheets");
+const readSites = loadCollection("mine_sites");
+const readEquipment = loadCollection("equipment_tags");
+const readWorkers = loadCollection("users");
+const readAccessRequests = loadCollection("access_requests");
+
+function ReadStatus({ read, label }) {
+  if (read.phase === "restricted") {
+    return <p role="status" className="text-ux-secondary text-orac-text-secondary">You do not have access to {label}.</p>;
+  }
+  if (read.phase === "error") {
+    return (
+      <div role="status" className="flex flex-wrap items-center gap-x-3 text-ux-secondary text-orac-text-secondary">
+        <span>Could not load {label}.</span>
+        <Button variant="link" onClick={read.retry} className="min-h-11">Try again</Button>
+      </div>
+    );
+  }
+  return read.phase === "loading" ? <div role="status" className="text-ux-secondary text-orac-text-secondary">Loading {label}…</div> : null;
+}
+
+function TaskSection({ id, title, items, counts, prioritized = false, emptyMessage, overviewIds = [] }) {
+  if (!items.length && !emptyMessage) return null;
+  const ordered = prioritized
+    ? [...items.filter(({ count }) => counts[count] !== 0), ...items.filter(({ count }) => counts[count] === 0)]
+    : items;
+  return (
+    <section id={id} data-evidence-target={id} className="space-y-2">
+      <SectionTitle>{title}</SectionTitle>
+      {ordered.length > 0 ? (
+        <ul className="grid gap-2 sm:grid-cols-2 xl:grid-cols-3">
+          {ordered.map(({ id: itemId, label, route, count }) => {
+            const value = counts[count];
+            const target = prioritized && !overviewIds.includes(count) ? EVIDENCE_TARGETS[count] : undefined;
+            return (
+              <li key={itemId} id={target} data-evidence-target={target}>
+                <Link to={route} onClick={route.startsWith("/#") ? (event) => {
+                  const destination = document.getElementById(route.slice(2));
+                  if (destination) {
+                    event.preventDefault();
+                    destination.focus();
+                  }
+                } : undefined} className="flex min-h-11 items-center justify-between gap-3 rounded-lg border border-orac-border-default bg-orac-surface px-3 py-2 hover:border-orac-border-strong">
+                  <span className={value === 0 ? "text-orac-text-secondary" : "font-semibold text-orac-text-primary"}>
+                    {Number.isSafeInteger(value) && value > 0 ? `${value} ` : ""}{label}
+                  </span>
+                  {value === 0 && <span className="shrink-0 text-ux-caption text-orac-text-secondary">Nothing waiting</span>}
+                </Link>
+              </li>
+            );
+          })}
+        </ul>
+      ) : <p className="text-orac-text-secondary">{emptyMessage}</p>}
+    </section>
+  );
+}
 
 export default function DashboardPage({ user }) {
+  return <DashboardContent key={`${user.id}:${user.role}`} user={user} />;
+}
+
+function DashboardContent({ user }) {
   const navigate = useNavigate();
-  const [stats, setStats] = useState(null);
-  const [specialistStats, setSpecialistStats] = useState(null);
-  const [quotes, setQuotes] = useState([]);
-  const [dispatches, setDispatches] = useState([]);
-  const [siteNames, setSiteNames] = useState({});
-  const [equipmentSiteMap, setEquipmentSiteMap] = useState({});
-  const [technicianNames, setTechnicianNames] = useState({});
-  const [worksheets, setWorksheets] = useState([]);
-  const [pendingAccessCount, setPendingAccessCount] = useState(null);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState("");
+  const role = user.role;
+  const canLoadOperationalData = OPERATIONAL_DASHBOARD_ROLES.includes(role);
+  const canReports = canAccessRoute(user.role, "/reports");
+  const specialistPath = SPECIALIST_PATHS[role];
+  const readSpecialist = useMemo(() => {
+    if (!specialistPath || !canAccessRoute(role, specialistPath)) return null;
+    return async () => {
+      const metrics = await loadSpecialistDashboardMetrics(role, (path) => canAccessRoute(role, path), SPECIALIST_SUMMARY_READERS);
+      if (Object.keys(metrics).length === 0) throw new Error("Specialist summary unavailable");
+      return metrics;
+    };
+  }, [role, specialistPath]);
+  const statsRead = useDashboardRead(specialistPath ? null : summary.get);
+  const specialistRead = useDashboardRead(readSpecialist);
+  const quoteRead = useDashboardRead(QUOTE_DASHBOARD_ROLES.includes(role) ? readQuotes : null);
+  const dispatchRead = useDashboardRead(canLoadOperationalData ? readDispatches : null);
+  const worksheetRead = useDashboardRead(canLoadOperationalData ? readWorksheets : null);
+  const siteRead = useDashboardRead(canLoadOperationalData ? readSites : null);
+  const equipmentRead = useDashboardRead(canLoadOperationalData ? readEquipment : null);
+  const workerRead = useDashboardRead(canLoadOperationalData ? readWorkers : null);
+  const accessRead = useDashboardRead(role === "Admin" ? readAccessRequests : null);
+  const attendanceRead = useDashboardRead(canAccessRoute(role, "/attendance") ? attendance.status : null);
   const [dispatchingId, setDispatchingId] = useState(null);
   const [dispatchNotice, setDispatchNotice] = useState("");
   const [dispatchError, setDispatchError] = useState("");
@@ -111,13 +203,9 @@ export default function DashboardPage({ user }) {
     setDispatchError("");
     try {
       await quotesApi.transition(quoteId, "Field_Dispatch");
-      setDispatchNotice(`Quotation dispatched to field successfully.`);
-      const [newQuotes, newDispatches] = await Promise.all([
-        collections.list("quotes"),
-        collections.list("dispatch_cards")
-      ]);
-      setQuotes(newQuotes);
-      setDispatches(newDispatches);
+      setDispatchNotice("Quotation dispatched to field successfully.");
+      quoteRead.retry();
+      dispatchRead.retry();
     } catch (err) {
       setDispatchError(err.message || "Failed to dispatch quotation to field.");
     } finally {
@@ -125,429 +213,64 @@ export default function DashboardPage({ user }) {
     }
   }
 
-  useEffect(() => {
-    let cancelled = false;
-    setLoading(true);
-    setError("");
-
-    const canLoadQuotes = QUOTE_DASHBOARD_ROLES.includes(user.role);
-    const canLoadOperationalData = OPERATIONAL_DASHBOARD_ROLES.includes(user.role);
-    const loads = [summary.get(), canLoadQuotes ? collections.list("quotes") : Promise.resolve([])];
-
-    if (canLoadOperationalData) {
-      loads.push(collections.list("dispatch_cards"));
-      loads.push(collections.list("field_worksheets"));
-    } else {
-      loads.push(Promise.resolve([]));
-      loads.push(Promise.resolve([]));
-    }
-
-    // Load access requests for Admin / Management if permitted
-    const shouldFetchAccess = user.role === "Admin" || user.role === "Management";
-    const accessPromise = shouldFetchAccess
-      ? collections.list("access_requests").catch(() => null)
-      : Promise.resolve(null);
-    loads.push(accessPromise);
-    // Dispatch cards carry equipment_tag_id and sometimes site_id; hydrate both mine_sites
-    // and equipment_tags so the Site column reliably resolves real names.
-    loads.push(canLoadOperationalData ? collections.list("mine_sites").catch(() => null) : Promise.resolve(null));
-    loads.push(canLoadOperationalData ? collections.list("equipment_tags").catch(() => null) : Promise.resolve(null));
-    loads.push(canLoadOperationalData ? collections.list("users").catch(() => null) : Promise.resolve(null));
-    loadSpecialistDashboardMetrics(
-      user.role,
-      (path) => canAccessRoute(user.role, path),
-      SPECIALIST_SUMMARY_READERS
-    ).then((metrics) => {
-      if (!cancelled) setSpecialistStats({ userId: user.id, role: user.role, metrics });
-    });
-
-    Promise.all(loads)
-      .then(([s, q, d, w, ar, sites, equipmentTags, allUsers]) => {
-        if (cancelled) return;
-        const siteLookup = {};
-        if (Array.isArray(sites)) {
-          for (const site of sites) siteLookup[site.id] = site.name;
-          setSiteNames(siteLookup);
-        }
-        if (Array.isArray(equipmentTags)) {
-          const eqMap = {};
-          for (const eq of equipmentTags) {
-            eqMap[eq.id] = eq.mine_site_name || eq.plant_name || (eq.mine_site_id && siteLookup[eq.mine_site_id]) || eq.equipment_name;
-          }
-          setEquipmentSiteMap(eqMap);
-        }
-        if (Array.isArray(allUsers)) {
-          setTechnicianNames(Object.fromEntries(allUsers.map((u) => [u.id, u.name || u.email])));
-        }
-        setStats(s);
-        setQuotes(q || []);
-        if (d) setDispatches(d);
-        if (w) setWorksheets(w);
-        if (ar && Array.isArray(ar)) {
-          setPendingAccessCount(ar.filter((r) => r.status === "Pending").length);
-        }
-      })
-      .catch((err) => {
-        if (!cancelled) setError(err.message);
-      })
-      .finally(() => {
-        if (!cancelled) setLoading(false);
-      });
-
-    return () => {
-      cancelled = true;
-    };
-  }, [user.id, user.role]);
-
-  if (error) {
-    return (
-      <ErrorBanner message={error} />
-    );
-  }
-
-  if (loading) {
-    return <PageLoadingSkeleton label="Loading dashboard" />;
-  }
-
-  const greeting = ROLE_GREETING[user.role] || "Dashboard";
-
-  const canReports = canAccessRoute(user.role, "/reports");
-  const canWorksheets = canAccessRoute(user.role, "/worksheets");
-  const canAdministration = canAccessRoute(user.role, "/admin");
-  const canManageAccessRequests = user.role === "Admin";
-  const canClientPortal = canAccessRoute(user.role, "/portal");
-  const commercialDestination = canClientPortal ? "/portal" : canReports ? "/reports" : undefined;
-  const isFieldDashboard = FIELD_DASHBOARD_ROLES.includes(user.role);
-
-  // Build role-specific KPI cards
-  const roleCards = [];
-
-  // Admin / Management: Pending Access Requests
-  if ((user.role === "Admin" || user.role === "Management") && pendingAccessCount !== null) {
-    roleCards.push(
-      <IconStatCard
-        key="access_requests"
-        statusFirst
-        label="Pending Access Requests"
-        value={pendingAccessCount}
-        iconPath={ICONS.users}
-        tone={pendingAccessCount > 0 ? "amber" : "neutral"}
-        subtitle="Requires authorization"
-        onClick={canManageAccessRequests ? () => navigate("/admin") : undefined}
-      />
-    );
-  }
-
-  // Finance: Blocked Amendments
-  if (user.role === "Finance" || user.role === "Admin") {
-    roleCards.push(
-      <IconStatCard
-        key="blocked_amendments"
-        statusFirst
-        label="Blocked Amendments"
-        value={stats?.blocked_amendments ?? 0}
-        iconPath={ICONS.warning}
-        tone={(stats?.blocked_amendments || 0) > 0 ? "red" : "green"}
-        subtitle="POs requiring amendment"
-        evidenceTarget="evidence-kpi-blocked-amendments"
-        onClick={commercialDestination ? () => navigate(commercialDestination) : undefined}
-      />
-    );
-  }
-
-  // Supervisor: Timesheets pending review
-  if (user.role === "Supervisor" || user.role === "Admin" || user.role === "Operations") {
-    // Supervisor review only opens after the client has acknowledged, so this counts
-    // Client_Acknowledged. "Submitted" is still waiting on the client, not on a Supervisor.
-    const pendingReviewCount = worksheets.filter((w) => w.status === "Client_Acknowledged").length;
-    roleCards.push(
-      <IconStatCard
-        key="worksheets_review"
-        statusFirst
-        label="Timesheets Pending Review"
-        value={pendingReviewCount}
-        iconPath={ICONS.clock}
-        tone={pendingReviewCount > 0 ? "amber" : "neutral"}
-        subtitle="Client-acknowledged, awaiting Supervisor sign-off"
-        evidenceTarget="evidence-kpi-worksheets-review"
-        onClick={() => navigate("/worksheets")}
-      />
-    );
-  }
-
-  if (user.role === "Operations") {
-    roleCards.push(
-      <IconStatCard
-        key="field_worksheets"
-        label="Timesheets"
-        value={stats?.worksheets ?? 0}
-        iconPath={ICONS.clipboard}
-        tone={(stats?.worksheets || 0) > 0 ? "blue" : "neutral"}
-        subtitle="Work recorded in your operational scope"
-        evidenceTarget="evidence-kpi-worksheets"
-        onClick={() => navigate("/worksheets")}
-      />,
-      <IconStatCard
-        key="returned_for_correction"
-        statusFirst
-        label="Returned for Correction"
-        value={stats?.returned_for_correction ?? 0}
-        iconPath={ICONS.warning}
-        tone={(stats?.returned_for_correction || 0) > 0 ? "amber" : "neutral"}
-        subtitle="Work awaiting technician resubmission"
-        evidenceTarget="evidence-kpi-returned-for-correction"
-        onClick={() => navigate("/worksheets")}
-      />
-    );
-  }
-
-  if (user.role === "Supervisor") {
-    roleCards.push(
-      <IconStatCard
-        key="assigned_dispatches"
-        label="Assigned Dispatches"
-        value={stats?.dispatches ?? 0}
-        iconPath={ICONS.truck}
-        tone={(stats?.dispatches || 0) > 0 ? "blue" : "neutral"}
-        subtitle="Jobs in your review scope"
-        evidenceTarget="evidence-kpi-dispatches"
-        onClick={() => navigate("/worksheets")}
-      />,
-      <IconStatCard
-        key="returned_worksheets"
-        statusFirst
-        label="Returned for Correction"
-        value={stats?.returned_for_correction ?? 0}
-        iconPath={ICONS.warning}
-        tone={(stats?.returned_for_correction || 0) > 0 ? "amber" : "neutral"}
-        subtitle="Awaiting technician resubmission"
-        evidenceTarget="evidence-kpi-returned-for-correction"
-        onClick={() => navigate("/worksheets")}
-      />
-    );
-  }
-
-  // Technician: My Active Dispatches
-  if (user.role === "Technician") {
-    roleCards.push(
-      <IconStatCard
-        key="my_active_dispatches"
-        label="My Active Dispatches"
-        value={stats?.dispatches ?? 0}
-        iconPath={ICONS.truck}
-        tone={(stats?.dispatches || 0) > 0 ? "blue" : "neutral"}
-        subtitle="Assigned active jobs"
-        evidenceTarget="evidence-kpi-dispatches"
-        onClick={() => navigate("/worksheets")}
-      />,
-      <IconStatCard
-        key="my_worksheets"
-        label="My Timesheets"
-        value={stats?.worksheets ?? 0}
-        iconPath={ICONS.clipboard}
-        tone={(stats?.worksheets || 0) > 0 ? "blue" : "neutral"}
-        subtitle="Draft, submitted, and returned work"
-        evidenceTarget="evidence-kpi-worksheets"
-        onClick={() => navigate("/worksheets")}
-      />,
-      <IconStatCard
-        key="submitted_worksheets"
-        statusFirst
-        label="Awaiting Review"
-        value={stats?.pending_review ?? 0}
-        iconPath={ICONS.clock}
-        tone={(stats?.pending_review || 0) > 0 ? "amber" : "neutral"}
-        subtitle="Waiting for client acknowledgement or Supervisor review"
-        evidenceTarget="evidence-kpi-worksheets-review"
-        onClick={() => navigate("/worksheets")}
-      />
-    );
-  }
-
-  const specialistMetricsReady = specialistStats?.userId === user.id && specialistStats?.role === user.role;
-  const {
-    pendingRequisitions,
-    fleetVehicles,
-    passedPpeInspections,
-    openIncidents,
-    qualifications,
-    expiringQualifications
-  } = specialistMetricsReady ? specialistStats.metrics : {};
-  const specialistValue = (count) => count ?? (specialistMetricsReady ? "Unavailable" : "Loading…");
-  const openSpecialistPage = (path) =>
-    canAccessRoute(user.role, path) ? () => navigate(path) : undefined;
-
-  // Procurement & Stores: PRs & Inventory
-  if (user.role === "Procurement & Stores") {
-    roleCards.push(
-      <IconStatCard
-        key="procurement_prs"
-        label="Pending Requisitions"
-        value={specialistValue(pendingRequisitions)}
-        iconPath={ICONS.clipboard}
-        tone={pendingRequisitions > 0 ? "amber" : "neutral"}
-        subtitle="Purchase requisitions awaiting action"
-        onClick={openSpecialistPage("/procurement")}
-      />,
-      <IconStatCard
-        key="inventory_stock"
-        label="Inventory Ledger"
-        value="View stock"
-        iconPath={ICONS.clipboard}
-        tone="neutral"
-        subtitle="Stores & stock items"
-        onClick={openSpecialistPage("/inventory")}
-      />
-    );
-  }
-
-  // Fleet & Facilities: Vehicles & Compliance
-  if (user.role === "Fleet & Facilities") {
-    roleCards.push(
-      <IconStatCard
-        key="fleet_vehicles"
-        label="Fleet Vehicles"
-        value={specialistValue(fleetVehicles)}
-        iconPath={ICONS.truck}
-        tone={fleetVehicles === undefined ? "neutral" : "blue"}
-        subtitle="Vehicles in the fleet register"
-        onClick={openSpecialistPage("/fleet")}
-      />,
-      <IconStatCard
-        key="fleet_compliance"
-        label="Compliance Alerts"
-        value="Unavailable"
-        iconPath={ICONS.warning}
-        tone="neutral"
-        subtitle="VID, Insurance & roadworthiness"
-        onClick={openSpecialistPage("/fleet")}
-      />
-    );
-  }
-
-  // HSE & Quality: Safety Clearance & Incidents
-  if (user.role === "HSE & Quality") {
-    roleCards.push(
-      <IconStatCard
-        key="hse_ppe"
-        label="Passed PPE Inspections"
-        value={specialistValue(passedPpeInspections)}
-        iconPath={ICONS.clipboard}
-        tone={passedPpeInspections === undefined ? "neutral" : "green"}
-        subtitle="Safety clearance inspections"
-        onClick={openSpecialistPage("/hse")}
-      />,
-      <IconStatCard
-        key="hse_incidents"
-        label="Open Incidents"
-        value={specialistValue(openIncidents)}
-        iconPath={ICONS.warning}
-        tone={openIncidents > 0 ? "red" : "neutral"}
-        subtitle="Safety incident reports with Open status"
-        onClick={openSpecialistPage("/hse")}
-      />
-    );
-  }
-
-  // Human Resources: Artisan Vault & Certs
-  if (user.role === "Human Resources") {
-    roleCards.push(
-      <IconStatCard
-        key="artisan_certifications"
-        label="Artisan Vault"
-        value={specialistValue(qualifications)}
-        iconPath={ICONS.users}
-        tone={qualifications === undefined ? "neutral" : "blue"}
-        subtitle="Trade cards & qualifications"
-        onClick={openSpecialistPage("/artisans")}
-      />,
-      <IconStatCard
-        key="artisan_expiries"
-        label="Expiring Qualifications"
-        value={specialistValue(expiringQualifications)}
-        iconPath={ICONS.clock}
-        tone={expiringQualifications > 0 ? "amber" : "neutral"}
-        subtitle="Requiring renewal within 30 days"
-        onClick={openSpecialistPage("/artisans")}
-      />
-    );
-  }
-
-  const hasQuotesTable = !isFieldDashboard;
-  const hasDispatchesTable = OPERATIONAL_DASHBOARD_ROLES.includes(user.role);
+  const greeting = ROLE_GREETING[role] || "Dashboard";
+  const model = ROLE_DASHBOARDS[role];
+  const stats = statsRead.value;
+  const quotes = quoteRead.value ?? [];
+  const dispatches = dispatchRead.value ?? [];
+  const worksheets = worksheetRead.value ?? [];
+  const siteNames = Object.fromEntries((siteRead.value ?? []).map((site) => [site.id, site.name]));
+  const equipmentSiteMap = Object.fromEntries((equipmentRead.value ?? []).map((eq) => [
+    eq.id, eq.mine_site_name || eq.plant_name || siteNames[eq.mine_site_id] || eq.equipment_name
+  ]));
+  const technicianNames = Object.fromEntries((workerRead.value ?? []).map((worker) => [worker.id, worker.name || worker.email]));
+  const counts = { ...stats, ...specialistRead.value };
+  if (Array.isArray(accessRead.value)) counts.accessRequests = accessRead.value.filter((request) => request.status === "Pending").length;
+  if (quoteRead.phase === "ready") counts.readyToDispatch = quotes.filter((quote) => quote.status === "PO_Verified").length;
+  const capabilities = { attendance: attendanceRead.value?.enabled === true };
+  const priorities = getDashboardActions(role, model?.needsYou ?? [], capabilities);
+  const next = getDashboardActions(role, model?.next ?? [], capabilities);
+  const overview = (model?.overview ?? []).filter(({ id }) => Number.isSafeInteger(counts[id]) && counts[id] >= 0);
+  const hasQuotesTable = QUOTE_DASHBOARD_ROLES.includes(role);
+  const hasDispatchesTable = canLoadOperationalData;
+  const canSeeQuoteTotal = ["Admin", "Management", "Finance", "Sales", "Client Viewer"].includes(role);
 
   return (
     <div data-evidence="dashboard-ready" className="space-y-5 animate-in fade-in duration-300">
-      <PageHeaderBanner
-        eyebrow={user.role}
-        title={greeting}
-        subtitle={`Welcome back, ${user.name || user.email}`}
-        iconPath={ICONS.dashboard}
-        aside={new Date().toLocaleDateString("en-ZA", { weekday: "long", year: "numeric", month: "long", day: "numeric" })}
-      />
-
-      {/* Quick Actions — Role-specific 1-click shortcuts (Africa University Acacia style) */}
-      <RoleFirstSteps key={`${user.id}:${user.role}`} user={user} />
-      <QuickActionsBar user={user} />
-
-      {/* Urgent / actionable work comes first, ahead of general totals, so the
-          most important next step is visible without scrolling past low-priority
-          counts. Order follows: role title -> priorities -> overview -> secondary. */}
-      {roleCards.length > 0 && (
-        <div id="evidence-section-role-priorities" data-evidence-target="evidence-section-role-priorities" className="space-y-3">
-          <SectionTitle>Priorities and action items</SectionTitle>
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
-            {roleCards}
-          </div>
+      <header className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1 border-b border-orac-border-default pb-2">
+        <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
+          <PageTitle>{greeting}</PageTitle>
+          <span className="text-ux-secondary text-orac-text-secondary">{user.name || user.email}</span>
         </div>
-      )}
+        <time className="text-ux-secondary text-orac-text-secondary">
+          {new Date().toLocaleDateString("en-ZA", { weekday: "short", day: "numeric", month: "short", year: "numeric" })}
+        </time>
+      </header>
 
-      {!isFieldDashboard && (
-        <div className="space-y-3">
+      <TaskSection id="evidence-section-role-priorities" title="Needs you now" items={priorities}
+        counts={counts} overviewIds={overview.map(({ id }) => id)} prioritized emptyMessage="There are no priority actions available in your workspace." />
+      <ReadStatus read={statsRead} label="dashboard counts" />
+      <ReadStatus read={specialistRead} label="workspace counts" />
+      <ReadStatus read={accessRead} label="access requests" />
+      <TaskSection title="Next" items={next} counts={counts} />
+
+      {overview.length > 0 && (
+        <section className="space-y-2">
           <SectionTitle>Overview</SectionTitle>
-          <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
-            <IconStatCard
-              label={user.role === "Client Viewer" ? "My Organization" : "Total Clients"}
-              labelFirst
-              value={stats?.clients}
-              iconPath={ICONS.building}
-              tone="neutral"
-              evidenceTarget="evidence-kpi-clients"
-              onClick={canAdministration ? () => navigate("/admin") : commercialDestination ? () => navigate(commercialDestination) : undefined}
-            />
-            <IconStatCard
-              label="Total Quotes"
-              labelFirst
-              value={stats?.quotes}
-              iconPath={ICONS.clipboard}
-              tone="neutral"
-              evidenceTarget="evidence-kpi-quotes"
-              onClick={commercialDestination ? () => navigate(commercialDestination) : undefined}
-            />
-            <IconStatCard
-              label="Dispatches"
-              labelFirst
-              value={stats?.dispatches}
-              iconPath={ICONS.truck}
-              tone="neutral"
-              evidenceTarget="evidence-kpi-dispatches"
-              onClick={() => navigate(canWorksheets ? "/worksheets" : commercialDestination || "/")}
-            />
-            <IconStatCard
-              label="Invoices"
-              labelFirst
-              value={stats?.invoices}
-              iconPath={ICONS.money}
-              tone="neutral"
-              evidenceTarget="evidence-kpi-invoices"
-              onClick={commercialDestination ? () => navigate(commercialDestination) : undefined}
-            />
-          </div>
-        </div>
+          <dl className="grid grid-cols-2 gap-2 lg:grid-cols-4">
+            {overview.map(({ id, label }) => (
+              <div key={id} id={EVIDENCE_TARGETS[id]} data-evidence-target={EVIDENCE_TARGETS[id]}
+                className="rounded-lg border border-orac-border-default bg-orac-surface p-3">
+                <dt className="text-ux-secondary text-orac-text-secondary">{label}</dt>
+                <dd className="text-xl font-semibold tabular-nums">{counts[id]}</dd>
+              </div>
+            ))}
+          </dl>
+        </section>
       )}
 
       {/* Pipeline status breakdown — slim inline strip per UX review F11 */}
-      {!isFieldDashboard && stats?.status_counts && Object.keys(stats.status_counts).length > 0 && (
+      {canReports && stats?.status_counts && Object.keys(stats.status_counts).length > 0 && (
         <div className="rounded-xl border border-orac-border-default bg-orac-surface px-5 py-3 shadow-xs flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
           <div className="flex items-center gap-2 shrink-0">
             <span className="text-ux-label font-semibold text-orac-text-primary">Pipeline status:</span>
@@ -580,17 +303,19 @@ export default function DashboardPage({ user }) {
         </div>
       )}
 
-      {["Admin", "Operations"].includes(user.role) && quotes.some((q) => q.status === "PO_Verified") && (
-        <div data-evidence="operations-dispatch-queue" className="rounded-xl border border-orac-info-border bg-orac-surface p-5 shadow-xs space-y-4">
+      {(role === "Operations" || (role === "Admin" && counts.readyToDispatch > 0)) && (
+        <div id="operations-dispatch-queue" tabIndex={-1} data-evidence="operations-dispatch-queue" className="rounded-xl border border-orac-info-border bg-orac-surface p-5 shadow-xs space-y-4">
           <div className="flex items-center justify-between">
             <div>
               <SectionTitle>Verified Quotations Ready for Field Dispatch</SectionTitle>
               <p className="mt-1 text-ux-caption text-orac-text-muted">PO verification complete. Authorized for Operations dispatch to create a Dispatch Card.</p>
             </div>
             <span className="rounded-full bg-orac-info-bg px-2.5 py-1 text-ux-caption font-semibold text-orac-info-text border border-orac-info-border">
-              {quotes.filter((q) => q.status === "PO_Verified").length} ready
+              {quoteRead.phase === "ready" ? `${counts.readyToDispatch} ready` : ""}
             </span>
           </div>
+          <ReadStatus read={quoteRead} label="verified quotations" />
+          {counts.readyToDispatch === 0 && <p className="text-ux-secondary text-orac-text-secondary">Nothing waiting for dispatch.</p>}
           {dispatchNotice && <p className="text-ux-caption text-orac-success-text bg-orac-success-bg border border-orac-success-border rounded-lg p-2.5">{dispatchNotice}</p>}
           {dispatchError && <p className="text-ux-caption text-orac-danger-text bg-orac-danger-bg border border-orac-danger-border rounded-lg p-2.5">{dispatchError}</p>}
           <div className="divide-y divide-orac-border-default">
@@ -618,24 +343,26 @@ export default function DashboardPage({ user }) {
       {/* Activity tables — full width when only one table exists for the role */}
       <div className={`grid gap-5 ${hasQuotesTable && hasDispatchesTable ? "lg:grid-cols-2" : "grid-cols-1"}`}>
         {/* Recent quotes */}
-        {hasQuotesTable && (
+        {hasQuotesTable && quoteRead.phase !== "ready" && <ReadStatus read={quoteRead} label="recent quotes" />}
+        {hasQuotesTable && quoteRead.phase === "ready" && (
           <DataTable
             title="Recent quotes"
-            columns={["Number", "Status", "Total"]}
+            columns={canSeeQuoteTotal ? ["Number", "Status", "Total"] : ["Number", "Status"]}
             rows={quotes.slice(0, 8)}
             emptyText="No quotes yet"
             renderRow={(q) => (
               <tr key={q.id} className="transition-colors hover:bg-orac-row-hover">
                 <td className="px-6 py-4 font-medium text-orac-text-primary">{q.quotation_number || q.quote_number || q.id}</td>
                 <td className="px-6 py-4"><StatusBadge status={q.status} /></td>
-                <td className="px-6 py-4 tabular-nums text-right">{formatMoney(q.total_amount)}</td>
+                {canSeeQuoteTotal && <td className="px-6 py-4 tabular-nums text-right">{formatMoney(q.total_amount)}</td>}
               </tr>
             )}
           />
         )}
 
         {/* Recent dispatches (not for Client Viewer) */}
-        {hasDispatchesTable && (
+        {hasDispatchesTable && dispatchRead.phase !== "ready" && <ReadStatus read={dispatchRead} label="recent dispatches" />}
+        {hasDispatchesTable && dispatchRead.phase === "ready" && (
           <DataTable
             title="Recent dispatches"
             columns={["ID", "Status", "Site"]}
@@ -654,6 +381,7 @@ export default function DashboardPage({ user }) {
         )}
       </div>
 
+      <ReadStatus read={worksheetRead} label="recent timesheets" />
       {/* Timesheets (for operational roles) */}
       {user.role !== "Client Viewer" && user.role !== "Finance" && worksheets.length > 0 && (
         <div id="evidence-section-worksheets" data-evidence-target="evidence-section-worksheets">
@@ -673,6 +401,12 @@ export default function DashboardPage({ user }) {
           />
         </div>
       )}
+
+      <RoleFirstSteps user={user} />
+      <details className="rounded-lg border border-orac-border-default bg-orac-surface p-3">
+        <summary className="flex min-h-11 cursor-pointer items-center font-semibold">More actions</summary>
+        <QuickActionsBar user={user} />
+      </details>
 
       {/* Fixed-position widget: placed last in the tree for natural tab order.
           Rendering here has no visual effect since it is fixed to the viewport. */}

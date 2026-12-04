@@ -74,13 +74,13 @@ export default function LandingPage() {
       <a href="#main" className="sr-only rounded-md bg-orac-accent-strong px-4 py-2 text-white focus:not-sr-only focus:fixed focus:left-4 focus:top-4 focus:z-50">Skip to content</a>
       <header className="sticky top-0 z-30 border-b border-orac-border-default bg-orac-surface">
         <div className="mx-auto flex h-[72px] max-w-[1440px] items-center justify-between gap-3 px-4 sm:px-6 lg:px-8">
-          <a href="#top" className="flex items-center gap-3" aria-label="Orac Systems operational portal home">
+          <a href="#top" className="orac-land-brand flex min-w-0 items-center gap-3" aria-label="Orac Systems operational portal home">
             <BrandMark size={44} />
-            <span className="leading-tight"><span className="block text-ux-sub font-extrabold tracking-wide">ORAC SYSTEMS</span><span className="block text-ux-secondary text-orac-text-secondary">Operational Portal</span></span>
+            <span className="leading-tight"><span className="block text-ux-sub font-extrabold tracking-wide">ORAC SYSTEMS</span><span className="orac-land-brand-sub block text-ux-secondary text-orac-text-secondary">Operational Portal</span></span>
           </a>
           <div className="flex items-center gap-2 sm:gap-3">
             <ThemeToggle />
-            <Link to="/request-access" className="orac-land-link-outline hidden sm:inline-flex">Request access</Link>
+            <Link to="/request-access" className="orac-land-link-outline orac-land-hide-phone">Request access</Link>
             <Link to="/login" className="orac-land-link-solid">Sign in</Link>
           </div>
         </div>

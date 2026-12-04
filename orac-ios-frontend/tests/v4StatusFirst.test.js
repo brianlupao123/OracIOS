@@ -96,16 +96,11 @@ test("Reports: categorical summaries lead with the status; numeric measures use 
   assert.doesNotMatch(page, /[^\x00-\x7F]/);
 });
 
-test("Dashboard: only workflow categories are status-first; totals and scope counts keep the numeral", () => {
+test("dashboard sorts known zero tasks after actionable work and uses a quiet empty label", () => {
   const dash = read("src/pages/DashboardPage.jsx");
-  for (const key of ["access_requests", "blocked_amendments", "worksheets_review", "returned_for_correction", "returned_worksheets", "submitted_worksheets"]) {
-    assert.match(dash, new RegExp(`key="${key}"\\s+statusFirst\\b`), key);
-  }
-  assert.equal((dash.match(/statusFirst/g) || []).length, 6);
-  for (const key of ["field_worksheets", "assigned_dispatches", "my_active_dispatches", "my_worksheets"]) {
-    assert.doesNotMatch(dash, new RegExp(`key="${key}"\\s+statusFirst`), key);
-  }
-  assert.doesNotMatch(dash, /<IconStatCard\s+label="Total (Quotes|Clients)"[\s\S]{0,200}statusFirst/);
+  assert.match(dash, /counts\[count\] !== 0[\s\S]*counts\[count\] === 0/);
+  assert.match(dash, /value === 0[\s\S]*Nothing waiting/);
+  assert.match(dash, /Could not load \{label\}/);
 });
 
 test("dashboard totals use the purpose-led card treatment", () => {

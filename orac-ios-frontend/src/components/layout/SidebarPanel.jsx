@@ -7,6 +7,7 @@ export const NAV_ICONS = {
   workspace: "M4 4h7v7H4zM13 4h7v7h-7zM4 13h7v7H4zM13 13h7v7h-7z",
   commercial: "M6 3h8l4 4v14H6z M14 3v4h4",
   "field-work": "M9 4h6v3H9z M7 5H5v16h14V5h-2 M9 14l2 2 4-4",
+  "safety-assets": "M12 3l8 3v6c0 5-3.5 8-8 9-4.5-1-8-4-8-9V6z M9 12l2 2 4-4",
   inventory: "M3 8l9-5 9 5v8l-9 5-9-5z M3 8l9 5 9-5 M12 13v8",
   reports: "M5 20V10M12 20V4M19 20v-7"
 };

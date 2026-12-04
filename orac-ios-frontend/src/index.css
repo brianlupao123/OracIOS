@@ -617,6 +617,12 @@ html[data-theme="dark"] [data-record-id]:focus { outline-color: #7CC4F0; }
 .orac-sidebar-signout { background: transparent; flex: none; min-height: 36px; padding: 0 0.75rem; border: 1px solid rgba(255,255,255,.3); border-radius: 0.5rem; font-size: 0.875rem; font-weight: 600; color: #fff; }
 .orac-sidebar-signout:hover { background: rgba(255,255,255,.12); }
 .orac-sidebar-close { background: transparent; display: inline-flex; flex-shrink: 0; height: 44px; width: 44px; align-items: center; justify-content: center; border: 1px solid rgba(255,255,255,.3); border-radius: 0.5rem; color: #fff; }
+/* Dark theme: the sidebar separates from the page instead of staying a fixed navy block (design review 4 Dec). */
+html[data-theme="dark"] .orac-sidebar { background: #101a2e; border-right: 1px solid #2a3a57; }
+html[data-theme="dark"] .orac-sidebar-group-label, html[data-theme="dark"] .orac-sidebar-muted { color: #93a8c6; }
+html[data-theme="dark"] .orac-sidebar-item { color: #d3dcea; }
+html[data-theme="dark"] .orac-sidebar-item-active { background: #1b3358; box-shadow: inset 3px 0 0 #8fc4ea; color: #fff; }
+html[data-theme="dark"] .orac-sidebar-brand, html[data-theme="dark"] .orac-sidebar-user { border-color: #2a3a57; }
 .orac-navigation-dialog .orac-sidebar-brand { gap: 0.5rem; padding-inline: 0.75rem; }
 .orac-navigation-dialog::backdrop { background: rgb(15 23 42 / 40%); }
 .orac-sidebar :focus-visible { outline: 2px solid #9fd0f5; outline-offset: 2px; }
@@ -650,6 +656,13 @@ html[data-theme="dark"] [data-record-id]:focus { outline-color: #7CC4F0; }
 .orac-land-link-outline:hover { background: var(--orac-surface-muted); }
 .orac-land-link-soft { width: 100%; background: var(--orac-surface-muted); color: var(--orac-text-primary); }
 .orac-land-link-soft:hover { background: var(--orac-accent-strong); color: #fff; }
+/* Phone header: "Request access" stays in the hero; header keeps one primary action and never overflows. */
+@media (max-width: 639.98px) {
+  .orac-land-hide-phone { display: none; }
+  .orac-land-brand { flex-shrink: 1; }
+  header .orac-land-link-solid { padding: 0 1rem; white-space: nowrap; flex-shrink: 0; }
+}
+@media (max-width: 399.98px) { .orac-land-brand-sub { display: none; } }
 .orac-land-card { background: var(--orac-surface); border: 1px solid var(--orac-border); border-radius: 1rem; padding: 1.5rem; transition: box-shadow .2s, transform .2s; }
 a.orac-land-card:hover, li.orac-land-card:hover, article.orac-land-card:hover { box-shadow: 0 10px 28px rgba(6,40,74,.14); transform: translateY(-2px); }
 .orac-land-chip { display: inline-block; padding: .2rem .65rem; border-radius: 9999px; background: var(--orac-surface-muted); color: var(--orac-text-secondary); font-size: .8125rem; font-weight: 600; }

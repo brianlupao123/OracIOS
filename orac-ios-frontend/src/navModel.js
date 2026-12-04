@@ -4,7 +4,7 @@ import { artisanVaultEnabled } from "./artisanFlags.js";
 import { surveysEnabled } from "./surveyFlags.js";
 import { feedbackAndQrEnabled } from "./feedbackFlags.js";
 import { iotAndSyncEnabled } from "./iotAndSyncFlags.js";
-import { canAccessRoute, visibleNavigationGroups } from "./accessPolicy.js";
+import { ROLES, canAccessRoute, visibleNavigationGroups } from "./accessPolicy.js";
 
 // Sidebar and Mobile Drawer navigation model.
 //
@@ -55,7 +55,13 @@ const PRESENTATION_ORDER = Object.freeze([
       "/monthly-worksheets",
       "/timesheet-workflow",
       "/kiosk",
-      "/attendance",
+      "/attendance"
+    ]
+  },
+  {
+    id: "safety-assets",
+    label: "Safety and Assets",
+    paths: [
       ...(fleetHseEnabled() ? ["/fleet", "/hse"] : []),
       ...(artisanVaultEnabled() ? ["/artisans"] : []),
       ...(feedbackAndQrEnabled() ? ["/qr-tools"] : []),
@@ -73,6 +79,40 @@ const PRESENTATION_ORDER = Object.freeze([
     paths: ["/reports"]
   }
 ]);
+
+// Proposed order from the v7 role specifications. Workspace stays first so that
+// both the drawer and bottom tabs consistently lead with Dashboard.
+const ROLE_GROUP_ORDER = {
+  [ROLES.MANAGEMENT]: ["commercial", "reports", "field-work", "safety-assets", "inventory"],
+  [ROLES.OPERATIONS]: ["field-work", "commercial", "safety-assets", "inventory", "reports"],
+  [ROLES.FINANCE]: ["commercial", "inventory", "reports", "safety-assets", "field-work"],
+  [ROLES.SALES]: ["commercial", "field-work", "reports", "inventory", "safety-assets"],
+  [ROLES.SUPERVISOR]: ["field-work", "safety-assets", "reports", "commercial"],
+  [ROLES.TECHNICIAN]: ["field-work", "commercial", "safety-assets"],
+  "Procurement & Stores": ["inventory"],
+  "Fleet & Facilities": ["safety-assets"],
+  "HSE & Quality": ["safety-assets"],
+  "Human Resources": ["safety-assets"]
+};
+
+const ROLE_FIRST_DESTINATIONS = {
+  [ROLES.ADMIN]: ["/admin"],
+  [ROLES.MANAGEMENT]: ["/quotations", "/invoice-readiness"],
+  [ROLES.OPERATIONS]: ["/job-cards", "/service-requests"],
+  [ROLES.FINANCE]: ["/finance", "/procurement"],
+  [ROLES.SALES]: ["/quotations", "/service-requests"],
+  [ROLES.SUPERVISOR]: ["/worksheets"],
+  [ROLES.TECHNICIAN]: ["/job-cards"],
+  [ROLES.CLIENT_VIEWER]: ["/portal"],
+  "Procurement & Stores": ["/procurement"]
+};
+
+const ADMIN_TOOLS = ["/imports", "/operational-data", "/qr-tools"];
+
+function putFirst(items, order, key) {
+  const preferred = order.map((value) => items.find((item) => key(item) === value)).filter(Boolean);
+  return [...preferred, ...items.filter((item) => !preferred.includes(item))];
+}
 
 function withChildren(item) {
   if (item.path !== "/worksheets") return item;
@@ -105,23 +145,17 @@ export function sidebarGroups(role) {
     }
   }
 
-  // Assemble into organized presentation groups per role
+  const adminTools = role === ROLES.ADMIN ? ADMIN_TOOLS : [];
+  const first = ["/", ...(ROLE_FIRST_DESTINATIONS[role] ?? [])];
+  const orderedGroups = putFirst(PRESENTATION_ORDER, ["workspace", ...(ROLE_GROUP_ORDER[role] ?? [])], (group) => group.id);
   const groups = [];
-  for (const groupDef of PRESENTATION_ORDER) {
-    const items = [];
-    for (const path of groupDef.paths) {
-      if (itemMap.has(path)) {
-        items.push(withChildren(itemMap.get(path)));
-      }
-    }
-    if (items.length > 0) {
-      groups.push({
-        id: groupDef.id,
-        label: groupDef.label,
-        items
-      });
-    }
+  for (const { id, label, paths } of orderedGroups) {
+    const items = paths.filter((path) => itemMap.has(path) && !adminTools.includes(path))
+      .map((path) => withChildren(itemMap.get(path)));
+    if (items.length) groups.push({ id, label, items: putFirst(items, first, (item) => item.path) });
   }
 
+  const tools = adminTools.filter((path) => itemMap.has(path)).map((path) => itemMap.get(path));
+  if (tools.length) groups.push({ id: "more-tools", label: "More tools", items: tools });
   return groups;
 }

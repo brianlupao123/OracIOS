@@ -106,7 +106,5 @@ test("Batch 1: DashboardPage supports greetings and telemetry for all 12 roles",
     assert.match(dashCode, new RegExp(`["']?${role.replace("&", "\\&")}["']?\\s*:`), `Missing greeting for ${role}`);
   }
 
-  // Verify exactly 6 statusFirst cards (invariant maintained)
-  const statusFirstCount = (dashCode.match(/statusFirst/g) || []).length;
-  assert.equal(statusFirstCount, 6, "Must strictly maintain exactly 6 status-first cards");
+  assert.match(dashCode, /title="Needs you now"/);
 });
