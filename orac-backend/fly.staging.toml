@@ -1,0 +1,59 @@
+# ORAC-IOS Backend on Fly.io -- STAGING deploy config.
+#
+# fly.toml (no suffix) in this directory names "orac-operations-api" -- the PRODUCTION app -- and is used
+# for production deploys only. A bare `flyctl deploy` run from this directory with no -a/-c override would
+# target production. This file exists so a staging deploy can be run explicitly and safely:
+#
+#   flyctl deploy -c fly.staging.toml
+#
+# without needing an ad-hoc, uncommitted override file each time, and without the risk of a bare `flyctl
+# deploy` silently defaulting toward production.
+#
+# min_machines_running = 1 here matches what is actually live on orac-operations-api-staging as of
+# 3 December 2026 (set that day, after flyctl config show found it live at 0 despite being believed
+# already authorised at 1). Keeping this file in sync with the live value is deliberate: the previous
+# drift happened because the only committed fly.toml disagreed with the live app, and a deploy from it
+# would have silently reverted the floor. If the live value is intentionally changed again, update this
+# file to match in the same change, so the next staging deploy does not reintroduce the same drift.
+#
+# Using this file for an actual deploy is still a deploy like any other and needs its own sign-off --
+# this file only prepares the config; it does not authorise using it.
+app = "orac-operations-api-staging"
+primary_region = "jnb"
+
+[build]
+
+[env]
+  NODE_ENV = "production"
+  STORE_DRIVER = "postgres"
+  JWT_EXPIRES_IN = "8h"
+  PORT = "8080"
+  # CORS_ORIGINS, DATABASE_URL, and JWT_SECRET are Fly secrets. Never commit
+  # their values to this file.
+
+[http_service]
+  internal_port = 8080
+  force_https = true
+  auto_stop_machines = "stop"
+  auto_start_machines = true
+  min_machines_running = 1
+
+  [http_service.concurrency]
+    type = "connections"
+    hard_limit = 25
+    soft_limit = 20
+
+[[vm]]
+  memory = "512mb"
+  cpu_kind = "shared"
+  cpus = 1
+
+[checks]
+  [checks.health]
+    grace_period = "10s"
+    interval = "15s"
+    method = "GET"
+    path = "/healthz"
+    port = 8080
+    timeout = "5s"
+    type = "http"

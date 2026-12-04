@@ -60,6 +60,37 @@ export const pool = new Pool({
   idleTimeoutMillis: 30000
 });
 
+// Without this, an idle pooled client that Neon's own pooler already closed
+// underneath it (maintenance, failover, its own idle recycling) is an
+// unhandled 'error' event on the pool instead of an attributable log line.
+pool.on("error", (err) => {
+  console.error("Unexpected error on idle main database client:", err.message);
+});
+
+// Staging logs (4 December, 10:07-10:57 CAT) show repeated
+// "Connection terminated due to connection timeout" / "Connection terminated
+// unexpectedly" from postgresStore.js's connect() calls: an idle pooled
+// client the server already closed, surfaced to whichever caller happened to
+// be checking out a connection when pg-pool noticed. A fresh connect() right
+// after succeeds, so one bounded retry resolves it without a user-visible
+// 500 -- never for other error classes (auth, bad config), which should
+// still fail immediately.
+const TRANSIENT_CONNECT_ERROR = /Connection terminated/i;
+
+export async function connectWithRetry(databasePool, { attempts = 2, delayMs = 150 } = {}) {
+  let lastError;
+  for (let attempt = 1; attempt <= attempts; attempt += 1) {
+    try {
+      return await databasePool.connect();
+    } catch (error) {
+      lastError = error;
+      if (attempt === attempts || !TRANSIENT_CONNECT_ERROR.test(error?.message || "")) throw error;
+      await new Promise((resolve) => setTimeout(resolve, delayMs));
+    }
+  }
+  throw lastError;
+}
+
 // Run this once at startup to ensure the table exists
 export async function ensureTableExists() {
   await pool.query(`

@@ -1,4 +1,4 @@
-import { pool } from "./pool.js";
+import { pool, connectWithRetry } from "./pool.js";
 import { createStore as createJsonStore, normalizeDb } from "./store.js";
 
 // The pilot uses one JSONB aggregate. It is deliberately initialized only by
@@ -28,7 +28,7 @@ export function createStore(_filePath, databasePool = pool) {
     recalculateVariance: helpers.recalculateVariance,
     async read(options = { lock: true }) {
       if (!options.lock) {
-        const client = await databasePool.connect();
+        const client = await connectWithRetry(databasePool);
         try {
           const result = await client.query("SELECT data FROM store WHERE id = 'main'");
           if (result.rowCount !== 1) {
@@ -43,7 +43,7 @@ export function createStore(_filePath, databasePool = pool) {
       const releaseLock = await acquire();
       let client;
       try {
-        client = await databasePool.connect();
+        client = await connectWithRetry(databasePool);
         await client.query("BEGIN");
         await client.query("SET LOCAL lock_timeout = '5s'");
         await client.query("SET LOCAL statement_timeout = '10s'");
