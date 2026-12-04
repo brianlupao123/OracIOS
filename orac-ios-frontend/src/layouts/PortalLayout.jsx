@@ -1,3 +1,4 @@
+import Button from "../components/ui/Button.jsx";
 import React, { useEffect, useRef, useState } from "react";
 import { NavLink, useLocation } from "react-router-dom";
 import UserProfileDropdown from "../components/UserProfileDropdown.jsx";
@@ -5,6 +6,8 @@ import NotificationBell from "../components/NotificationBell.jsx";
 import ThemeToggle, { applyStoredTheme } from "../components/ThemeToggle.jsx";
 import OfflineOutboxBar from "../components/OfflineOutboxBar.jsx";
 import { sidebarGroups } from "../navModel.js";
+import { withDashboardBadges } from "../features/dashboard/roleDashboardModel.js";
+import { DashboardReadsContext, usePortalDashboardReads } from "../features/dashboard/portalDashboardReads.js";
 import BrandMark from "../components/ui/BrandMark.jsx";
 import SidebarPanel, { NAV_ICONS } from "../components/layout/SidebarPanel.jsx";
 
@@ -15,10 +18,30 @@ import SidebarPanel, { NAV_ICONS } from "../components/layout/SidebarPanel.jsx";
  * navigation drawer, notification bell, user profile dropdown.
  */
 
-export default function PortalLayout({ user, onLogout, children }) {
+function readSidebarSetting(key) {
+  try { return localStorage.getItem(key) === "true"; } catch { return false; }
+}
+
+export default function PortalLayout(props) {
+  return <PortalWorkspace key={`${props.user.id}:${props.user.role}`} {...props} />;
+}
+
+function PortalWorkspace({ user, onLogout, children }) {
   const location = useLocation();
-  const navGroups = sidebarGroups(user.role);
+  const { pathname } = location;
+  const reads = usePortalDashboardReads(user.role, pathname);
+  const navGroups = withDashboardBadges(user.role, sidebarGroups(user.role), reads.counts);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const sidebarKey = `orac:sidebar-collapsed:${user.id}`;
+  const [desktopSidebar, setDesktopSidebar] = useState(() => ({ key: sidebarKey, collapsed: readSidebarSetting(sidebarKey) }));
+  const desktopCollapsed = desktopSidebar.key === sidebarKey ? desktopSidebar.collapsed : readSidebarSetting(sidebarKey);
+
+  function toggleDesktopSidebar() {
+    const collapsed = !desktopCollapsed;
+    setDesktopSidebar({ key: sidebarKey, collapsed });
+    try { localStorage.setItem(sidebarKey, collapsed ? "true" : "false"); } catch { /* Preference remains available for this visit. */ }
+  }
+
   const mobileMenuRef = useRef(null);
   const mobileMenuOpener = useRef(null);
 
@@ -87,9 +110,9 @@ export default function PortalLayout({ user, onLogout, children }) {
         Skip to content
       </a>
 
-      {/* Persistent 264px sidebar from 1100px up (the pages need that content width). Below that the drawer is used, plus bottom tabs under 900px. */}
-      <aside aria-label="Sidebar" className="orac-sidebar sticky top-0 hidden h-screen w-[264px] shrink-0 min-[1100px]:block">
-        <SidebarPanel user={user} navGroups={navGroups} onLogout={onLogout} />
+      {/* The desktop rail and the mobile drawer have independent controls. */}
+      <aside id="desktop-navigation" aria-label="Sidebar" className={`orac-sidebar sticky top-0 hidden h-screen shrink-0 min-[1100px]:block ${desktopCollapsed ? "w-[72px]" : "w-[264px]"}`}>
+        <SidebarPanel user={user} navGroups={navGroups} onLogout={onLogout} compact={desktopCollapsed} />
       </aside>
 
       <div className="flex min-h-screen min-w-0 flex-1 flex-col">
@@ -114,6 +137,20 @@ export default function PortalLayout({ user, onLogout, children }) {
                 <svg className="h-5 w-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h16"/></svg>
               )}
             </button>
+
+            <Button
+              variant="bare"
+              className="hidden h-11 w-11 items-center justify-center rounded-md border border-orac-border-default text-orac-text-primary hover:bg-orac-surface-muted focus-visible:outline-2 focus-visible:outline-orac-focus-ring min-[1100px]:flex"
+              aria-label={desktopCollapsed ? "Expand sidebar" : "Collapse sidebar"}
+              title={desktopCollapsed ? "Expand sidebar" : "Collapse sidebar"}
+              aria-controls="desktop-navigation"
+              aria-expanded={!desktopCollapsed}
+              onClick={toggleDesktopSidebar}
+            >
+              <svg className="h-5 w-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
+                <path d="M4 6h16M4 12h16M4 18h16" />
+              </svg>
+            </Button>
 
             {/* Unified BrandMark */}
             <div className="flex min-w-0 items-center gap-3 min-[1100px]:hidden">
@@ -209,7 +246,7 @@ export default function PortalLayout({ user, onLogout, children }) {
       </nav>
 
       {/* Main content — pb-28 gives clearance so floating ORAC Guide never covers content */}
-      <main id="main-content" className="mx-auto w-full max-w-[1440px] flex-1 p-4 sm:p-6 pb-28 sm:pb-24">{children}</main>
+      <main id="main-content" className="mx-auto w-full max-w-[1440px] flex-1 p-4 sm:p-6 pb-28 sm:pb-24"><DashboardReadsContext.Provider value={reads}>{children}</DashboardReadsContext.Provider></main>
 
       {/* Footer */}
       <footer className="border-t border-gray-200 bg-white px-4 py-5 text-sm text-gray-500 sm:px-6 dark:bg-slate-900 dark:border-slate-800">

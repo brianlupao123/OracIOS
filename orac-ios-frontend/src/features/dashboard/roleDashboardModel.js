@@ -166,3 +166,31 @@ export function getDashboardActions(role, items, capabilities = {}) {
     (!requires || capabilities[requires] === true) && canAccessRoute(role, route.split(/[?#]/, 1)[0])
   );
 }
+
+export function withDashboardBadges(role, groups, counts) {
+  const model = ROLE_DASHBOARDS[role];
+  if (!model) return groups;
+  const destinations = new Map();
+  const actionable = getDashboardActions(role, [...model.needsYou, ...model.next]);
+  for (const { route, count, label } of actionable) {
+    const value = counts[count];
+    if (!Number.isSafeInteger(value) || value <= 0 || route.includes("#")) continue;
+    const [path, query] = route.split("?");
+    const badge = { value, description: `${value} ${label}` };
+    // Several tasks can share one page. The first positive task gets the
+    // parent badge; a matching filter can retain its own independent count.
+    if (!destinations.has(path)) destinations.set(path, badge);
+    if (query) destinations.set(route, badge);
+  }
+  return groups.map((group) => ({
+    ...group,
+    items: group.items.map((item) => ({
+      ...item,
+      badge: destinations.get(item.path),
+      children: item.children?.map((child) => ({
+        ...child,
+        badge: child.search ? destinations.get(child.path + child.search) : undefined
+      }))
+    }))
+  }));
+}

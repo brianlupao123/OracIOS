@@ -25,10 +25,13 @@ test("nav and footer no longer use the unconverted navy utility that fails dark-
   assert.match(file, /className="font-semibold text-orac-blue/);
 });
 
-test("from 1100px the shell shows a persistent 264px sidebar and the top bar drops brand, hamburger and menu", () => {
+test("from 1100px the shell shows an expandable sidebar while the mobile drawer retains its own trigger", () => {
   const file = read("src/layouts/PortalLayout.jsx");
-  assert.match(file, /<aside aria-label="Sidebar" className="orac-sidebar sticky top-0 hidden h-screen w-\[264px\] shrink-0 min-\[1100px\]:block">/);
-  assert.match(file, /<SidebarPanel user=\{user\} navGroups=\{navGroups\} onLogout=\{onLogout\} \/>/);
+  assert.match(file, /id="desktop-navigation" aria-label="Sidebar"/);
+  assert.match(file, /desktopCollapsed \? "w-\[72px\]" : "w-\[264px\]"/);
+  assert.match(file, /aria-label=\{desktopCollapsed \? "Expand sidebar" : "Collapse sidebar"\}/);
+  assert.match(file, /aria-controls="desktop-navigation"/);
+  assert.match(file, /<SidebarPanel user=\{user\} navGroups=\{navGroups\} onLogout=\{onLogout\} compact=\{desktopCollapsed\} \/>/);
   assert.match(file, /flex min-\[1100px\]:hidden items-center justify-center h-11 w-11/);
   assert.doesNotMatch(file, /orac-primary-nav/);
   assert.doesNotMatch(file, /WorkspaceNavMenu/);

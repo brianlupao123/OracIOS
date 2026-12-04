@@ -71,7 +71,7 @@ test("all twelve roles see only registered sidebar index routes", async () => {
       assert.ok(canAccessRoute(role, link.path), `${role}: ${link.path} is not allowed`);
       assert.ok(paths.has(link.path), `${role}: ${link.path} has no index route`);
     }
-    for (const path of ["/job-cards", "/invoice-readiness"]) {
+    for (const path of ["/job-cards", "/invoice-readiness", "/daily-timesheets", "/contractor-logs"]) {
       assert.equal(links.some((link) => link.path === path), canAccessRoute(role, path), `${role}: ${path}`);
     }
   }

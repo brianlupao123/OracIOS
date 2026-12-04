@@ -59,6 +59,7 @@ test("specialist dashboards do not request field collections or link to disabled
   assert.deepEqual(JSON.parse(fieldRoles[1]), ["Admin", "Management", "Operations", "Supervisor", "Technician"]);
   assert.match(dashboard, /useDashboardRead\(canLoadOperationalData \? readDispatches : null\)/);
   assert.match(dashboard, /useDashboardRead\(canLoadOperationalData \? readWorksheets : null\)/);
-  assert.match(dashboard, /!canAccessRoute\(role, specialistPath\)\) return null/);
+  const shared = readFileSync(new URL("../src/features/dashboard/portalDashboardReads.js", import.meta.url), "utf8");
+  assert.match(shared, /!canAccessRoute\(role, specialistPath\)\) return null/);
   assert.match(dashboard, /read=\{specialistRead\} label="workspace counts"/);
 });

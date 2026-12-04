@@ -8,6 +8,7 @@ import Select from "./ui/Select.jsx";
 import StatusBadge from "./StatusBadge.jsx";
 import { collections } from "../api/client.js";
 import { formatMoney } from "../lib/format.js";
+import { worksheetInDateRange } from "../dossierWorksheetDates.js";
 
 const QUOTE_VALUE_ROLES = new Set(["Admin", "Management", "Finance", "Sales"]);
 const INVOICE_VALUE_ROLES = new Set(["Admin", "Management", "Finance"]);
@@ -34,8 +35,8 @@ export default function RecordOfWorkDossier({ isOpen, onClose, user, initialClie
   const [mineSites, setMineSites] = useState([]);
   const [selectedClientId, setSelectedClientId] = useState("");
   const [selectedSiteId, setSelectedSiteId] = useState("");
-  const [dateFrom, setDateFrom] = useState("2026-10-01");
-  const [dateTo, setDateTo] = useState("2026-10-31");
+  const [dateFrom, setDateFrom] = useState("");
+  const [dateTo, setDateTo] = useState("");
   const dateOrderError = dateFrom && dateTo && dateTo < dateFrom ? "Choose an end date on or after the start date." : "";
 
   // Operational collections
@@ -98,7 +99,7 @@ export default function RecordOfWorkDossier({ isOpen, onClose, user, initialClie
   const filteredSites = mineSites.filter((s) => !selectedClientId || s.client_id === selectedClientId);
   const activeSite = mineSites.find((s) => s.id === selectedSiteId) || null;
 
-  // Filter records by client and date duration
+  // The date filter applies to individual field worksheets.
   const clientQuotes = quotes.filter((q) => {
     const matchesClient = !selectedClientId || q.client_id === selectedClientId;
     const matchesSite = !selectedSiteId || q.mine_site_id === selectedSiteId;
@@ -110,12 +111,20 @@ export default function RecordOfWorkDossier({ isOpen, onClose, user, initialClie
     return matchesClient;
   });
 
+  const dispatchById = new Map(dispatches.map((dispatch) => [dispatch.id, dispatch]));
+  const quoteById = new Map(quotes.map((quote) => [quote.id, quote]));
   const clientWorksheets = worksheets.filter((w) => {
-    const matchesClient = !selectedClientId || w.client_id === selectedClientId || (w.client_name && activeClient && w.client_name.toLowerCase().includes(activeClient.name.toLowerCase()));
-    const matchesSite = !selectedSiteId || w.mine_site_id === selectedSiteId || (w.mine_site_name && activeSite && w.mine_site_name.toLowerCase().includes(activeSite.name.toLowerCase()));
-    const shiftDate = w.shift_date || w.date || "";
-    const inDateRange = (!dateFrom || shiftDate >= dateFrom) && (!dateTo || shiftDate <= dateTo);
-    return matchesClient && matchesSite && inDateRange;
+    const dispatch = dispatchById.get(w.dispatch_card_id);
+    const quote = quoteById.get(dispatch?.quotation_id);
+    const clientId = dispatch?.client_id || quote?.client_id || w.client_id;
+    const siteId = dispatch?.mine_site_id || quote?.mine_site_id || w.mine_site_id;
+    const matchesClient = !selectedClientId || (clientId
+      ? clientId === selectedClientId
+      : Boolean(w.client_name?.trim() && w.client_name.trim().toLowerCase() === activeClient?.name?.trim().toLowerCase()));
+    const matchesSite = !selectedSiteId || (siteId
+      ? siteId === selectedSiteId
+      : Boolean(w.mine_site_name?.trim() && w.mine_site_name.trim().toLowerCase() === activeSite?.name?.trim().toLowerCase()));
+    return !dateOrderError && matchesClient && matchesSite && worksheetInDateRange(w, dateFrom, dateTo);
   });
 
   const clientMonthlyWorksheets = monthlyWorksheets.filter((mw) => {
@@ -157,17 +166,7 @@ export default function RecordOfWorkDossier({ isOpen, onClose, user, initialClie
   const deployedWorkers = Array.from(workerMap.values());
 
   function handlePrint() {
-    window.print();
-  }
-
-  function setPreset(preset) {
-    if (preset === "oct_2026") {
-      setDateFrom("2026-10-01");
-      setDateTo("2026-10-31");
-    } else if (preset === "all") {
-      setDateFrom("");
-      setDateTo("");
-    }
+    if (!dateOrderError) window.print();
   }
 
   return (
@@ -206,7 +205,7 @@ export default function RecordOfWorkDossier({ isOpen, onClose, user, initialClie
                 ))}
               </Select>
             </div>
-            <Field id="dossier-start-date" label="Date From">
+            <Field id="dossier-start-date" label="Worksheet start date">
               <Input
                 id="dossier-start-date"
                 type="date"
@@ -215,7 +214,7 @@ export default function RecordOfWorkDossier({ isOpen, onClose, user, initialClie
                 onChange={(e) => setDateFrom(e.target.value)}
               />
             </Field>
-            <Field id="dossier-end-date" label="Date To" error={dateOrderError}>
+            <Field id="dossier-end-date" label="Worksheet end date" error={dateOrderError}>
               <Input
                 id="dossier-end-date"
                 type="date"
@@ -227,9 +226,10 @@ export default function RecordOfWorkDossier({ isOpen, onClose, user, initialClie
           </div>
           <div className="flex flex-wrap items-center justify-between gap-3 pt-2 border-t border-orac-border-default/60">
             <div className="flex items-center gap-2">
-              <span className="text-ux-caption text-orac-text-muted">Duration Presets:</span>
-              <Button variant="secondary" onClick={() => setPreset("oct_2026")}>October 2026</Button>
-              <Button variant="secondary" onClick={() => setPreset("all")}>All Available</Button>
+              <Button variant="secondary" disabled={!dateFrom && !dateTo} onClick={() => {
+                setDateFrom("");
+                setDateTo("");
+              }}>Clear worksheet dates</Button>
             </div>
             <div className="flex items-center gap-2">
               <Button variant="secondary" onClick={handlePrint} disabled={Boolean(dateOrderError)}>🖨️ Print Official Dossier</Button>
@@ -255,7 +255,10 @@ export default function RecordOfWorkDossier({ isOpen, onClose, user, initialClie
                 Integrated Record of Work — Commercial Scope, Field Execution, Worksheets & Billing
               </p>
               <div className="mt-2 text-ux-caption text-orac-text-muted">
-                Audit Period: <span className="font-semibold text-orac-text-primary">{dateFrom || "Earliest"}</span> to <span className="font-semibold text-orac-text-primary">{dateTo || "Latest"}</span>
+                Worksheet dates{" "}
+                <span className="font-semibold text-orac-text-primary">
+                  {dateOrderError ? "Invalid selection" : dateFrom || dateTo ? `${dateFrom || "Earliest"} to ${dateTo || "Latest"}` : "All available"}
+                </span>
               </div>
             </div>
             <div className="text-right">
@@ -268,17 +271,17 @@ export default function RecordOfWorkDossier({ isOpen, onClose, user, initialClie
           {/* KPI Snapshot Cards */}
           <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
             <div className="rounded-lg border border-orac-border-default bg-orac-canvas p-3.5">
-              <span className="text-ux-caption font-semibold text-orac-text-muted">Certified Shifts</span>
-              <div className="text-ux-title font-bold text-orac-text-primary mt-1">{clientWorksheets.length}</div>
+              <span className="text-ux-caption font-semibold text-orac-text-muted">Logged Shifts</span>
+              <div className="text-ux-title font-bold text-orac-text-primary mt-1">{dateOrderError ? "—" : clientWorksheets.length}</div>
             </div>
             <div className="rounded-lg border border-orac-border-default bg-orac-canvas p-3.5">
               <span className="text-ux-caption font-semibold text-orac-text-muted">Total Man-Hours</span>
-              <div className="text-ux-title font-bold text-orac-accent mt-1">{totalManHours.toFixed(1)}h</div>
-              <span className="text-ux-caption text-orac-text-muted mt-0.5 block">{totalNormalHours.toFixed(0)}h Norm | {(totalOt15Hours + totalOt20Hours).toFixed(0)}h OT</span>
+              <div className="text-ux-title font-bold text-orac-accent mt-1">{dateOrderError ? "—" : `${totalManHours.toFixed(1)}h`}</div>
+              {!dateOrderError && <span className="text-ux-caption text-orac-text-muted mt-0.5 block">{totalNormalHours.toFixed(0)}h Norm | {(totalOt15Hours + totalOt20Hours).toFixed(0)}h OT</span>}
             </div>
             <div className="rounded-lg border border-orac-border-default bg-orac-canvas p-3.5">
               <span className="text-ux-caption font-semibold text-orac-text-muted">Deployed Technicians</span>
-              <div className="text-ux-title font-bold text-orac-text-primary mt-1">{deployedWorkers.length}</div>
+              <div className="text-ux-title font-bold text-orac-text-primary mt-1">{dateOrderError ? "—" : deployedWorkers.length}</div>
             </div>
             <div className="rounded-lg border border-orac-border-default bg-orac-canvas p-3.5">
               <span className="text-ux-caption font-semibold text-orac-text-muted">Commercial Quotations</span>
@@ -325,11 +328,13 @@ export default function RecordOfWorkDossier({ isOpen, onClose, user, initialClie
           {/* Section 2: Field Manpower & Certified Timesheets */}
           <div className="space-y-3">
             <div className="flex items-center justify-between border-b border-orac-border-default/60 pb-2">
-              <span className="text-ux-label font-bold text-orac-text-primary">2. Field Execution & Deployed Manpower ({deployedWorkers.length} Personnel)</span>
-              <span className="text-ux-caption text-orac-text-muted">{clientWorksheets.length} logged shifts</span>
+              <span className="text-ux-label font-bold text-orac-text-primary">2. Field Execution & Deployed Manpower</span>
+              {!dateOrderError && <span className="text-ux-caption text-orac-text-muted">{clientWorksheets.length} logged shifts</span>}
             </div>
             {deployedWorkers.length === 0 ? (
-              <p className="text-ux-caption text-orac-text-muted italic py-2">No field timesheets recorded for this duration.</p>
+              <p className="text-ux-caption text-orac-text-muted italic py-2">
+                {dateOrderError ? "Correct the worksheet dates to see shift totals." : "No worksheets match the selected filters."}
+              </p>
             ) : (
               <div className="overflow-x-auto rounded-lg border border-orac-border-default">
                 <table className="w-full text-left text-ux-caption border-collapse">
@@ -359,7 +364,7 @@ export default function RecordOfWorkDossier({ isOpen, onClose, user, initialClie
                   </tbody>
                   <tfoot>
                     <tr className="bg-orac-canvas font-semibold border-t border-orac-border-strong text-orac-text-primary">
-                      <td colSpan={3} className="px-3 py-2 text-right">Certified Total:</td>
+                      <td colSpan={3} className="px-3 py-2 text-right">Logged total</td>
                       <td className="px-3 py-2 text-right font-mono">{totalNormalHours.toFixed(1)}</td>
                       <td className="px-3 py-2 text-right font-mono">{totalOt15Hours.toFixed(1)}</td>
                       <td className="px-3 py-2 text-right font-mono">{totalOt20Hours.toFixed(1)}</td>

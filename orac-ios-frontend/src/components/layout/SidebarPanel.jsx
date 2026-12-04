@@ -1,4 +1,4 @@
-import React, { useEffect, useId, useState } from "react";
+import React, { useEffect, useId, useRef, useState } from "react";
 import { Link, NavLink, useLocation } from "react-router-dom";
 import BrandMark from "../ui/BrandMark.jsx";
 import Button from "../ui/Button.jsx";
@@ -9,12 +9,15 @@ export const NAV_ICONS = {
   "field-work": "M9 4h6v3H9z M7 5H5v16h14V5h-2 M9 14l2 2 4-4",
   "safety-assets": "M12 3l8 3v6c0 5-3.5 8-8 9-4.5-1-8-4-8-9V6z M9 12l2 2 4-4",
   inventory: "M3 8l9-5 9 5v8l-9 5-9-5z M3 8l9 5 9-5 M12 13v8",
-  reports: "M5 20V10M12 20V4M19 20v-7"
+  reports: "M5 20V10M12 20V4M19 20v-7",
+  "paper-records": "M4 7h16v13H4z M4 7l2-4h12l2 4 M9 11h6"
 };
 
 const ITEM_ICONS = {
   "/": NAV_ICONS.workspace,
   "/worksheets": "M12 7v5l3 2 M21 12a9 9 0 11-18 0 9 9 0 0118 0z",
+  "/daily-timesheets": "M5 4h14v17H5z M9 2v4 M15 2v4 M5 10h14 M9 15h6",
+  "/contractor-logs": NAV_ICONS["paper-records"],
   "/kiosk": "M4 5h16v11H4z M9 20h6 M12 16v4",
   "/inventory": NAV_ICONS.inventory,
   "/reports": NAV_ICONS.reports,
@@ -52,6 +55,19 @@ function Chevron({ open }) {
 
 const isPathActive = (item, pathname) => (item.path === "/" ? pathname === "/" : pathname.startsWith(item.path));
 
+function CountBadge({ badge, compact = false }) {
+  if (!badge) return null;
+  return (
+    <span
+      aria-hidden="true"
+      title={badge.description}
+      className={`shrink-0 rounded-full bg-orac-info-bg px-1.5 text-ux-caption font-semibold tabular-nums text-orac-info-text ${compact ? "absolute right-0 top-0" : ""}`}
+    >
+      {badge.value > 99 ? "99+" : badge.value}
+    </span>
+  );
+}
+
 function ItemWithChildren({ item, pathname, search, onNavigate }) {
   const active = isPathActive(item, pathname);
   const [open, setOpen] = useState(active);
@@ -66,11 +82,13 @@ function ItemWithChildren({ item, pathname, search, onNavigate }) {
         type="button"
         aria-expanded={open}
         aria-controls={panelId}
+        aria-description={item.badge?.description}
         onClick={() => setOpen((v) => !v)}
         className={`orac-sidebar-item ${active ? "orac-sidebar-item-active" : ""}`}
       >
         <Icon d={ITEM_ICONS[item.path] || DEFAULT_ICON} />
         <span className="flex-1 text-left">{item.label}</span>
+        <CountBadge badge={item.badge} />
         <Chevron open={open} />
       </Button>
       {open && (
@@ -83,9 +101,10 @@ function ItemWithChildren({ item, pathname, search, onNavigate }) {
                   to={{ pathname: child.path, search: child.search }}
                   onClick={onNavigate}
                   aria-current={childActive ? "page" : undefined}
+                  aria-description={child.badge?.description}
                   className={`orac-sidebar-subitem ${childActive ? "orac-sidebar-subitem-active" : ""}`}
                 >
-                  {child.label}
+                  {child.label} <CountBadge badge={child.badge} />
                 </Link>
               </li>
             );
@@ -103,10 +122,12 @@ function SidebarItem({ item, pathname, search, onNavigate }) {
       to={item.path}
       end={item.path === "/"}
       onClick={onNavigate}
+      aria-description={item.badge?.description}
       className={({ isActive }) => `orac-sidebar-item ${isActive ? "orac-sidebar-item-active" : ""}`}
     >
       <Icon d={ITEM_ICONS[item.path] || DEFAULT_ICON} />
       <span className="flex-1 text-left">{item.label}</span>
+      <CountBadge badge={item.badge} />
     </NavLink>
   );
 }
@@ -147,7 +168,7 @@ function SidebarGroup({ group, pathname, search, onNavigate, expanded, onToggle 
  * Brand, role-gated grouped navigation and the signed-in user card.
  * Used by the persistent desktop sidebar and by the mobile drawer.
  */
-export default function SidebarPanel({ user, navGroups, onLogout, onNavigate, onClose }) {
+export default function SidebarPanel({ user, navGroups, onLogout, onNavigate, onClose, compact = false }) {
   const { pathname, search } = useLocation();
   const initials = (user?.name || user?.email || "U").slice(0, 2).toUpperCase();
   const storageKey = `orac:sidebar-groups:${user?.id || user?.role || "unknown"}`;
@@ -162,6 +183,25 @@ export default function SidebarPanel({ user, navGroups, onLogout, onNavigate, on
     }
   }, [storageKey]);
 
+  const navigationRef = useRef(null);
+  const inDrawer = Boolean(onClose);
+  useEffect(() => {
+    if (!inDrawer) return;
+    // Wait for the parent to open the native dialog and lay out the drawer.
+    const frame = requestAnimationFrame(() => {
+      const navigation = navigationRef.current;
+      const active = navigation?.querySelector('[aria-current="page"]')
+        ?? navigation?.querySelector(".orac-sidebar-item-active");
+      if (!active) return;
+
+      const viewport = navigation.getBoundingClientRect();
+      const item = active.getBoundingClientRect();
+      if (item.top < viewport.top) navigation.scrollTop += item.top - viewport.top;
+      else if (item.bottom > viewport.bottom) navigation.scrollTop += item.bottom - viewport.bottom;
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [inDrawer, pathname, search]);
+
   function saveGroups(groups) {
     setExpandedGroups(groups);
     try {
@@ -169,6 +209,35 @@ export default function SidebarPanel({ user, navGroups, onLogout, onNavigate, on
     } catch {
       // Navigation remains usable with browser storage disabled.
     }
+  }
+
+  if (compact) {
+    return (
+      <div className="flex h-full min-h-0 flex-col">
+        <div className="flex shrink-0 justify-center py-4"><BrandMark size={44} /></div>
+        <nav aria-label="Primary" className="min-h-0 flex-1 overflow-y-auto px-2 pb-3">
+          {navGroups.map((group) => (
+            <ul key={group.id} aria-label={group.label} className="space-y-1 border-t border-current py-2">
+              {group.items.map((item) => (
+                <li key={item.path}>
+                  <NavLink
+                    to={item.path}
+                    end={item.path === "/"}
+                    title={item.label}
+                    aria-label={item.label}
+                    aria-description={item.badge?.description}
+                    className={({ isActive }) => `orac-sidebar-item relative min-h-11 !justify-center !px-0 ${isActive ? "orac-sidebar-item-active" : ""}`}
+                  >
+                    <Icon d={ITEM_ICONS[item.path] || DEFAULT_ICON} />
+                    <CountBadge badge={item.badge} compact />
+                  </NavLink>
+                </li>
+              ))}
+            </ul>
+          ))}
+        </nav>
+      </div>
+    );
   }
 
   return (
@@ -186,7 +255,7 @@ export default function SidebarPanel({ user, navGroups, onLogout, onNavigate, on
         )}
       </div>
 
-      <nav aria-label="Primary" className="orac-sidebar-nav">
+      <nav ref={navigationRef} aria-label="Primary" className="orac-sidebar-nav">
         {expandedGroups.length > 0 && (
           <Button variant="bare" className="min-h-10 px-3 text-left orac-sidebar-muted" onClick={() => saveGroups([])}>
             Collapse other groups

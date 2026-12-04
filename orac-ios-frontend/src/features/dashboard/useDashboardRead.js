@@ -9,7 +9,7 @@ export function useDashboardRead(read) {
     let active = true;
     setState({ phase: "loading" });
     Promise.resolve()
-      .then(read)
+      .then(() => active ? read() : undefined)
       .then(
         (value) => { if (active) setState({ phase: "ready", value }); },
         (error) => {

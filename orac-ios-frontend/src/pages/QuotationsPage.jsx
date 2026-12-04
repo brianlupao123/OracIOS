@@ -505,7 +505,13 @@ export default function QuotationsPage({ user }) {
       ) : quoteList.length === 0 ? (
         !error && (
           <div className="rounded-lg border border-orac-border-default bg-orac-surface shadow-sm">
-            <PageEmptyState iconPath={ICONS.document} title="No quotations yet" subtitle="Create a quotation to start the client-to-invoice flow, or draft one from a lead above." />
+            <PageEmptyState
+              iconPath={ICONS.document}
+              title="No quotations yet"
+              subtitle={openLeads.length
+                ? "Create a quotation or draft one from an open lead above."
+                : "Create a quotation to start the client-to-invoice flow."}
+            />
           </div>
         )
       ) : (

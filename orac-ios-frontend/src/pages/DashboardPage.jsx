@@ -1,6 +1,6 @@
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useEffect, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
-import { artisans, attendance, fleet, hse, procurement, summary, collections, quotes as quotesApi } from "../api/client.js";
+import { attendance, collections, quotes as quotesApi } from "../api/client.js";
 import StatusBadge from "../components/StatusBadge.jsx";
 import DataTable from "../components/DataTable.jsx";
 import PageTitle from "../components/ui/PageTitle.jsx";
@@ -12,7 +12,7 @@ import { canAccessRoute } from "../accessPolicy.js";
 import { formatMoney } from "../lib/format.js";
 import { ROLE_DASHBOARDS, getDashboardActions } from "../features/dashboard/roleDashboardModel.js";
 import { useDashboardRead } from "../features/dashboard/useDashboardRead.js";
-import { loadSpecialistDashboardMetrics } from "../lib/specialistDashboardMetrics.js";
+import { useSharedDashboardReads } from "../features/dashboard/portalDashboardReads.js";
 
 /**
  * Role-aware operational dashboard.
@@ -77,19 +77,6 @@ function RoleFirstSteps({ user }) {
 
 const QUOTE_DASHBOARD_ROLES = ["Admin", "Management", "Sales", "Finance", "Operations", "Client Viewer"];
 const OPERATIONAL_DASHBOARD_ROLES = ["Admin", "Management", "Operations", "Supervisor", "Technician"];
-const SPECIALIST_SUMMARY_READERS = {
-  "/procurement": () => procurement.getSummary(),
-  "/fleet": () => fleet.getSummary(),
-  "/hse": () => hse.getSummary(),
-  "/artisans": () => artisans.getSummary()
-};
-const SPECIALIST_PATHS = {
-  "Procurement & Stores": "/procurement",
-  "Fleet & Facilities": "/fleet",
-  "HSE & Quality": "/hse",
-  "Human Resources": "/artisans"
-};
-
 const EVIDENCE_TARGETS = {
   clients: "evidence-kpi-clients",
   quotes: "evidence-kpi-quotes",
@@ -112,7 +99,6 @@ const readWorksheets = loadCollection("field_worksheets");
 const readSites = loadCollection("mine_sites");
 const readEquipment = loadCollection("equipment_tags");
 const readWorkers = loadCollection("users");
-const readAccessRequests = loadCollection("access_requests");
 
 function ReadStatus({ read, label }) {
   if (read.phase === "restricted") {
@@ -174,24 +160,13 @@ function DashboardContent({ user }) {
   const role = user.role;
   const canLoadOperationalData = OPERATIONAL_DASHBOARD_ROLES.includes(role);
   const canReports = canAccessRoute(user.role, "/reports");
-  const specialistPath = SPECIALIST_PATHS[role];
-  const readSpecialist = useMemo(() => {
-    if (!specialistPath || !canAccessRoute(role, specialistPath)) return null;
-    return async () => {
-      const metrics = await loadSpecialistDashboardMetrics(role, (path) => canAccessRoute(role, path), SPECIALIST_SUMMARY_READERS);
-      if (Object.keys(metrics).length === 0) throw new Error("Specialist summary unavailable");
-      return metrics;
-    };
-  }, [role, specialistPath]);
-  const statsRead = useDashboardRead(specialistPath ? null : summary.get);
-  const specialistRead = useDashboardRead(readSpecialist);
+  const { statsRead, specialistRead, accessRead, counts: sharedCounts } = useSharedDashboardReads();
   const quoteRead = useDashboardRead(QUOTE_DASHBOARD_ROLES.includes(role) ? readQuotes : null);
   const dispatchRead = useDashboardRead(canLoadOperationalData ? readDispatches : null);
   const worksheetRead = useDashboardRead(canLoadOperationalData ? readWorksheets : null);
   const siteRead = useDashboardRead(canLoadOperationalData ? readSites : null);
   const equipmentRead = useDashboardRead(canLoadOperationalData ? readEquipment : null);
   const workerRead = useDashboardRead(canLoadOperationalData ? readWorkers : null);
-  const accessRead = useDashboardRead(role === "Admin" ? readAccessRequests : null);
   const attendanceRead = useDashboardRead(canAccessRoute(role, "/attendance") ? attendance.status : null);
   const [dispatchingId, setDispatchingId] = useState(null);
   const [dispatchNotice, setDispatchNotice] = useState("");
@@ -206,6 +181,7 @@ function DashboardContent({ user }) {
       setDispatchNotice("Quotation dispatched to field successfully.");
       quoteRead.retry();
       dispatchRead.retry();
+      statsRead.retry?.();
     } catch (err) {
       setDispatchError(err.message || "Failed to dispatch quotation to field.");
     } finally {
@@ -224,8 +200,7 @@ function DashboardContent({ user }) {
     eq.id, eq.mine_site_name || eq.plant_name || siteNames[eq.mine_site_id] || eq.equipment_name
   ]));
   const technicianNames = Object.fromEntries((workerRead.value ?? []).map((worker) => [worker.id, worker.name || worker.email]));
-  const counts = { ...stats, ...specialistRead.value };
-  if (Array.isArray(accessRead.value)) counts.accessRequests = accessRead.value.filter((request) => request.status === "Pending").length;
+  const counts = { ...sharedCounts };
   if (quoteRead.phase === "ready") counts.readyToDispatch = quotes.filter((quote) => quote.status === "PO_Verified").length;
   const capabilities = { attendance: attendanceRead.value?.enabled === true };
   const priorities = getDashboardActions(role, model?.needsYou ?? [], capabilities);
