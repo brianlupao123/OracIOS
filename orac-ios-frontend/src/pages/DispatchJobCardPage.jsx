@@ -11,6 +11,7 @@ import { recordAnalysisVisible } from "../recordAnalysisFlags.js";
 import LegacyInvoiceDraftPanel from "../components/LegacyInvoiceDraftPanel.jsx";
 import DispatchSafetyGatesCard from "../components/DispatchSafetyGatesCard.jsx";
 import DispatchScheduleWindowCard from "../components/DispatchScheduleWindowCard.jsx";
+import DispatchRosterCard from "../components/DispatchRosterCard.jsx";
 
 const timesheetLabels = [
   ["draft", "Draft"],
@@ -77,6 +78,8 @@ export default function DispatchJobCardPage({ user }) {
   const canFinance = canAccessRoute(user.role, "/finance") && workflow.purchase_order?.id;
   const sheetCounts = evidence.timesheets || {};
   const invoiceBlock = exceptions.invoice_readiness;
+  const canManageRoster = ["Admin", "Operations"].includes(user.role)
+    && String(identity.status || "active").trim().toLowerCase() === "active";
 
   return <main data-evidence="dispatch-job-card" className="min-w-0 space-y-5">
     <PageHeaderBanner
@@ -111,6 +114,8 @@ export default function DispatchJobCardPage({ user }) {
       onChanged={(schedule_window) => setCard((prev) => prev && ({ ...prev, identity: { ...prev.identity, schedule_window } }))}
     />
 
+    {canManageRoster && <DispatchRosterCard key={identity.id} dispatchId={identity.id} />}
+
     <section aria-labelledby="job-card-evidence" className="border-y border-slate-200 bg-white px-5 py-5 dark:border-slate-800 dark:bg-slate-900">
       <h2 id="job-card-evidence" className="text-base font-semibold text-orac-slate dark:text-white">Evidence summary</h2>
       <div className="mt-4 grid gap-4 sm:grid-cols-3 lg:grid-cols-6">
@@ -123,7 +128,7 @@ export default function DispatchJobCardPage({ user }) {
         <EvidenceMetric label="Low stock signals" value={evidence.material_usage?.low_stock_count} />
       </div>
       {assignment.assigned_supervisor && <p className="mt-5 text-sm text-slate-600 dark:text-slate-300">Supervisor: <span className="font-semibold text-orac-slate dark:text-white">{assignment.assigned_supervisor.name || assignment.assigned_supervisor.id}</span></p>}
-      {Array.isArray(assignment.roster) && assignment.roster.length > 0 && <p className="mt-2 text-sm text-slate-600 dark:text-slate-300">Assigned team: {assignment.roster.map((person) => person.name || person.id).join(", ")}</p>}
+      {!canManageRoster && Array.isArray(assignment.roster) && assignment.roster.length > 0 && <p className="mt-2 text-sm text-slate-600 dark:text-slate-300">Assigned team: {assignment.roster.map((person) => person.name || person.id).join(", ")}</p>}
     </section>
 
     <section aria-labelledby="job-card-exceptions" className="border-y border-slate-200 bg-white px-5 py-5 dark:border-slate-800 dark:bg-slate-900">

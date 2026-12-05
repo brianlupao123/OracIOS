@@ -404,6 +404,12 @@ export const dispatch = {
   roster(dispatchId) {
     return request(`/dispatch_cards/${encodeURIComponent(dispatchId)}/roster`);
   },
+  assignTechnician(dispatchId, technicianId) {
+    return request(`/dispatch_cards/${encodeURIComponent(dispatchId)}/roster`, {
+      method: "POST",
+      body: JSON.stringify({ technician_id: technicianId })
+    });
+  },
   assignSupervisor(dispatchId, supervisorId) {
     return request(`/dispatch_cards/${encodeURIComponent(dispatchId)}/supervisor`, {
       method: "POST",
