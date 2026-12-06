@@ -54,10 +54,22 @@ function preparePaymentDetails(target, body, finalRole) {
 }
 
 // ── Users (Admin-only: role changes are gated entirely by manageUsers) ──
+const normalizedEmail = (email) => String(email || "").trim().toLowerCase();
+
+function userEmailConflict(db, email, excludedUserId) {
+  const key = normalizedEmail(email);
+  return db.users.some((user) => user.id !== excludedUserId && normalizedEmail(user.email) === key);
+}
+
+function rejectDuplicateEmail(res) {
+  return res.status(409).json({ success: false, message: "An account with this email already exists." });
+}
+
 export const createUser = (req, res) => {
   const actor = getActor(req);
   requirePermission(actor, "manageUsers");
   const body = req.body;
+  if (userEmailConflict(req.db, body.email)) return rejectDuplicateEmail(res);
   const linkProblem = clientLinkProblem(req.db, body.role, body.client_id || null);
   if (linkProblem) return res.status(400).json({ success: false, message: linkProblem });
   const pay = preparePaymentDetails(null, body, body.role);
@@ -88,6 +100,10 @@ export const updateUser = (req, res) => {
   requirePermission(actor, "manageUsers");
   const target = req.db.users.find((u) => u.id === req.params.id);
   if (!target) return res.status(404).json({ success: false, message: "User not found." });
+  if (req.body.email !== undefined && normalizedEmail(req.body.email) !== normalizedEmail(target.email) &&
+      userEmailConflict(req.db, req.body.email, target.id)) {
+    return rejectDuplicateEmail(res);
+  }
   // Validate the FINAL state (existing fields + this request's changes)
   // before mutating anything, the same discipline contractsController.js
   // uses: a rejected request must leave no partial change.
