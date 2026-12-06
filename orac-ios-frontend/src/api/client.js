@@ -787,6 +787,88 @@ export const operationalData = {
   },
   exportPastelReviewInvoiceReady() {
     return downloadCsv("/exports/pastel-review/invoice-ready.csv");
+  },
+  exportPastelReviewOpenOrders(params = {}) {
+    const entries = Object.entries(params).filter(([, v]) => v !== undefined && v !== null && v !== "" && v !== "all" && v !== false);
+    const q = new URLSearchParams(entries).toString();
+    return downloadCsv(`/exports/pastel-review/open-orders.csv${q ? `?${q}` : ""}`);
+  }
+};
+
+export const financeOpenOrders = {
+  list(params = {}) {
+    const entries = Object.entries(params).filter(([, v]) => v !== undefined && v !== null && v !== "" && v !== "all" && v !== false);
+    const q = new URLSearchParams(entries).toString();
+    return request(`/finance/open-orders${q ? `?${q}` : ""}`);
+  }
+};
+
+export const customerDeliveries = {
+  list(params = {}) {
+    const entries = Object.entries(params).filter(([, v]) => v !== undefined && v !== null && v !== "");
+    const q = new URLSearchParams(entries).toString();
+    return request(`/customer-deliveries${q ? `?${q}` : ""}`);
+  },
+  create(payload) {
+    return request("/customer-deliveries", { method: "POST", body: JSON.stringify(payload) });
+  },
+  verify(id, payload) {
+    return request(`/customer-deliveries/${encodeURIComponent(id)}/verify`, { method: "POST", body: JSON.stringify(payload) });
+  },
+  correct(id, payload) {
+    return request(`/customer-deliveries/${encodeURIComponent(id)}/correct`, { method: "POST", body: JSON.stringify(payload) });
+  },
+  voidDelivery(id, reason) {
+    return request(`/customer-deliveries/${encodeURIComponent(id)}/void`, { method: "POST", body: JSON.stringify({ reason }) });
+  }
+};
+
+export const rateBooks = {
+  list(params = {}) {
+    const entries = Object.entries(params).filter(([, v]) => v !== undefined && v !== null && v !== "" && v !== "all");
+    const q = new URLSearchParams(entries).toString();
+    return request(`/rate-books${q ? `?${q}` : ""}`);
+  },
+  resolve(params = {}) {
+    const entries = Object.entries(params).filter(([, v]) => v !== undefined && v !== null && v !== "");
+    const q = new URLSearchParams(entries).toString();
+    return request(`/rate-books/resolve${q ? `?${q}` : ""}`);
+  },
+  policyVerification() {
+    return request("/rate-books/policy-verification");
+  },
+  createDraft(payload) {
+    return request("/rate-books", { method: "POST", body: JSON.stringify(payload) });
+  },
+  review(id, notes = "") {
+    return request(`/rate-books/${encodeURIComponent(id)}/review`, { method: "POST", body: JSON.stringify({ notes }) });
+  },
+  publish(id, notes = "") {
+    return request(`/rate-books/${encodeURIComponent(id)}/publish`, { method: "POST", body: JSON.stringify({ notes }) });
+  }
+};
+
+export const pastelBatches = {
+  overview() {
+    return request("/pastel-batches");
+  },
+  updateMappings(payload) {
+    return request("/pastel-batches/mappings", { method: "PATCH", body: JSON.stringify(payload) });
+  },
+  createBatch(payload) {
+    return request("/pastel-batches", {
+      method: "POST",
+      body: JSON.stringify(payload)
+    });
+  },
+  downloadExport(id) {
+    return downloadCsv(`/pastel-batches/${encodeURIComponent(id)}/export`);
+  },
+  reconcile(id, payload) {
+    return request(`/pastel-batches/${encodeURIComponent(id)}/reconcile`, {
+      method: "POST",
+      body: JSON.stringify(payload)
+    });
   }
 };
 
@@ -797,11 +879,20 @@ export const documents = {
       dispatch_cards: `/documents/job-cards/${id}.pdf`,
       field_worksheets: `/documents/worksheets/${id}.pdf`,
       invoices: `/documents/invoices/${id}.pdf`,
-      purchase_orders: `/documents/purchase-orders/${id}.pdf`
+      purchase_orders: `/documents/purchase-orders/${id}.pdf`,
+      invoice_readiness_pack: `/documents/invoice-readiness-pack/${id}.pdf`,
+      invoice_previews: `/documents/invoice-previews/${id}.pdf`,
+      order_acknowledgments: `/documents/order-acknowledgments/${id}.pdf`,
+      delivery_notes: `/documents/delivery-notes/${id}.pdf`
     };
     if (!paths[type]) throw new Error("Unsupported document type.");
     const url = password ? `${paths[type]}?password=${encodeURIComponent(password)}` : paths[type];
     return downloadFile(url, `${type}-${id}${password ? "-protected" : ""}.pdf`);
+  },
+  financeSchedulePdf(params = {}) {
+    const entries = Object.entries(params).filter(([, v]) => v !== undefined && v !== null && v !== "" && v !== "all" && v !== false);
+    const q = new URLSearchParams(entries).toString();
+    return downloadFile(`/documents/finance-schedule.pdf${q ? `?${q}` : ""}`, "finance-schedule.pdf");
   },
   // Admin/Operations client period pack. Filters: client (required), from/to
   // (required), plus optional site, technician, task (dispatch) and kiosk time.

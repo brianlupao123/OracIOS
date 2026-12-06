@@ -1,0 +1,721 @@
+import { countedTimesheets } from "./timesheetReview.js";
+import { formatBusinessDate, hashCsv } from "./businessTimezone.js";
+import { toCents, fromCents } from "./quoteCalculation.js";
+
+export const PASTEL_BATCH_STATUSES = Object.freeze([
+  "exported_awaiting_reconciliation",
+  "reconciled",
+  "failed"
+]);
+
+export const PASTEL_BATCH_MODES = Object.freeze([
+  "test_company_rehearsal",
+  "production_staged"
+]);
+
+export const DEFAULT_PASTEL_CODE_MAPPING = Object.freeze({
+  tax_codes: {
+    unconfigured: "00",
+    "zero-rated": "00",
+    exempt: "00",
+    taxable: "01",
+    provisional: "01"
+  },
+  tax_rates: {
+    "00": 0,
+    "01": 0.15
+  },
+  gl_accounts: {
+    "SALES-SERVICE": "4000/000",
+    "SALES-MATERIALS": "4100/000",
+    "SALES-EQUIPMENT": "4200/000",
+    "SALES-TRANSPORT": "4300/000"
+  },
+  default_cost_center: "FIELD"
+});
+
+export const SAGE_PARTNER_HEADER_COLUMNS = Object.freeze([
+  "RecordType", "EntryRef", "Printed", "PostFlag", "CustomerCode",
+  "Period", "Date", "OrderNumber", "SettlementDisc", "SettlementPct",
+  "SalesAnalysis", "Message1", "Message2", "Message3", "Address1",
+  "Address2", "Address3", "Address4", "CurrencyCode", "ExchangeRate"
+]);
+
+export const SAGE_PARTNER_DETAIL_COLUMNS = Object.freeze([
+  "RecordType", "CostExcl", "Quantity", "UnitExcl", "UnitIncl",
+  "Unit", "TaxType", "DiscPct", "DiscType", "ItemOrGlCode",
+  "Description", "LineType", "CostCenter", "ExclTotal", "TaxTotal"
+]);
+
+function fail(status, code, message, details = {}) {
+  return Object.assign(new Error(message), { status, code, details });
+}
+
+function cleanText(value, fallback = "") {
+  return String(value ?? fallback).trim();
+}
+
+function csvEscape(value) {
+  let text = String(value ?? "");
+  if (typeof value !== "number" && /^[=+\-@\t\r]/.test(text)) text = `'${text}`;
+  return /[",\r\n]/.test(text) ? `"${text.replace(/"/g, '""')}"` : text;
+}
+
+function sageDateDDMMYYYY(isoValue) {
+  const biz = formatBusinessDate(isoValue);
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(biz)) return "";
+  const [y, m, d] = biz.split("-");
+  return `${d}/${m}/${y}`;
+}
+
+function sagePeriodNumber(isoValue) {
+  const biz = formatBusinessDate(isoValue);
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(biz)) return null;
+  return Number(biz.slice(5, 7));
+}
+
+export function getPastelMappingConfig(db) {
+  const custom = db.company_profile?.pastel_mapping || {};
+  return {
+    tax_codes: { ...DEFAULT_PASTEL_CODE_MAPPING.tax_codes, ...(custom.tax_codes || {}) },
+    tax_rates: { ...DEFAULT_PASTEL_CODE_MAPPING.tax_rates, ...(custom.tax_rates || {}) },
+    gl_accounts: { ...DEFAULT_PASTEL_CODE_MAPPING.gl_accounts, ...(custom.gl_accounts || {}) },
+    customer_codes: { ...(custom.customer_codes || {}) },
+    default_cost_center: cleanText(custom.default_cost_center || DEFAULT_PASTEL_CODE_MAPPING.default_cost_center)
+  };
+}
+
+export function updatePastelMappingConfig(db, store, actor, payload) {
+  const current = getPastelMappingConfig(db);
+  if (payload?.customer_codes && typeof payload.customer_codes === "object") {
+    for (const [clientId, accountCode] of Object.entries(payload.customer_codes)) {
+      const client = (db.clients || []).find((c) => c.id === clientId);
+      if (!client) throw fail(404, "CLIENT_NOT_FOUND", `Client '${clientId}' not found for Pastel code mapping.`);
+      const trimmed = cleanText(accountCode).toUpperCase();
+      if (!/^[A-Z0-9_-]{3,16}$/.test(trimmed)) {
+        throw fail(400, "PASTEL_CUSTOMER_CODE_INVALID", `Customer code '${accountCode}' must be 3-16 uppercase alphanumeric/dash characters.`);
+      }
+      current.customer_codes[clientId] = trimmed;
+      client.pastel_account_code = trimmed;
+    }
+  }
+  if (payload?.gl_accounts && typeof payload.gl_accounts === "object") {
+    for (const [key, glCode] of Object.entries(payload.gl_accounts)) {
+      const trimmed = cleanText(glCode);
+      if (!trimmed) throw fail(400, "PASTEL_GL_CODE_INVALID", `GL mapping for '${key}' cannot be empty.`);
+      current.gl_accounts[cleanText(key)] = trimmed;
+    }
+  }
+  if (payload?.tax_codes && typeof payload.tax_codes === "object") {
+    for (const [status, taxCode] of Object.entries(payload.tax_codes)) {
+      current.tax_codes[cleanText(status)] = cleanText(taxCode);
+    }
+  }
+
+  db.company_profile ||= {};
+  const before = JSON.parse(JSON.stringify(db.company_profile.pastel_mapping || null));
+  db.company_profile.pastel_mapping = current;
+  store.audit(db, actor, "company_profile", "pastel_mapping", "PASTEL_MAPPING_UPDATED", before, current);
+  return JSON.parse(JSON.stringify(current));
+}
+
+function resolveClientCustomerCode(db, clientId, mapping) {
+  const client = (db.clients || []).find((c) => c.id === clientId);
+  const code = cleanText(client?.pastel_account_code || mapping.customer_codes?.[clientId] || "");
+  return { client, code };
+}
+
+function collectUnifiedIssuedInvoices(db) {
+  const out = [];
+  for (const inv of db.invoices || []) {
+    if (String(inv.status || "").toLowerCase() === "voided" || String(inv.status || "").toLowerCase() === "draft") continue;
+    const po = (db.purchase_orders || []).find((item) => item.id === inv.purchase_order_id);
+    const dispatch = (db.dispatch_cards || []).find((item) => item.id === inv.dispatch_card_id);
+    const quote = (db.quotes || []).find((item) => item.id === (po?.quotation_id || dispatch?.quotation_id));
+    const lines = (db.invoice_lines || []).filter((item) => item.invoice_id === inv.id);
+    out.push({
+      invoice_source: "legacy",
+      invoice_id: inv.id,
+      invoice_number: inv.invoice_number || inv.id,
+      date_iso: inv.generated_at || inv.created_at || "",
+      client_id: quote?.client_id || inv.client_id || null,
+      po_reference: po?.po_reference || "",
+      quote,
+      raw_invoice: inv,
+      lines
+    });
+  }
+
+  for (const v5Inv of db.v5_invoices || []) {
+    if (String(v5Inv.status || "").toLowerCase() !== "issued") continue;
+    const po = (db.purchase_orders || []).find((item) => item.id === v5Inv.purchase_order_id);
+    const dispatch = (db.dispatch_cards || []).find((item) => item.id === v5Inv.dispatch_card_id);
+    const quote = (db.quotes || []).find((item) => item.id === (po?.quotation_id || dispatch?.quotation_id));
+    const lines = (db.v5_invoice_lines || []).filter((item) => item.invoice_id === v5Inv.id);
+    out.push({
+      invoice_source: "v5",
+      invoice_id: v5Inv.id,
+      invoice_number: v5Inv.invoice_number || v5Inv.id,
+      date_iso: v5Inv.issued_at || "",
+      client_id: quote?.client_id || null,
+      po_reference: po?.po_reference || "",
+      quote,
+      raw_invoice: v5Inv,
+      lines
+    });
+  }
+  return out;
+}
+
+function activeBatchLockForInvoice(db, invoiceId) {
+  const batchesById = new Map((db.pastel_export_batches || []).map((b) => [b.id, b]));
+  for (const line of db.pastel_export_lines || []) {
+    if (line.invoice_id !== invoiceId) continue;
+    const batch = batchesById.get(line.batch_id);
+    if (!batch) continue;
+    if (batch.status !== "failed" && batch.status !== "cancelled") {
+      return { batch, line };
+    }
+  }
+  return null;
+}
+
+function buildNormalizedInvoiceLines(unified, db, mapping) {
+  const quote = unified.quote;
+  const taxStatus = cleanText(unified.raw_invoice.tax_status || quote?.tax_status || "unconfigured");
+  const taxCode = cleanText(mapping.tax_codes?.[taxStatus] || "00");
+  const taxRate = Number(mapping.tax_rates?.[taxCode] ?? 0);
+
+  if (unified.invoice_source === "v5") {
+    const invExclCents = Number(unified.raw_invoice.pre_tax_total_cents || 0);
+    const invTaxCents = Number(unified.raw_invoice.tax_total_cents || 0);
+    const invInclCents = Number(unified.raw_invoice.grand_total_cents || invExclCents + invTaxCents);
+
+    const detailLines = unified.lines.map((line) => {
+      const oracGlKey = line.pricing_basis === "material" ? "SALES-MATERIALS" : "SALES-SERVICE";
+      const pastelGl = cleanText(mapping.gl_accounts?.[oracGlKey] || "");
+      if (!pastelGl) {
+        throw fail(409, "PASTEL_GL_CODE_MISSING", `No approved Pastel GL account mapped for '${oracGlKey}'.`);
+      }
+      const exclCents = Number(line.pre_tax_total_cents || 0);
+      const lineTaxCents = Math.round(exclCents * taxRate);
+      const unitExclCents = Number(line.unit_price_cents || 0);
+      const unitInclCents = Math.round(unitExclCents * (1 + taxRate));
+      return {
+        source_line_id: line.id,
+        orac_gl_key: oracGlKey,
+        pastel_gl_code: pastelGl,
+        cost_center: mapping.default_cost_center,
+        tax_code: taxCode,
+        unit: line.pricing_basis === "material" ? "EACH" : "HRS",
+        quantity: Number(line.quantity || 1),
+        unit_excl_cents: unitExclCents,
+        unit_incl_cents: unitInclCents,
+        exclusive_cents: exclCents,
+        tax_cents: lineTaxCents,
+        inclusive_cents: exclCents + lineTaxCents,
+        description: cleanText(line.description || "Field service").slice(0, 40)
+      };
+    });
+
+    const sumExcl = detailLines.reduce((s, l) => s + l.exclusive_cents, 0);
+    const sumTax = detailLines.reduce((s, l) => s + l.tax_cents, 0);
+    if (sumExcl !== invExclCents || sumTax !== invTaxCents || sumExcl + sumTax !== invInclCents) {
+      throw fail(
+        409,
+        "PASTEL_ROUNDING_TIE_OUT_FAILED",
+        `V5 invoice ${unified.invoice_number} lines (${sumExcl}+${sumTax}) do not tie out to header totals (${invExclCents}+${invTaxCents}).`
+      );
+    }
+    return {
+      tax_code: taxCode,
+      exclusive_cents: invExclCents,
+      tax_cents: invTaxCents,
+      inclusive_cents: invInclCents,
+      details: detailLines
+    };
+  }
+
+  // Legacy invoice path
+  const rawTotalCents = toCents(unified.raw_invoice.total_amount ?? 0, `Invoice ${unified.invoice_number} total`);
+  const storedTaxCents = Number.isInteger(unified.raw_invoice.tax_total_cents)
+    ? unified.raw_invoice.tax_total_cents
+    : 0;
+  const rawExclCents = Number.isInteger(unified.raw_invoice.pre_tax_total_cents)
+    ? unified.raw_invoice.pre_tax_total_cents
+    : rawTotalCents - storedTaxCents;
+
+  const sourceLines = unified.lines.length > 0
+    ? unified.lines
+    : [{
+      id: `${unified.invoice_id}_summary`,
+      description: "Field service invoice",
+      quantity: Math.max(1, countedTimesheets(db, unified.raw_invoice.dispatch_card_id).reduce((s, t) => s + Number(t.hours_logged || 0), 0) || 1),
+      unit_price: fromCents(rawExclCents),
+      line_total: fromCents(rawExclCents),
+      gl_account_code: "SALES-SERVICE",
+      cost_center: mapping.default_cost_center
+    }];
+
+  const detailLines = sourceLines.map((line) => {
+    const oracGlKey = cleanText(line.gl_account_code || "SALES-SERVICE");
+    const pastelGl = cleanText(mapping.gl_accounts?.[oracGlKey] || "");
+    if (!pastelGl) {
+      throw fail(409, "PASTEL_GL_CODE_MISSING", `No approved Pastel GL account mapped for '${oracGlKey}'.`);
+    }
+    const lineExclCents = toCents(line.line_total ?? line.amount ?? 0, `Line ${line.id}`);
+    const qty = Number(line.quantity || 1);
+    const unitExclCents = qty > 0 ? Math.round(lineExclCents / qty) : lineExclCents;
+    const lineTaxCents = taxRate > 0 && storedTaxCents > 0 ? Math.round(lineExclCents * taxRate) : 0;
+    const unitInclCents = Math.round(unitExclCents * (1 + (storedTaxCents > 0 ? taxRate : 0)));
+    return {
+      source_line_id: line.id,
+      orac_gl_key: oracGlKey,
+      pastel_gl_code: pastelGl,
+      cost_center: cleanText(line.cost_center || mapping.default_cost_center),
+      tax_code: storedTaxCents > 0 ? taxCode : "00",
+      unit: oracGlKey === "SALES-MATERIALS" ? "EACH" : "HRS",
+      quantity: qty,
+      unit_excl_cents: unitExclCents,
+      unit_incl_cents: unitInclCents,
+      exclusive_cents: lineExclCents,
+      tax_cents: lineTaxCents,
+      inclusive_cents: lineExclCents + lineTaxCents,
+      description: cleanText(line.description || "Field service").slice(0, 40)
+    };
+  });
+
+  const sumExcl = detailLines.reduce((s, l) => s + l.exclusive_cents, 0);
+  const sumTax = detailLines.reduce((s, l) => s + l.tax_cents, 0);
+  if (sumExcl !== rawExclCents || sumExcl + sumTax !== rawTotalCents) {
+    throw fail(
+      409,
+      "PASTEL_ROUNDING_TIE_OUT_FAILED",
+      `Invoice ${unified.invoice_number} lines (${sumExcl}+${sumTax}) do not tie out to header total (${rawTotalCents}).`
+    );
+  }
+
+  return {
+    tax_code: storedTaxCents > 0 ? taxCode : "00",
+    exclusive_cents: rawExclCents,
+    tax_cents: sumTax,
+    inclusive_cents: rawTotalCents,
+    details: detailLines
+  };
+}
+
+export function listPastelBatchesOverview(db) {
+  const mapping = getPastelMappingConfig(db);
+  const allIssued = collectUnifiedIssuedInvoices(db);
+
+  const readiness = allIssued.map((inv) => {
+    const lock = activeBatchLockForInvoice(db, inv.invoice_id);
+    const { client, code } = resolveClientCustomerCode(db, inv.client_id, mapping);
+    const sageDate = sageDateDDMMYYYY(inv.date_iso);
+    const blockers = [];
+    if (lock) {
+      blockers.push({
+        code: "PASTEL_DUPLICATE_INVOICE_BLOCKED",
+        message: `Already included in batch ${lock.batch.orac_reference} (${lock.batch.status}).`,
+        batch_id: lock.batch.id,
+        orac_reference: lock.batch.orac_reference,
+        pastel_document_number: lock.batch.pastel_document_number || null
+      });
+    }
+    if (!code) {
+      blockers.push({
+        code: "PASTEL_CUSTOMER_CODE_MISSING",
+        message: `Client '${client?.name || inv.client_id || "Unknown"}' has no approved Pastel customer code.`
+      });
+    }
+    if (!sageDate) {
+      blockers.push({
+        code: "PASTEL_DATE_INVALID",
+        message: `Invoice ${inv.invoice_number} has an invalid or missing date.`
+      });
+    }
+
+    let exclusiveCents = 0;
+    let taxCents = 0;
+    let inclusiveCents = 0;
+    try {
+      const built = buildNormalizedInvoiceLines(inv, db, mapping);
+      exclusiveCents = built.exclusive_cents;
+      taxCents = built.tax_cents;
+      inclusiveCents = built.inclusive_cents;
+    } catch (err) {
+      blockers.push({ code: err.code || "PASTEL_VALIDATION_ERROR", message: err.message });
+    }
+
+    return {
+      invoice_id: inv.invoice_id,
+      invoice_number: inv.invoice_number,
+      invoice_source: inv.invoice_source,
+      client_id: inv.client_id,
+      client_name: client?.name || "Unknown client",
+      customer_account_code: code || null,
+      po_reference: inv.po_reference,
+      sage_date: sageDate || null,
+      exclusive_cents: exclusiveCents,
+      tax_cents: taxCents,
+      inclusive_cents: inclusiveCents,
+      exclusive_amount: fromCents(exclusiveCents),
+      tax_amount: fromCents(taxCents),
+      inclusive_amount: fromCents(inclusiveCents),
+      already_batched: Boolean(lock),
+      existing_batch_reference: lock?.batch?.orac_reference || null,
+      existing_pastel_document_number: lock?.batch?.pastel_document_number || null,
+      eligible_for_batch: blockers.length === 0,
+      blockers
+    };
+  });
+
+  const batches = (db.pastel_export_batches || [])
+    .slice()
+    .sort((a, b) => String(b.created_at || "").localeCompare(String(a.created_at || "")))
+    .map(({ positional_csv, ...summary }) => ({
+      ...summary,
+      lines: (db.pastel_export_lines || []).filter((l) => l.batch_id === summary.id)
+    }));
+
+  const hasReconciledRehearsal = (db.pastel_export_batches || []).some(
+    (b) => b.mode === "test_company_rehearsal" && b.status === "reconciled" && Boolean(b.pastel_document_number)
+  );
+
+  return {
+    rehearsal_reconciled: hasReconciledRehearsal,
+    live_posting_eligible: hasReconciledRehearsal,
+    mapping,
+    eligible_invoices: readiness,
+    batches
+  };
+}
+
+export function createPastelExportBatch(db, store, actor, payload) {
+  const mode = cleanText(payload?.mode || "test_company_rehearsal");
+  if (!PASTEL_BATCH_MODES.includes(mode)) {
+    throw fail(400, "PASTEL_BATCH_MODE_INVALID", `mode must be one of: ${PASTEL_BATCH_MODES.join(", ")}.`);
+  }
+
+  const hasReconciledRehearsal = (db.pastel_export_batches || []).some(
+    (b) => b.mode === "test_company_rehearsal" && b.status === "reconciled" && Boolean(b.pastel_document_number)
+  );
+  if (mode === "production_staged" && !hasReconciledRehearsal) {
+    throw fail(
+      409,
+      "PASTEL_REHEARSAL_RECONCILIATION_REQUIRED",
+      "Finance must export and reconcile at least one fictional batch in a Pastel test company (including Pastel document number tie-out) before staging live batches."
+    );
+  }
+
+  const idempotencyKey = payload?.idempotency_key ? cleanText(payload.idempotency_key) : null;
+  if (idempotencyKey) {
+    const existingBatch = (db.pastel_export_batches || []).find((b) => b.idempotency_key === idempotencyKey);
+    if (existingBatch) {
+      return { idempotent_replay: true, batch: JSON.parse(JSON.stringify(existingBatch)) };
+    }
+  }
+
+  const requestedIds = Array.isArray(payload?.invoice_ids) ? [...new Set(payload.invoice_ids.map((id) => cleanText(id)).filter(Boolean))] : [];
+  if (requestedIds.length === 0) {
+    throw fail(400, "PASTEL_INVOICE_IDS_REQUIRED", "Select at least one issued invoice to include in the Pastel batch.");
+  }
+
+  const periodOverride = payload?.period !== undefined && payload?.period !== null ? Number(payload.period) : null;
+  if (periodOverride !== null && (!Number.isInteger(periodOverride) || periodOverride < 1 || periodOverride > 13)) {
+    throw fail(400, "PASTEL_PERIOD_INVALID", "Sage accounting period must be an integer between 1 and 13.");
+  }
+
+  const mapping = getPastelMappingConfig(db);
+  const allIssued = collectUnifiedIssuedInvoices(db);
+  const byId = new Map(allIssued.map((item) => [item.invoice_id, item]));
+
+  const resolvedInvoices = [];
+  for (const invId of requestedIds) {
+    const unified = byId.get(invId);
+    if (!unified) {
+      throw fail(404, "INVOICE_NOT_ELIGIBLE_OR_NOT_FOUND", `Issued invoice '${invId}' not found or voided/draft.`);
+    }
+    const existingLock = activeBatchLockForInvoice(db, invId);
+    if (existingLock) {
+      throw fail(
+        409,
+        "PASTEL_DUPLICATE_INVOICE_BLOCKED",
+        `Invoice ${unified.invoice_number} is already locked in batch ${existingLock.batch.orac_reference} (status: ${existingLock.batch.status}). Duplicate export is blocked.`,
+        {
+          invoice_id: invId,
+          existing_batch_id: existingLock.batch.id,
+          existing_orac_reference: existingLock.batch.orac_reference,
+          existing_pastel_document_number: existingLock.batch.pastel_document_number || null
+        }
+      );
+    }
+    const { client, code } = resolveClientCustomerCode(db, unified.client_id, mapping);
+    if (!code) {
+      throw fail(
+        409,
+        "PASTEL_CUSTOMER_CODE_MISSING",
+        `Client '${client?.name || unified.client_id || "Unknown"}' lacks an approved Pastel customer account code.`,
+        { client_id: unified.client_id, invoice_id: invId }
+      );
+    }
+    const sageDate = sageDateDDMMYYYY(unified.date_iso);
+    const period = periodOverride ?? sagePeriodNumber(unified.date_iso);
+    if (!sageDate || !period) {
+      throw fail(409, "PASTEL_DATE_INVALID", `Invoice ${unified.invoice_number} has an invalid date for Pastel batch export.`);
+    }
+    const built = buildNormalizedInvoiceLines(unified, db, mapping);
+    resolvedInvoices.push({ unified, customer_account_code: code, client_name: client?.name || "", sage_date: sageDate, period, built });
+  }
+
+  const nextSeq = (db.pastel_export_batches || []).length + 1;
+  const year = new Intl.DateTimeFormat("en", { timeZone: "Africa/Harare", year: "numeric" }).format(new Date());
+  const oracReference = `ORAC-PB-${year}-${String(nextSeq).padStart(4, "0")}`;
+  const batchId = store.id("pbat");
+  const now = new Date().toISOString();
+
+  const positionalRows = [];
+  const lineRecords = [];
+  let exclusiveTotalCents = 0;
+  let taxTotalCents = 0;
+  let inclusiveTotalCents = 0;
+  let detailCount = 0;
+
+  for (const item of resolvedInvoices) {
+    const headerEntryRef = item.unified.invoice_number;
+    positionalRows.push([
+      "Header",
+      headerEntryRef,
+      " ",
+      " ",
+      item.customer_account_code,
+      item.period,
+      item.sage_date,
+      item.unified.po_reference || "",
+      "N",
+      0,
+      item.built.details[0]?.cost_center || mapping.default_cost_center,
+      `ORAC Ref:${oracReference}`,
+      `ORAC Inv:${item.unified.invoice_number}`,
+      "",
+      "",
+      "",
+      "",
+      "",
+      "USD",
+      1
+    ]);
+
+    exclusiveTotalCents += item.built.exclusive_cents;
+    taxTotalCents += item.built.tax_cents;
+    inclusiveTotalCents += item.built.inclusive_cents;
+
+    for (const det of item.built.details) {
+      detailCount += 1;
+      positionalRows.push([
+        "Detail",
+        "0.00",
+        Number(det.quantity).toFixed(2),
+        fromCents(det.unit_excl_cents).toFixed(2),
+        fromCents(det.unit_incl_cents).toFixed(2),
+        det.unit,
+        det.tax_code,
+        "0",
+        "0",
+        det.pastel_gl_code,
+        det.description,
+        "4",
+        det.cost_center,
+        fromCents(det.exclusive_cents).toFixed(2),
+        fromCents(det.tax_cents).toFixed(2)
+      ]);
+    }
+
+    lineRecords.push({
+      id: store.id("pbl"),
+      batch_id: batchId,
+      orac_reference: oracReference,
+      invoice_id: item.unified.invoice_id,
+      invoice_number: item.unified.invoice_number,
+      invoice_source: item.unified.invoice_source,
+      client_id: item.unified.client_id,
+      client_name: item.client_name,
+      customer_account_code: item.customer_account_code,
+      sage_date: item.sage_date,
+      period: item.period,
+      po_reference: item.unified.po_reference,
+      tax_code: item.built.tax_code,
+      detail_count: item.built.details.length,
+      exclusive_cents: item.built.exclusive_cents,
+      tax_cents: item.built.tax_cents,
+      inclusive_cents: item.built.inclusive_cents,
+      pastel_document_number: null,
+      status: "exported_awaiting_reconciliation"
+    });
+  }
+
+  const positionalCsv = positionalRows.map((row) => row.map(csvEscape).join(",")).join("\n");
+  const sha256 = hashCsv(positionalCsv);
+
+  const batch = {
+    id: batchId,
+    orac_reference: oracReference,
+    mode,
+    environment_designation: mode === "test_company_rehearsal"
+      ? "PASTEL_TEST_COMPANY_REHEARSAL"
+      : "STAGED_PRODUCTION_AWAITING_RECONCILIATION",
+    status: "exported_awaiting_reconciliation",
+    posted: false,
+    accounting_posted: false,
+    pastel_document_number: null,
+    reconciled_by: null,
+    reconciled_at: null,
+    reconciliation_notes: "",
+    failure_reason: null,
+    idempotency_key: idempotencyKey,
+    invoice_ids: resolvedInvoices.map((r) => r.unified.invoice_id),
+    control_totals: {
+      invoice_count: resolvedInvoices.length,
+      header_count: resolvedInvoices.length,
+      detail_count: detailCount,
+      exclusive_total_cents: exclusiveTotalCents,
+      tax_total_cents: taxTotalCents,
+      inclusive_total_cents: inclusiveTotalCents,
+      exclusive_total: fromCents(exclusiveTotalCents),
+      tax_total: fromCents(taxTotalCents),
+      inclusive_total: fromCents(inclusiveTotalCents)
+    },
+    positional_csv: positionalCsv,
+    sha256,
+    notes: cleanText(payload?.notes),
+    created_by: actor.id,
+    created_at: now
+  };
+
+  (db.pastel_export_batches ||= []).push(batch);
+  (db.pastel_export_lines ||= []).push(...lineRecords);
+  store.audit(db, actor, "pastel_export_batch", batch.id, "PASTEL_POSITIONAL_BATCH_EXPORTED", null, {
+    id: batch.id,
+    orac_reference: batch.orac_reference,
+    mode: batch.mode,
+    status: batch.status,
+    posted: false,
+    accounting_posted: false,
+    control_totals: batch.control_totals,
+    sha256: batch.sha256
+  });
+
+  return { idempotent_replay: false, batch: JSON.parse(JSON.stringify(batch)), lines: lineRecords };
+}
+
+export function reconcilePastelExportBatch(db, store, actor, batchId, payload) {
+  const batch = (db.pastel_export_batches || []).find((b) => b.id === batchId);
+  if (!batch) throw fail(404, "PASTEL_BATCH_NOT_FOUND", "Pastel export batch not found.");
+  if (batch.status !== "exported_awaiting_reconciliation") {
+    throw fail(409, "PASTEL_BATCH_NOT_RECONCILABLE", `Batch ${batch.orac_reference} is already '${batch.status}'.`);
+  }
+
+  const outcome = cleanText(payload?.outcome);
+  if (!["reconciled", "failed"].includes(outcome)) {
+    throw fail(400, "PASTEL_RECONCILE_OUTCOME_INVALID", "outcome must be 'reconciled' or 'failed'.");
+  }
+
+  const before = JSON.parse(JSON.stringify({ ...batch, positional_csv: "[omitted]" }));
+  const now = new Date().toISOString();
+  const batchLines = (db.pastel_export_lines || []).filter((l) => l.batch_id === batch.id);
+
+  if (outcome === "failed") {
+    const reason = cleanText(payload?.failure_reason || payload?.notes);
+    if (!reason) throw fail(400, "PASTEL_FAILURE_REASON_REQUIRED", "failure_reason is required when recording a failed Pastel import.");
+    batch.status = "failed";
+    batch.posted = false;
+    batch.accounting_posted = false;
+    batch.pastel_document_number = null;
+    batch.failure_reason = reason;
+    batch.reconciled_by = actor.id;
+    batch.reconciled_at = now;
+    for (const line of batchLines) {
+      line.status = "failed_unposted";
+      line.pastel_document_number = null;
+    }
+    store.audit(db, actor, "pastel_export_batch", batch.id, "PASTEL_BATCH_IMPORT_FAILED", before, {
+      id: batch.id, orac_reference: batch.orac_reference, status: batch.status, posted: false, failure_reason: reason
+    });
+    return JSON.parse(JSON.stringify(batch));
+  }
+
+  // Reconciled outcome: require Pastel document number and exact cent tie-out.
+  const pastelDocNum = cleanText(payload?.pastel_document_number);
+  if (!pastelDocNum) {
+    throw fail(400, "PASTEL_DOCUMENT_NUMBER_REQUIRED", "Record the assigned pastel_document_number from Pastel before reconciling.");
+  }
+  const docCollision = (db.pastel_export_batches || []).find(
+    (other) => other.id !== batch.id && other.status === "reconciled" && other.pastel_document_number === pastelDocNum
+  );
+  if (docCollision) {
+    throw fail(
+      409,
+      "PASTEL_DOCUMENT_NUMBER_DUPLICATE",
+      `Pastel document number '${pastelDocNum}' is already recorded on batch ${docCollision.orac_reference}.`
+    );
+  }
+
+  let confirmedExclCents;
+  let confirmedTaxCents;
+  let confirmedInclCents;
+  try {
+    confirmedExclCents = Number.isInteger(payload?.confirmed_exclusive_total_cents)
+      ? payload.confirmed_exclusive_total_cents
+      : toCents(payload?.confirmed_exclusive_total, "confirmed_exclusive_total");
+    confirmedTaxCents = Number.isInteger(payload?.confirmed_tax_total_cents)
+      ? payload.confirmed_tax_total_cents
+      : toCents(payload?.confirmed_tax_total ?? 0, "confirmed_tax_total");
+    confirmedInclCents = Number.isInteger(payload?.confirmed_inclusive_total_cents)
+      ? payload.confirmed_inclusive_total_cents
+      : toCents(payload?.confirmed_inclusive_total, "confirmed_inclusive_total");
+  } catch (err) {
+    throw fail(400, "PASTEL_CONTROL_TOTAL_INVALID", err.message);
+  }
+
+  if (
+    confirmedExclCents !== batch.control_totals.exclusive_total_cents ||
+    confirmedTaxCents !== batch.control_totals.tax_total_cents ||
+    confirmedInclCents !== batch.control_totals.inclusive_total_cents
+  ) {
+    throw fail(
+      409,
+      "PASTEL_CONTROL_TOTAL_MISMATCH",
+      `Pastel confirmed totals (${fromCents(confirmedExclCents)} + ${fromCents(confirmedTaxCents)} = ${fromCents(confirmedInclCents)}) do not match ORAC batch control totals (${batch.control_totals.exclusive_total} + ${batch.control_totals.tax_total} = ${batch.control_totals.inclusive_total}).`
+    );
+  }
+
+  batch.status = "reconciled";
+  batch.pastel_document_number = pastelDocNum;
+  batch.reconciled_by = actor.id;
+  batch.reconciled_at = now;
+  batch.reconciliation_notes = cleanText(payload?.notes);
+  batch.codes_verified = payload?.codes_verified !== false;
+  batch.tax_verified = payload?.tax_verified !== false;
+  batch.rounding_verified = payload?.rounding_verified !== false;
+  // Test-company rehearsal remains non-posting to live books while marking rehearsal reconciled!
+  batch.posted = batch.mode === "production_staged";
+  batch.accounting_posted = batch.mode === "production_staged";
+  batch.rehearsal_passed = batch.mode === "test_company_rehearsal" || Boolean(batch.rehearsal_passed);
+
+  for (const line of batchLines) {
+    line.status = "reconciled";
+    line.pastel_document_number = payload?.line_document_numbers?.[line.invoice_id] || pastelDocNum;
+  }
+
+  store.audit(db, actor, "pastel_export_batch", batch.id, "PASTEL_BATCH_RECONCILED", before, {
+    id: batch.id,
+    orac_reference: batch.orac_reference,
+    pastel_document_number: batch.pastel_document_number,
+    status: batch.status,
+    posted: batch.posted,
+    accounting_posted: batch.accounting_posted,
+    control_totals: batch.control_totals
+  });
+
+  return JSON.parse(JSON.stringify(batch));
+}

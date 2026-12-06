@@ -88,6 +88,13 @@ export const permissions = {
   // Invoice Ready report. This does not grant invoice creation.
   viewInvoiceReadiness: [roles.ADMIN, roles.MANAGEMENT, roles.FINANCE, roles.SALES],
   exportPastel: [roles.ADMIN, roles.FINANCE],
+  manageCustomerDeliveries: [roles.ADMIN, roles.OPERATIONS],
+  verifyCustomerDelivery: [roles.ADMIN, roles.OPERATIONS, roles.CLIENT_VIEWER],
+  viewCustomerDeliveries: [roles.ADMIN, roles.MANAGEMENT, roles.FINANCE, roles.OPERATIONS, roles.SALES, roles.SUPERVISOR, roles.CLIENT_VIEWER],
+  manageRateBooks: [roles.ADMIN, roles.FINANCE],
+  viewCommercialRateBooks: [roles.ADMIN, roles.MANAGEMENT, roles.FINANCE, roles.SALES],
+  viewInternalCostBooks: [roles.ADMIN, roles.MANAGEMENT, roles.FINANCE],
+  reconcilePastelBatches: [roles.ADMIN, roles.FINANCE],
   // Technician payroll summary: certified hours only (no rates or amounts). Export to
   // Pastel stays behind exportPastel (Admin, Finance); Management is read-only.
   viewTechnicianPayroll: [roles.ADMIN, roles.MANAGEMENT, roles.FINANCE],

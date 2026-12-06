@@ -3,8 +3,9 @@ import { toPublicUser } from "../accountTokens.js";
 import { CLIENT_VISIBLE_QUOTE_STATUSES } from "./coreController.js";
 import { fromCents, PROVISIONAL_VAT_NOTICE, TAX_STATUSES } from "../quoteCalculation.js";
 import { isEligibleForDb } from "../timesheetEligibility.js";
-import { generateControlledPdf, humanizeTimestamp, formatCurrency } from "../pdfGenerator.js";
+import { generateControlledPdf, humanizeTimestamp, formatCurrency, formatMoneyCurrency } from "../pdfGenerator.js";
 import { shapeDocumentForClient } from "../clientAllowlist.js";
+import { findWorksheetRegisterCoverageSummary } from "../wave2Documents.js";
 
 function getActor(req) {
   return req.user?.id ? req.db.users.find((u) => u.id === req.user.id) : null;
@@ -150,7 +151,22 @@ function findQuoteDoc(db, id) {
   const client = db.clients.find((c) => c.id === quote.client_id);
   const lines = db.quote_lines.filter((l) => l.quotation_id === quote.id);
   const equipment = db.equipment_tags.find((e) => e.id === quote.equipment_tag_id);
-  return { quote, client, lines, equipment, hierarchy: hierarchyForEquipment(db, equipment), company_profile: db.company_profile };
+  const preparedBy = findUser(db, quote.sales_owner_id || quote.created_by);
+  const approvedBy = findUser(db, quote.approved_by || quote.commercial_approved_by);
+  const lead = quote.source_lead_id ? (db.leads || []).find((l) => l.id === quote.source_lead_id) : null;
+  const sr = quote.service_request_id ? (db.service_requests || []).find((s) => s.id === quote.service_request_id) : null;
+  const requestRef = lead?.reference || lead?.lead_number || sr?.reference || sr?.request_number || quote.source_lead_id || quote.service_request_id || null;
+  return {
+    quote,
+    client,
+    lines,
+    equipment,
+    hierarchy: hierarchyForEquipment(db, equipment),
+    prepared_by_user: preparedBy,
+    approved_by_user: approvedBy,
+    request_reference: requestRef,
+    company_profile: db.company_profile
+  };
 }
 
 function findDispatchDoc(db, id) {
@@ -161,6 +177,17 @@ function findDispatchDoc(db, id) {
   const equipment = db.equipment_tags.find((e) => e.id === job.equipment_tag_id);
   const po = db.purchase_orders.find((p) => p.quotation_id === job.quotation_id);
   const worksheets = db.field_worksheets.filter((worksheet) => worksheet.dispatch_card_id === job.id);
+  const crewIds = [...new Set([
+    ...(Array.isArray(job.assigned_technician_ids) ? job.assigned_technician_ids : []),
+    ...(job.assigned_technician_id ? [job.assigned_technician_id] : [])
+  ])];
+  const assignedCrew = crewIds
+    .map((uid) => findUser(db, uid))
+    .filter(Boolean)
+    .map((u) => ({ id: u.id, name: u.name || u.email || u.id, trade: u.trade || "General" }));
+  const ppeCount = (db.pre_dispatch_ppe_checklists || []).filter((p) => p.dispatch_card_id === job.id).length;
+  const toolboxCount = (db.toolbox_talks || []).filter((t) => t.dispatch_card_id === job.id).length;
+  const jsaCount = (db.jsa_records || []).filter((j) => j.dispatch_card_id === job.id).length;
   return {
     job,
     quote,
@@ -168,6 +195,9 @@ function findDispatchDoc(db, id) {
     equipment,
     po,
     worksheets,
+    assigned_crew: assignedCrew,
+    safety_prerequisites: { ppe_count: ppeCount, toolbox_count: toolboxCount, jsa_count: jsaCount },
+    action_owner: findUser(db, job.created_by || job.assigned_supervisor_id),
     hierarchy: hierarchyForEquipment(db, equipment),
     supervisor: findUser(db, job.assigned_supervisor_id),
     company_profile: db.company_profile
@@ -179,17 +209,29 @@ function findWorksheetDoc(db, id) {
   if (!worksheet) return null;
   const job = db.dispatch_cards.find((d) => d.id === worksheet.dispatch_card_id);
   const quote = job ? db.quotes.find((q) => q.id === job.quotation_id) : null;
+  const po = job ? (db.purchase_orders || []).find((p) => p.id === job.purchase_order_id || (quote && p.quotation_id === quote.id)) : null;
   const client = quote ? db.clients.find((c) => c.id === quote.client_id) : null;
   const equipment = job ? db.equipment_tags.find((e) => e.id === job.equipment_tag_id) : null;
+  const materialUsage = job
+    ? (db.material_usage || [])
+        .filter((m) => m.dispatch_card_id === job.id)
+        .map((m) => ({ id: m.id, description: m.description || m.stock_item_id || "Material", quantity: m.quantity_used ?? 0, unit_of_measure: m.unit_of_measure || "each" }))
+    : [];
+  const v5PaperSig = (db.v5_paper_signatures || []).filter((s) => s.sheet_id === worksheet.id).slice(-1)[0] || null;
+  const registerCoverage = findWorksheetRegisterCoverageSummary(db, worksheet);
   return {
     worksheet,
     job,
     quote,
+    po,
     client,
     equipment,
     hierarchy: hierarchyForEquipment(db, equipment),
     technician: findUser(db, worksheet.technician_id),
     approved_by_user: findUser(db, worksheet.approved_by),
+    material_usage: materialUsage,
+    v5_paper_signature: v5PaperSig,
+    register_coverage: registerCoverage,
     company_profile: db.company_profile
   };
 }
@@ -199,10 +241,11 @@ function findInvoiceDoc(db, id) {
   if (!invoice) return null;
   const po = db.purchase_orders.find((p) => p.id === invoice.purchase_order_id);
   const job = db.dispatch_cards.find((d) => d.id === invoice.dispatch_card_id);
-  const quote = job ? db.quotes.find((q) => q.id === job.quotation_id) : null;
-  const client = quote ? db.clients.find((c) => c.id === quote.client_id) : null;
+  const quote = job ? db.quotes.find((q) => q.id === job.quotation_id) : (invoice.quotation_id ? db.quotes.find((q) => q.id === invoice.quotation_id) : null);
+  const client = quote ? db.clients.find((c) => c.id === quote.client_id) : (invoice.client_id ? db.clients.find((c) => c.id === invoice.client_id) : null);
   const equipment = job ? db.equipment_tags.find((e) => e.id === job.equipment_tag_id) : null;
   const lines = db.invoice_lines.filter((l) => l.invoice_id === invoice.id);
+  const effectiveLines = lines.length ? lines : (invoice.lines || []);
   const worksheets = job ? db.field_worksheets.filter((worksheet) => worksheet.dispatch_card_id === job.id && isEligibleForDb(db, worksheet)) : [];
   return {
     invoice,
@@ -211,7 +254,7 @@ function findInvoiceDoc(db, id) {
     quote,
     client,
     equipment,
-    lines,
+    lines: effectiveLines,
     worksheets,
     hierarchy: hierarchyForEquipment(db, equipment),
     generated_by_user: findUser(db, invoice.generated_by),
@@ -407,6 +450,9 @@ export const getQuotePdf = (req, res) => {
     });
   }
 
+  const cur = q.currency || "USD";
+  const quoteRevision = q.revision_number ?? q.version ?? 0;
+
   // Line item columns — 7-column controlled quotation layout
   const QUOTE_LINE_COLUMNS = [
     { label: "Type", weight: 1 },
@@ -414,8 +460,8 @@ export const getQuotePdf = (req, res) => {
     { label: "Description", weight: 3 },
     { label: "Qty", weight: 0.7, align: "right" },
     { label: "UoM", weight: 0.8 },
-    { label: "Rate (USD)", weight: 1.2, align: "right" },
-    { label: "Total (USD)", weight: 1.2, align: "right" }
+    { label: `Rate (${cur})`, weight: 1.2, align: "right" },
+    { label: `Total (${cur})`, weight: 1.2, align: "right" }
   ];
 
   // Emit a table per work package
@@ -494,7 +540,7 @@ export const getQuotePdf = (req, res) => {
     summaryItems.push({ label: "VAT", value: "Not configured", placeholder: true });
   }
 
-  summaryItems.push({ label: "Grand Total (USD)", value: formatCurrency(grandTotalCents / 100) });
+  summaryItems.push({ label: `Grand Total (${cur})`, value: formatCurrency(grandTotalCents / 100) });
 
   sections.push({
     type: "keyvalue",
@@ -521,7 +567,7 @@ export const getQuotePdf = (req, res) => {
   const validityDays = q.validity_days || 30;
   const termsText = [
     `This quotation is valid for ${validityDays} calendar days from the date of issue.`,
-    "All prices are quoted in United States Dollars (USD).",
+    `All prices are quoted in ${cur}.`,
     "Payment terms are as per the governing purchase order or contract.",
     "Scope changes after acceptance may result in a revised quotation.",
     "This quotation is subject to the standard terms and conditions of Orac Systems."
@@ -531,6 +577,15 @@ export const getQuotePdf = (req, res) => {
     type: "paragraph",
     heading: "Commercial Terms & Conditions",
     text: termsText
+  });
+
+  sections.push({
+    type: "keyvalue",
+    heading: "Approval Record",
+    items: [
+      { label: "Prepared By", ...nameOrPending(doc.prepared_by_user, "Not recorded") },
+      { label: "Approved By", value: doc.approved_by_user?.name ? `${doc.approved_by_user.name}${q.approved_at ? ` · ${humanizeTimestamp(q.approved_at)}` : ""}` : "Pending approval", placeholder: !doc.approved_by_user?.name }
+    ]
   });
 
   // --- Dual Signoff ---
@@ -551,11 +606,11 @@ export const getQuotePdf = (req, res) => {
 
   const headerMeta = [
     { label: "Prepared", ...(humanizeTimestamp(q.created_at) ? { value: humanizeTimestamp(q.created_at) } : { value: "Not recorded", placeholder: true }) },
-    { label: "Client", ...clientValue(doc.client) },
-    { label: "Equipment Tag", ...refValue(doc.equipment?.tag_code, "No tag") },
-    { label: "Validity", value: `${validityDays} days from issue` },
-    { label: "Currency", value: "USD" },
-    { label: "Tax Treatment", value: taxStatusLabel }
+    { label: "Client", value: doc.client?.name ? `${doc.client.name}${doc.client.account_code ? ` (${doc.client.account_code})` : ""}` : "Not recorded", placeholder: !doc.client?.name },
+    { label: "Revision / Req", value: `Rev ${quoteRevision}${doc.request_reference ? ` · ${doc.request_reference}` : ""}` },
+    { label: "Valid Until", value: humanizeTimestamp(q.valid_until) || `${validityDays} days from issue` },
+    { label: "Currency", value: cur },
+    { label: "Tax / Tag", value: `${taxStatusLabel}${doc.equipment?.tag_code ? ` · ${doc.equipment.tag_code}` : ""}` }
   ];
 
   const model = {
@@ -585,6 +640,15 @@ export const getJobCardPdf = (req, res) => {
     ? quoteLines.map((l) => `${l.description} (qty ${l.quantity})`).join("; ")
     : "";
 
+  const crewSummary = (doc.assigned_crew || []).length
+    ? doc.assigned_crew.map((m) => `${m.name} (${m.trade})`).join(", ")
+    : "Not assigned";
+  const safety = doc.safety_prerequisites || { ppe_count: 0, toolbox_count: 0, jsa_count: 0 };
+  const approvedWsCount = (doc.worksheets || []).filter((w) => isEligibleForDb(req.db, w)).length;
+  const quoteRevisionLabel = doc.quote
+    ? `${doc.quote.quote_number || doc.quote.id} (rev ${doc.quote.revision_number ?? doc.quote.version ?? 0})`
+    : "Not linked";
+
   const model = {
     documentType: "JOB_CARD",
     documentTypeLabel: "Job Card",
@@ -597,18 +661,36 @@ export const getJobCardPdf = (req, res) => {
     headerMeta: [
       { label: "Client", ...clientValue(doc.client) },
       { label: "Equipment Tag", ...refValue(doc.equipment?.tag_code, "No tag") },
+      { label: "Quote / Revision", value: quoteRevisionLabel, placeholder: !doc.quote },
+      { label: "Verified PO", ...refValue(doc.po?.po_reference, "Pending PO") },
+      { label: "Action Owner", ...nameOrPending(doc.action_owner) },
       { label: "Urgency", value: doc.job.started_before_po ? "URGENT" : "Normal" }
     ],
     sections: [
       {
         type: "keyvalue",
-        heading: "Dispatch Details",
+        heading: "Dispatch Details & Crew",
         items: [
           { label: "Location", ...hierarchyValue(doc.hierarchy) },
           { label: "Site Contact", ...refValue(doc.job.site_contact, "Not") },
           { label: "Supervisor", ...nameOrPending(doc.supervisor) },
-          { label: "PO Reference", ...refValue(doc.po?.po_reference, "Pending") },
-          { label: "Scheduled Start", value: humanizeTimestamp(doc.job.scheduled_start) || "Not recorded", placeholder: !doc.job.scheduled_start }
+          { label: "Assigned Crew", value: crewSummary, placeholder: !(doc.assigned_crew || []).length },
+          { label: "Scheduled Start", value: humanizeTimestamp(doc.job.scheduled_start) || "Not recorded", placeholder: !doc.job.scheduled_start },
+          { label: "Scheduled End", value: humanizeTimestamp(doc.job.scheduled_end) || "Not recorded", placeholder: !doc.job.scheduled_end }
+        ]
+      },
+      {
+        type: "table",
+        heading: "Safety Prerequisites & Completion Evidence",
+        columns: [
+          { label: "Control / Record", weight: 2.2 },
+          { label: "Status / Count", weight: 2.2 },
+          { label: "Owner", weight: 1.5 }
+        ],
+        rows: [
+          ["Pre-Dispatch PPE Checklist", safety.ppe_count ? `${safety.ppe_count} recorded` : "None recorded", doc.supervisor?.name || "Supervisor"],
+          ["Toolbox Talk / JSA", `${safety.toolbox_count} talks · ${safety.jsa_count} JSA`, doc.action_owner?.name || "Operations"],
+          ["Field Worksheets", `${(doc.worksheets || []).length} total (${approvedWsCount} Supervisor approved)`, crewSummary]
         ]
       },
       doc.job.started_before_po
@@ -635,15 +717,32 @@ export const getWorksheetPdf = (req, res) => {
     return res.status(409).json({ success: false, message: "Client completion document requires a supervisor-approved worksheet." });
   }
 
+  const actor = getActor(req);
   const worksheetReference = doc.worksheet.worksheet_reference || doc.worksheet.id;
   const activity = doc.worksheet.activity_description || doc.worksheet.activity;
   const hours = doc.worksheet.hours_logged ?? doc.worksheet.hours;
   const workDate = doc.worksheet.date_logged || doc.worksheet.work_date;
   const jobReference = doc.job?.dispatch_number || doc.job?.id;
+  const poReference = doc.po?.po_reference || null;
+  const hb = doc.worksheet.hours_breakdown || {};
+  const normalH = hb.normal ?? hours ?? 0;
+  const ot15H = hb.ot_15 ?? 0;
+  const ot20H = hb.ot_20 ?? 0;
+  const regCov = doc.register_coverage;
+
+  const historyRows = [
+    ["Technician", doc.technician?.name || "Recorded worker", doc.worksheet.submitted_at ? `Submitted (${humanizeTimestamp(doc.worksheet.submitted_at)})` : "Submitted"],
+    doc.worksheet.client_acknowledgement
+      ? ["Client Representative", doc.worksheet.client_acknowledgement.signer_name || "Client", `Acknowledged (${humanizeTimestamp(doc.worksheet.client_acknowledgement.acknowledged_at) || "Recorded"})`]
+      : (doc.v5_paper_signature
+        ? ["Client Supervisor (Paper)", doc.v5_paper_signature.client_supervisor_contact?.name || "Named contact", `Paper attested (${doc.v5_paper_signature.evidence_reference || "Recorded"})`]
+        : ["Client Representative", "Pending acknowledgement", "Pending"]),
+    ["ORAC Supervisor", doc.approved_by_user?.name || "Pending", doc.worksheet.status || "Pending"]
+  ];
 
   const model = {
     documentType: "FIELD_WORKSHEET",
-    documentTypeLabel: "Field Worksheet",
+    documentTypeLabel: "Field Worksheet & Timesheet",
     documentNumber: worksheetReference,
     status: doc.worksheet.status || "Unknown",
     company: companyFromProfile(doc.company_profile),
@@ -652,27 +751,47 @@ export const getWorksheetPdf = (req, res) => {
     controlledNote: CONTROLLED_NOTE,
     headerMeta: [
       { label: "Client", ...clientValue(doc.client) },
-      { label: "Job Card Ref", ...refValue(jobReference, "Not") },
-      { label: "Date", value: humanizeTimestamp(workDate) || "Not recorded", placeholder: !workDate }
+      { label: "Job / PO Ref", value: `${jobReference || "Unlinked"} · ${poReference || "Pending PO"}` },
+      { label: "Work Date", value: humanizeTimestamp(workDate) || "Not recorded", placeholder: !workDate },
+      { label: "Register Coverage", value: regCov ? (regCov.register_reference || regCov.register_id) : "Not covered", placeholder: !regCov }
     ],
     sections: [
       {
         type: "keyvalue",
         heading: "Worksheet Details",
         items: [
-          { label: "Technician", ...nameOrPending(doc.technician) },
+          { label: "Technician / Trade", value: doc.technician?.name ? `${doc.technician.name}${doc.technician.trade ? ` (${doc.technician.trade})` : ""}` : "Pending", placeholder: !doc.technician?.name },
           { label: "Hours Logged", value: hours !== undefined && hours !== null ? String(hours) : "Not recorded", placeholder: hours === undefined || hours === null },
           { label: "Approved By", ...nameOrPending(doc.approved_by_user) },
           { label: "Location", ...hierarchyValue(doc.hierarchy) }
         ]
       },
+      {
+        type: "table",
+        heading: "Time Breakdown",
+        columns: [
+          { label: "Work Scope", weight: 3.0 },
+          { label: "Regular h", weight: 1.0, align: "right" },
+          { label: "OT 1.5 h", weight: 1.0, align: "right" },
+          { label: "OT 2.0 h", weight: 1.0, align: "right" },
+          { label: "Total h", weight: 1.0, align: "right" }
+        ],
+        rows: [[activity || "Not recorded", String(normalH), String(ot15H), String(ot20H), String(hours ?? normalH)]]
+      },
+      (doc.material_usage || []).length > 0 ? {
+        type: "table",
+        heading: "Materials / Equipment Usage",
+        columns: [
+          { label: "Item / Description", weight: 3.4 },
+          { label: "Quantity", weight: 1.0, align: "right" },
+          { label: "Unit", weight: 1.0 }
+        ],
+        rows: doc.material_usage.map((m) => [m.description, String(m.quantity), m.unit_of_measure])
+      } : null,
       { type: "paragraph", heading: "Work Completed", text: activity, placeholder: !activity },
-      doc.worksheet.supervisor_comment
+      doc.worksheet.supervisor_comment && actor?.role !== roles.CLIENT_VIEWER
         ? { type: "paragraph", heading: "Supervisor Comment", text: doc.worksheet.supervisor_comment }
         : null,
-      // Digital client acknowledgement recorded by the system (authenticated
-      // Client Viewer, typed name and role, timestamp, evidence reference). It is
-      // printed as evidence and never replaces the ink signature boxes below.
       doc.worksheet.client_acknowledgement
         ? {
             type: "keyvalue",
@@ -685,6 +804,16 @@ export const getWorksheetPdf = (req, res) => {
             ]
           }
         : null,
+      {
+        type: "table",
+        heading: "Approval & Sign-Off History",
+        columns: [
+          { label: "Role", weight: 1.8 },
+          { label: "Name / Contact", weight: 2.2 },
+          { label: "Recorded Status", weight: 2.2 }
+        ],
+        rows: historyRows
+      },
       { type: "signoff", boxes: [{ label: "Technician Signature" }, { label: "Client / Supervisor Signature" }] }
     ].filter(Boolean)
   };
@@ -709,14 +838,49 @@ export const getInvoicePdf = (req, res) => {
   }
 
   const jobReference = doc.job?.dispatch_number || doc.job?.id;
-  const isVoided = String(doc.invoice.status || "").toLowerCase() === "voided";
-  const lineRows = quoteLineRows(doc.lines);
+  const invStatusLower = String(doc.invoice.status || "").toLowerCase();
+  const isVoided = ["void", "voided"].includes(invStatusLower);
+  const isPreviewMode = invStatusLower === "draft" || req.query?.preview === "true";
+  const cur = doc.invoice.currency || doc.quote?.currency || "USD";
+  const taxTotal = Number.isInteger(doc.invoice.tax_total_cents) ? fromCents(doc.invoice.tax_total_cents) : Number(doc.invoice.tax_amount ?? 0);
+  const grandTotal = Number.isInteger(doc.invoice.grand_total_cents) ? fromCents(doc.invoice.grand_total_cents) : Number(doc.invoice.total_amount ?? 0);
+  const lineRows = (doc.lines || []).map((l) => {
+    const qty = Number(l.quantity ?? 0);
+    const unitPrice = Number.isInteger(l.unit_price_cents) ? fromCents(l.unit_price_cents) : Number(l.unit_price ?? 0);
+    const disc = Number.isInteger(l.discount_cents) ? fromCents(l.discount_cents) : Number(l.discount_amount ?? 0);
+    const excl = Number.isInteger(l.line_total_cents) ? fromCents(l.line_total_cents) : Number(l.line_total ?? Math.max(0, qty * unitPrice - disc));
+    const tax = Number.isInteger(l.tax_cents) ? fromCents(l.tax_cents) : Number(l.tax_amount ?? 0);
+    return [
+      l.description || "",
+      l.unit_of_measure || "each",
+      String(qty),
+      formatMoneyCurrency(unitPrice, cur),
+      formatMoneyCurrency(disc, cur),
+      formatMoneyCurrency(excl, cur),
+      formatMoneyCurrency(tax, cur),
+      formatMoneyCurrency(excl + tax, cur)
+    ];
+  });
+  const INVOICE_COLUMNS = [
+    { label: "Description", weight: 2.3 },
+    { label: "Unit", weight: 0.7 },
+    { label: "Qty", weight: 0.7, align: "right" },
+    { label: "Unit Price", weight: 1.1, align: "right" },
+    { label: "Disc.", weight: 0.8, align: "right" },
+    { label: "Excl. Tax", weight: 1.1, align: "right" },
+    { label: "Tax", weight: 0.9, align: "right" },
+    { label: "Incl. Tax", weight: 1.1, align: "right" }
+  ];
+  const supplierTax = doc.company_profile?.tax_registration || doc.company_profile?.tin || doc.company_profile?.vat_number || null;
+  const paymentInstr = doc.company_profile?.payment_instructions || null;
+  const clientTax = doc.client?.tax_number || doc.client?.vat_number || doc.client?.tin || null;
 
   const model = {
-    documentType: "INVOICE",
-    documentTypeLabel: "Invoice",
+    documentType: isPreviewMode ? "INVOICE_PREVIEW" : "INVOICE",
+    documentTypeLabel: isPreviewMode ? "Invoice Preview (Not For Payment)" : "Invoice",
     documentNumber: doc.invoice.invoice_number || null,
     status: doc.invoice.status || "Unknown",
+    watermark: isPreviewMode ? "PREVIEW - NOT FOR PAYMENT" : null,
     company: companyFromProfile(doc.company_profile),
     generatedAtLabel: "Generated",
     generatedAt: humanizeTimestamp(new Date().toISOString()),
@@ -724,32 +888,43 @@ export const getInvoicePdf = (req, res) => {
     headerMeta: [
       {
         label: "Invoice Date",
-        value: humanizeTimestamp(doc.invoice.created_at || doc.invoice.generated_at) || "Not recorded",
-        placeholder: !(doc.invoice.created_at || doc.invoice.generated_at)
+        value: humanizeTimestamp(doc.invoice.issued_at || doc.invoice.created_at || doc.invoice.generated_at) || "Not recorded",
+        placeholder: !(doc.invoice.issued_at || doc.invoice.created_at || doc.invoice.generated_at)
       },
-      { label: "Client", ...clientValue(doc.client) },
-      { label: "PO Reference", value: doc.po.po_reference }
+      {
+        label: "Due Date",
+        value: humanizeTimestamp(doc.invoice.due_date) || "Not recorded",
+        placeholder: !doc.invoice.due_date
+      },
+      { label: "Client", value: doc.client?.name ? `${doc.client.name}${doc.client.account_code ? ` (${doc.client.account_code})` : ""}` : "Not recorded", placeholder: !doc.client?.name },
+      { label: "PO Reference", value: doc.po.po_reference },
+      { label: "Currency", value: cur },
+      { label: "Billing Site", ...hierarchyValue(doc.hierarchy) }
     ],
     sections: [
-      { type: "keyvalue", heading: "References", items: [{ label: "Job Reference", ...refValue(jobReference, "Not") }] },
+      {
+        type: "keyvalue",
+        heading: "References & Registration",
+        items: [
+          { label: "Job Reference", ...refValue(jobReference, "Not") },
+          { label: "Quote Ref", ...refValue(doc.quote ? `${doc.quote.quote_number} (rev ${doc.quote.revision_number ?? 0})` : null, "Not linked") },
+          { label: "Supplier Tax ID", ...refValue(supplierTax, "Tax ID incomplete") },
+          { label: "Client Tax ID", ...refValue(clientTax, "Not recorded") }
+        ]
+      },
       {
         type: "table",
         heading: "Line Items",
-        columns: LINE_ITEM_COLUMNS,
+        columns: INVOICE_COLUMNS,
         rows: lineRows,
         emptyMessage: "No invoice lines recorded.",
-        totalsRow: [null, null, "Total Due", formatCurrency(doc.invoice.total_amount)]
+        totalsRow: [null, null, null, null, null, "Total Due", formatMoneyCurrency(taxTotal, cur), formatMoneyCurrency(grandTotal, cur)]
       },
-      // No payment-terms figure is asserted here: the data model has no
-      // payment-terms field on invoices (confirmed against schemas.js /
-      // stateMachine.js), so the original renderer's fixed "Strictly 30
-      // days from invoice date" line was a fabricated commercial claim,
-      // not real data. This placeholder makes that gap visible instead.
       {
         type: "paragraph",
-        heading: "Payment Terms",
-        text: "Not recorded in this system. Refer to the governing purchase order or contract.",
-        placeholder: true
+        heading: "Payment Terms & Instructions",
+        text: paymentInstr || "Not recorded in this system. Refer to the governing purchase order or Finance-approved payment instructions.",
+        placeholder: !paymentInstr
       },
       isVoided ? { type: "notice", tone: "danger", text: "VOIDED" } : null
     ].filter(Boolean)

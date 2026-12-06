@@ -21,6 +21,7 @@ import { approveAccessRequest, rejectAccessRequest, issueAccessRequestSetupLink,
 import { downloadImportTemplate, previewMasterDataImport, commitMasterDataImport, listImportJobs, getImportJob } from "../../controllers/importController.js";
 import { getSummary, exportPastel, getCollection, reactivateEntity, deactivateEntity } from "../../controllers/coreController.js";
 import { getPastelReviewQuotes, getPastelReviewInvoiceReady, previewLeadImport, commitLeadImport, getOperationalAnalytics } from "../../controllers/operationalDataController.js";
+import { getPastelReviewOpenOrdersCsv } from "../../controllers/financeOpenOrdersController.js";
 
 const adminRouter = Router();
 
@@ -66,6 +67,7 @@ adminRouter.get("/summary", getSummary);
 adminRouter.get("/exports/pastel.csv", exportPastel);
 adminRouter.get("/exports/pastel-review/quotes.csv", getPastelReviewQuotes);
 adminRouter.get("/exports/pastel-review/invoice-ready.csv", getPastelReviewInvoiceReady);
+adminRouter.get("/exports/pastel-review/open-orders.csv", getPastelReviewOpenOrdersCsv);
 adminRouter.get("/analytics/operational", getOperationalAnalytics);
 
 // Generic Collection Routes

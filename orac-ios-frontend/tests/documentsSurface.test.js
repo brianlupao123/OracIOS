@@ -5,8 +5,22 @@ import { readFileSync } from "node:fs";
 const read = (file) => readFileSync(new URL(`../${file}`, import.meta.url), "utf8");
 test("document workspace exposes all protected quote-to-invoice PDF endpoints", () => {
   const client = read("src/api/client.js");
-  for (const path of ["/documents/quotes/", "/documents/purchase-orders/", "/documents/job-cards/", "/documents/worksheets/", "/documents/invoices/"]) assert.match(client, new RegExp(path.replace(/[/.]/g, "\\$&")));
+  for (const path of [
+    "/documents/quotes/",
+    "/documents/purchase-orders/",
+    "/documents/job-cards/",
+    "/documents/worksheets/",
+    "/documents/invoices/",
+    "/documents/invoice-readiness-pack/",
+    "/documents/invoice-previews/",
+    "/documents/order-acknowledgments/",
+    "/documents/delivery-notes/",
+    "/documents/finance-schedule.pdf"
+  ]) {
+    assert.match(client, new RegExp(path.replace(/[/.]/g, "\\$&")));
+  }
   assert.match(read("src/pages/DocumentsPage.jsx"), /data-evidence="documents-ready"/);
+  assert.match(read("src/components/FinanceOpenOrdersPanel.jsx"), /data-evidence="open-order-document-actions"/);
 });
 
 test("client quotation PDF link uses the canonical protected quote-document route", () => {

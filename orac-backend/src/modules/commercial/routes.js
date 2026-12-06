@@ -73,6 +73,13 @@ import {
 } from "../../controllers/v5SignatureController.js";
 import { getQuoteTrail } from "../../controllers/trailController.js";
 import { clientViewerDispatchGate, grantedDispatchJobCard, createGrant, listGrants, revokeGrant } from "../../controllers/dispatchCardGrantController.js";
+import {
+  getCustomerDeliveries,
+  postCustomerDelivery,
+  postVerifyCustomerDelivery,
+  postCorrectCustomerDelivery,
+  postVoidCustomerDelivery
+} from "../../controllers/customerDeliveriesController.js";
 
 const commercialRouter = Router();
 
@@ -172,6 +179,13 @@ commercialRouter.post("/timesheet-authorities/:id/revoke", revokeTimesheetAuthor
 commercialRouter.post("/dispatch-card-grants", createGrant);
 commercialRouter.get("/dispatch-card-grants", listGrants);
 commercialRouter.post("/dispatch-card-grants/:id/revoke", revokeGrant);
+
+// ── Outbound Customer Deliveries & POD (Wave 4) ─────────────────────
+commercialRouter.get("/customer-deliveries", getCustomerDeliveries);
+commercialRouter.post("/customer-deliveries", postCustomerDelivery);
+commercialRouter.post("/customer-deliveries/:id/verify", postVerifyCustomerDelivery);
+commercialRouter.post("/customer-deliveries/:id/correct", postCorrectCustomerDelivery);
+commercialRouter.post("/customer-deliveries/:id/void", postVoidCustomerDelivery);
 
 commercialRouter.patch("/clients/:id/timesheet-cutover", setClientCutover);
 commercialRouter.get("/timesheets/rate-free", listTimesheetsRateFree);

@@ -158,6 +158,13 @@ export function formatCurrency(value) {
   return `$${safe.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 }
 
+export function formatMoneyCurrency(value, currency = "USD") {
+  const code = String(currency || "USD").trim().toUpperCase() || "USD";
+  const num = Number(value);
+  const safe = Number.isFinite(num) ? num : 0;
+  return `${code} ${safe.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+}
+
 // Approximate per-character advance widths as a fraction of font size.
 // This renderer intentionally does not embed real AFM/font-metric tables
 // (that would mean shipping font data or a dependency); these are rough,
@@ -579,10 +586,14 @@ export function layoutControlledDocument(model) {
   function drawNotice(section) {
     const { ink, fill } = toneColors(section.tone);
     const noticeText = sanitizeForPdfText(section.text);
-    const h = STYLE.notice.lineHeight + 12;
+    const lines = wrapTextToWidth(noticeText, CONTENT_WIDTH - 20, STYLE.notice.size);
+    const safeLines = lines.length ? lines : [""];
+    const h = safeLines.length * STYLE.notice.lineHeight + 12;
     ensureSpace(h + 6);
     rect(page, MARGIN_X, cursorY - h + 8, CONTENT_WIDTH, h, fill);
-    text(page, MARGIN_X + 10, cursorY - h / 2 - 2, noticeText, STYLE.notice, ink);
+    safeLines.forEach((ln, idx) => {
+      text(page, MARGIN_X + 10, cursorY - 6 - idx * STYLE.notice.lineHeight, ln, STYLE.notice, ink);
+    });
     cursorY -= h + 10;
   }
 
@@ -606,7 +617,21 @@ export function layoutControlledDocument(model) {
     else if (section.type === "signoff") drawSignoff(section);
   }
 
-  pages.forEach((p, i) => drawFooter(p, model, i + 1, pages.length));
+  pages.forEach((p, i) => {
+    if (model.watermark) {
+      const wm = sanitizeForPdfText(model.watermark).toUpperCase();
+      if (wm) {
+        p.ops.unshift({
+          type: "watermark",
+          text: wm,
+          font: FONT.bold,
+          size: 30,
+          color: [0.87, 0.89, 0.92]
+        });
+      }
+    }
+    drawFooter(p, model, i + 1, pages.length);
+  });
 
   return { pageCount: pages.length, pages };
 }
@@ -632,7 +657,15 @@ function pdfEscapeText(value) {
 function contentStreamFor(page) {
   const cmds = [];
   for (const op of page.ops) {
-    if (op.type === "text") {
+    if (op.type === "watermark") {
+      const [r, g, b] = op.color || [0.87, 0.89, 0.92];
+      cmds.push("BT");
+      cmds.push(`${r.toFixed(3)} ${g.toFixed(3)} ${b.toFixed(3)} rg`);
+      cmds.push(`/${op.font} ${op.size} Tf`);
+      cmds.push(`0.707 0.707 -0.707 0.707 140.00 280.00 Tm`);
+      cmds.push(`(${pdfEscapeText(op.text)}) Tj`);
+      cmds.push("ET");
+    } else if (op.type === "text") {
       const [r, g, b] = op.color || COLOR.black;
       cmds.push("BT");
       // PDF graphics state persists between text objects. Always write the

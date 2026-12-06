@@ -23,9 +23,36 @@ import {
 import {
   createLegacyInvoiceDraft, issueLegacyInvoiceDraft, listLegacyInvoiceDrafts
 } from "../../controllers/legacyInvoiceDraftController.js";
+import { getFinanceOpenOrders } from "../../controllers/financeOpenOrdersController.js";
+import {
+  listRateBooks, resolveCommercialRate, getCommercialPolicyVerification,
+  createRateBook, reviewRateBook, publishRateBook
+} from "../../controllers/rateBooksController.js";
+import {
+  getPastelBatches, updatePastelMappings, createPastelBatch,
+  downloadPastelBatchCsv, reconcilePastelBatch
+} from "../../controllers/pastelBatchesController.js";
 import { voidInvoice } from "../../controllers/coreController.js";
 
 const financeRouter = Router();
+
+// Open Orders & Billing Schedule Read Model (Wave 1)
+financeRouter.get("/finance/open-orders", getFinanceOpenOrders);
+
+// Versioned Commercial Rates, Cost Models & Payroll Wage Schedules (Wave 3)
+financeRouter.get("/rate-books", listRateBooks);
+financeRouter.get("/rate-books/resolve", resolveCommercialRate);
+financeRouter.get("/rate-books/policy-verification", getCommercialPolicyVerification);
+financeRouter.post("/rate-books", createRateBook);
+financeRouter.post("/rate-books/:id/review", reviewRateBook);
+financeRouter.post("/rate-books/:id/publish", publishRateBook);
+
+// Dedicated Sage Pastel Partner Positional Batch Export & Reconciliation (Wave 3)
+financeRouter.get("/pastel-batches", getPastelBatches);
+financeRouter.patch("/pastel-batches/mappings", updatePastelMappings);
+financeRouter.post("/pastel-batches", createPastelBatch);
+financeRouter.get("/pastel-batches/:id/export", downloadPastelBatchCsv);
+financeRouter.post("/pastel-batches/:id/reconcile", reconcilePastelBatch);
 
 // Maker-Checker Bank Approval (S-02)
 financeRouter.post("/bank-change-proposals", createProposal);

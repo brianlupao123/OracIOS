@@ -15,6 +15,8 @@ import LegacyInvoiceDraftPanel from "../components/LegacyInvoiceDraftPanel.jsx";
 import InvoiceSettlementPanel from "../components/InvoiceSettlementPanel.jsx";
 import BankChangeProposalsPanel from "../components/BankChangeProposalsPanel.jsx";
 import PastelParallelReviewPanel from "../components/PastelParallelReviewPanel.jsx";
+import FinanceOpenOrdersPanel from "../components/FinanceOpenOrdersPanel.jsx";
+import RateBooksPanel from "../components/RateBooksPanel.jsx";
 import {
   EMPTY_AMENDMENT_FORM, EMPTY_VERIFY_FORM, buildAmendmentPayload, buildVerifyPoPayload, canApproveAmendment,
   canVerifyPo, shouldTransitionAfterVerify, validateAmendmentForm, validateVerifyPoForm
@@ -64,6 +66,7 @@ export default function FinanceCommercialPage({ user }) {
   const [ready, setReady] = useState([]);
   const [invoiceList, setInvoiceList] = useState([]);
   const [bankProposals, setBankProposals] = useState([]);
+  const [openOrdersRefreshKey, setOpenOrdersRefreshKey] = useState(0);
   const isAdmin = user?.role === ROLES.ADMIN;
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
@@ -95,6 +98,7 @@ export default function FinanceCommercialPage({ user }) {
       setClients(Array.isArray(clientData) ? clientData : []);
       setReady(Array.isArray(readyData) ? readyData : []);
       setInvoiceList(Array.isArray(invoiceData) ? invoiceData : []);
+      setOpenOrdersRefreshKey((k) => k + 1);
       // Fetch bank change proposals for Admin users (S-02 Maker-Checker)
       if (user?.role === ROLES.ADMIN) {
         try {
@@ -203,6 +207,8 @@ export default function FinanceCommercialPage({ user }) {
       {error && <ErrorBanner message={error} />}
       {analysisError && <ErrorBanner message={analysisError} />}
       {notice && <p role="status" className="rounded-lg border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-800">{notice}</p>}
+
+      <FinanceOpenOrdersPanel user={user} refreshKey={openOrdersRefreshKey} />
 
       {loading ? (
         <PageLoadingSkeleton label="Loading finance work" />
@@ -327,6 +333,9 @@ export default function FinanceCommercialPage({ user }) {
               setError={setError}
             />
           )}
+
+          {/* Wave 3: Versioned Commercial Rates, Internal Costing & Wage Schedules */}
+          <RateBooksPanel user={user} clients={clients} />
 
           {/* GAP 5: Sage Pastel Parallel Mode Review & Non-Posting Exports */}
           <PastelParallelReviewPanel invoices={invoiceList} user={user} />

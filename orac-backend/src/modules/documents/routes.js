@@ -9,6 +9,17 @@ import { getJobTracker } from "../../controllers/jobTrackerController.js";
 import { getDailyTimesheetDocument } from "../../controllers/dailyTimesheetController.js";
 import { getContractorLogDocument } from "../../controllers/contractorLogController.js";
 import { getWorksheetRegisterDocument } from "../../controllers/worksheetRegisterController.js";
+import {
+  getInvoiceReadinessPackDocument,
+  getInvoiceReadinessPackPdf,
+  getInvoicePreviewDocument,
+  getInvoicePreviewPdf,
+  getOrderAcknowledgmentDocument,
+  getOrderAcknowledgmentPdf,
+  getDeliveryNoteDocument,
+  getDeliveryNotePdf,
+  getFinanceSchedulePdf
+} from "../../controllers/wave2DocumentsController.js";
 
 const documentsRouter = Router();
 
@@ -18,6 +29,10 @@ documentsRouter.get("/document-data/dispatch_cards/:id", getDispatchDocument);
 documentsRouter.get("/document-data/field_worksheets/:id", getWorksheetDocument);
 documentsRouter.get("/document-data/invoices/:id", getInvoiceDocument);
 documentsRouter.get("/document-data/purchase_orders/:id", getPoDocument);
+documentsRouter.get("/document-data/invoice-readiness-pack/:id", getInvoiceReadinessPackDocument);
+documentsRouter.get("/document-data/invoice-previews/:id", getInvoicePreviewDocument);
+documentsRouter.get("/document-data/order-acknowledgments/:id", getOrderAcknowledgmentDocument);
+documentsRouter.get("/document-data/delivery-notes/:id", getDeliveryNoteDocument);
 documentsRouter.get("/document-data/daily-task-report", getDailyTaskReport);
 documentsRouter.get("/document-data/invoice-ready-summary", getInvoiceReadySummary);
 documentsRouter.get("/document-data/client-completion/:id", getClientCompletionRecord);
@@ -31,6 +46,11 @@ documentsRouter.get("/documents/job-cards/:id.pdf", getJobCardPdf);
 documentsRouter.get("/documents/worksheets/:id.pdf", getWorksheetPdf);
 documentsRouter.get("/documents/invoices/:id.pdf", getInvoicePdf);
 documentsRouter.get("/documents/purchase-orders/:id.pdf", getPoDocumentPdf);
+documentsRouter.get("/documents/invoice-readiness-pack/:id.pdf", getInvoiceReadinessPackPdf);
+documentsRouter.get("/documents/invoice-previews/:id.pdf", getInvoicePreviewPdf);
+documentsRouter.get("/documents/order-acknowledgments/:id.pdf", getOrderAcknowledgmentPdf);
+documentsRouter.get("/documents/delivery-notes/:id.pdf", getDeliveryNotePdf);
+documentsRouter.get("/documents/finance-schedule.pdf", getFinanceSchedulePdf);
 
 // Reports
 documentsRouter.get("/job-tracker", getJobTracker);

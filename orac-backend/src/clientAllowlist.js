@@ -53,19 +53,22 @@ export function shapeQuoteForClient(doc) {
     quote: quote ? {
       id: quote.id,
       quote_number: quote.quote_number,
+      revision_number: quote.revision_number ?? quote.version ?? 0,
       client_id: quote.client_id,
       status: quote.status,
       commercial_acceptance_status: quote.commercial_acceptance_status || null,
       created_at: quote.created_at,
       sent_at: quote.sent_at || null,
       valid_until: quote.valid_until || null,
+      discount_percent: quote.discount_percent ?? 0,
       total_amount: quote.total_amount,
-      currency: "USD",
+      currency: quote.currency || "USD",
       scope_of_work: quote.scope_of_work || null
     } : null,
     client: client ? {
       id: client.id,
       name: client.name,
+      account_code: client.account_code || client.customer_code || null,
       contact_person: client.contact_person || null,
       email: client.email || null
     } : null,
@@ -128,8 +131,9 @@ export function shapeInvoiceForClient(doc) {
       dispatch_card_id: invoice.dispatch_card_id,
       status: invoice.status,
       invoice_date: invoice.invoice_date || invoice.created_at,
+      due_date: invoice.due_date || null,
       total_amount: invoice.total_amount,
-      currency: "USD"
+      currency: invoice.currency || quote?.currency || "USD"
     } : null,
     quote: quote ? {
       id: quote.id,
