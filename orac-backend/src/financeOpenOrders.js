@@ -1138,8 +1138,8 @@ export function buildFinanceOpenOrders(rawDb = {}, filters = {}) {
     for (const d of orderDispatches) {
       const legacyBlock = !quote.v5_commercial_workflow ? invoiceReadinessBlock(db, d) : null;
       if (legacyBlock && legacyBlock.code !== "QUOTE_NOT_READY_FOR_INVOICE") {
-        // Ignore APPROVED_WORKSHEET_REQUIRED if pure supply order has supply delivery evaluation below
-        if (!(orderType === "supply" && legacyBlock.code === "APPROVED_WORKSHEET_REQUIRED")) {
+        // Ignore APPROVED_WORKSHEET_REQUIRED / supply-delivery gate duplicates when supply line evaluation computes them per line below
+        if (!(orderType === "supply" && ["APPROVED_WORKSHEET_REQUIRED", "DELIVERY_EVIDENCE_MISSING", "INVOICE_EXCEEDS_VERIFIED_DELIVERY"].includes(legacyBlock.code))) {
           addException(legacyBlock.code, "blocker", legacyBlock.message, true);
         }
       }

@@ -3,6 +3,7 @@ import { invoiceVarianceGate, lockTimesheetsForInvoice } from "./timesheetWorkfl
 import { poScopeGate } from "./poVariance.js";
 import { countedTimesheets } from "./timesheetReview.js";
 import { calculateLegacyInvoiceAmounts, invoiceReadinessBlock } from "./invoiceReadiness.js";
+import { classifyOrderLines, orderHasRemainingUnbilledBalance } from "./invoiceEvidenceRules.js";
 
 const allowedTransitions = {
   Draft: ["Sent"],
@@ -94,7 +95,7 @@ function validateTransition(db, quote, targetState, payload, actor) {
     }
   }
 
-  if (targetState === "Invoiced") {
+  if (targetState === "Invoiced" || targetState === "Partially_Invoiced") {
     requirePermission(actor, "invoice");
     const po = getPo(db, quote.id);
     const job = getDispatch(db, quote.id);
@@ -134,19 +135,23 @@ function createDispatch(db, store, quote, payload, actor) {
 export function createLegacyInvoice(db, store, quote, actor) {
   const po = getPo(db, quote.id);
   const job = getDispatch(db, quote.id);
-  const { timesheets, materials, laborTotal, laborHours, materialTotal, total } = calculateLegacyInvoiceAmounts(db, job, quote);
+  const classified = classifyOrderLines(db, quote);
+  const { supplyItems = [], laborTotal, laborHours, materialTotal, total } = calculateLegacyInvoiceAmounts(db, job, quote);
   // Dark by default (TIMESHEET_INVOICE_VARIANCE): billed hours may never exceed eligible hours without a second-approved override.
-  const gate = invoiceVarianceGate(db, job.id);
+  const gate = classified.requiresServiceApproval ? invoiceVarianceGate(db, job.id) : { allow: true, skipped: true };
   if (!gate.allow) throw Object.assign(new Error(gate.reason), { status: 409, code: "INVOICE_VARIANCE_BLOCK" });
   // Same flag: certified hours may not outgrow the quoted/PO hours without Sales evidence for that exact overrun.
-  const scopeGate = poScopeGate(db, job);
+  const scopeGate = classified.requiresServiceApproval ? poScopeGate(db, job) : { allow: true, skipped: true };
   if (!scopeGate.allow) throw Object.assign(new Error(scopeGate.reason), { status: 409, code: "PO_SCOPE_OVERRUN_UNRESOLVED" });
 
   const invoice = {
     id: store.id("inv"),
     invoice_number: `INV-${String(db.invoices.length + 1).padStart(4, "0")}`,
+    quotation_id: quote.id,
+    client_id: quote.client_id || null,
     purchase_order_id: po.id,
     dispatch_card_id: job.id,
+    currency: quote.currency || "USD",
     total_amount: total,
     status: "sent",
     generated_by: actor.id,
@@ -159,14 +164,19 @@ export function createLegacyInvoice(db, store, quote, actor) {
   // Sales evidence that cleared a quoted-scope overrun is single-use: record which invoice relied on it.
   if (scopeGate.evidence) scopeGate.evidence.consumed_invoice_id = invoice.id;
   if (!gate.skipped) lockTimesheetsForInvoice(db, job.id, invoice.id, invoice.generated_at);
-  // A labour line is written unless the invoice is materials-only. Without this
+
+  const hasSupplyItems = Array.isArray(supplyItems) && supplyItems.length > 0;
+  // A labour line is written unless the invoice is materials/supply-only. Without this
   // guard a materials-only invoice put the whole total on the labour line and
   // then added the materials line again, so the lines summed to twice the total.
-  if (laborTotal > 0 || materialTotal <= 0) {
+  if (laborTotal > 0 || (materialTotal <= 0 && !hasSupplyItems)) {
+    const singleSvcLine = classified.serviceLines.length === 1 ? classified.serviceLines[0] : null;
     db.invoice_lines.push({
       id: store.id("il"),
       invoice_id: invoice.id,
-      description: "Field service labour",
+      ...(singleSvcLine ? { quote_line_id: singleSvcLine.id, po_line_number: singleSvcLine.po_line_number || null } : {}),
+      description: singleSvcLine?.description || "Field service labour",
+      unit_of_measure: singleSvcLine?.unit_of_measure || "h",
       quantity: laborHours || 1,
       unit_price: laborTotal > 0 && laborHours > 0 ? laborTotal / laborHours : total,
       line_total: laborTotal || total,
@@ -175,7 +185,28 @@ export function createLegacyInvoice(db, store, quote, actor) {
     });
   }
 
-  if (materialTotal > 0) {
+  if (hasSupplyItems) {
+    for (const item of supplyItems) {
+      db.invoice_lines.push({
+        id: store.id("il"),
+        invoice_id: invoice.id,
+        quote_line_id: item.quote_line_id,
+        po_line_number: item.po_line_number || null,
+        delivery_id: item.delivery_id || null,
+        delivery_number: item.delivery_number || null,
+        proof_of_delivery_ref: item.proof_of_delivery_ref || null,
+        description: item.description,
+        unit_of_measure: item.unit_of_measure || "each",
+        quantity: item.quantity,
+        unit_price: item.unit_price,
+        unit_price_cents: item.unit_price_cents,
+        line_total: item.line_total,
+        line_total_cents: item.line_total_cents,
+        gl_account_code: "SALES-MATERIALS",
+        cost_center: "FIELD"
+      });
+    }
+  } else if (materialTotal > 0) {
     db.invoice_lines.push({
       id: store.id("il"),
       invoice_id: invoice.id,
@@ -198,12 +229,15 @@ export function createLegacyInvoice(db, store, quote, actor) {
 export function issueLegacyInvoice(db, store, quoteId, actor) {
   const quote = db.quotes.find((item) => item.id === quoteId);
   if (!quote) throw Object.assign(new Error("Quote not found."), { status: 404 });
+  const po = getPo(db, quote.id);
+  const job = getDispatch(db, quote.id);
   validateTransition(db, quote, "Invoiced", {}, actor);
   const before = { ...quote };
   const invoice = createLegacyInvoice(db, store, quote, actor);
-  quote.status = "Invoiced";
+  const nextStatus = orderHasRemainingUnbilledBalance(db, quote, po, job) ? "Field_Dispatch" : "Invoiced";
+  quote.status = nextStatus;
   quote.updated_at = new Date().toISOString();
-  store.audit(db, actor, "quotation", quote.id, `QUOTE_TRANSITION_${before.status}_TO_Invoiced`, before, quote);
+  store.audit(db, actor, "quotation", quote.id, nextStatus === "Invoiced" ? `QUOTE_TRANSITION_${before.status}_TO_Invoiced` : "QUOTE_PARTIAL_INVOICE_ISSUED", before, quote);
   return invoice;
 }
 

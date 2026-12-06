@@ -122,7 +122,7 @@ export function shapeWorksheetForClient(doc) {
 
 export function shapeInvoiceForClient(doc) {
   if (!doc) return null;
-  const { invoice, quote, client, po, company_profile } = doc;
+  const { invoice, quote, client, po, lines, verifiedDeliveries, company_profile } = doc;
   return {
     invoice: invoice ? {
       id: invoice.id,
@@ -130,9 +130,9 @@ export function shapeInvoiceForClient(doc) {
       quotation_id: invoice.quotation_id,
       dispatch_card_id: invoice.dispatch_card_id,
       status: invoice.status,
-      invoice_date: invoice.invoice_date || invoice.created_at,
+      invoice_date: invoice.invoice_date || invoice.issued_at || invoice.created_at || invoice.generated_at,
       due_date: invoice.due_date || null,
-      total_amount: invoice.total_amount,
+      total_amount: invoice.total_amount ?? (Number.isInteger(invoice.grand_total_cents) ? invoice.grand_total_cents / 100 : null),
       currency: invoice.currency || quote?.currency || "USD"
     } : null,
     quote: quote ? {
@@ -147,6 +147,25 @@ export function shapeInvoiceForClient(doc) {
       id: po.id,
       po_reference: po.po_reference
     } : null,
+    lines: Array.isArray(lines) ? lines.map((l) => ({
+      id: l.id,
+      quote_line_id: l.quote_line_id || null,
+      po_line_number: l.po_line_number || null,
+      delivery_id: l.delivery_id || null,
+      delivery_number: l.delivery_number || null,
+      proof_of_delivery_ref: l.proof_of_delivery_ref || null,
+      description: l.description || "",
+      unit_of_measure: l.unit_of_measure || "each",
+      quantity: l.quantity,
+      unit_price: l.unit_price ?? (Number.isInteger(l.unit_price_cents) ? l.unit_price_cents / 100 : null),
+      line_total: l.line_total ?? (Number.isInteger(l.line_total_cents) ? l.line_total_cents / 100 : null)
+    })) : [],
+    verified_deliveries: Array.isArray(verifiedDeliveries) ? verifiedDeliveries.map((d) => ({
+      id: d.id,
+      delivery_number: d.delivery_number || d.id,
+      proof_of_delivery_ref: d.proof_of_delivery_ref || d.pod_id || null,
+      verified_at: d.verified_at || null
+    })) : [],
     company_profile: company_profile ? {
       company_name: company_profile.company_name,
       physical_address: company_profile.physical_address || null

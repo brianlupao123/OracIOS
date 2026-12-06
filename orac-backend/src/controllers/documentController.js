@@ -6,6 +6,11 @@ import { isEligibleForDb } from "../timesheetEligibility.js";
 import { generateControlledPdf, humanizeTimestamp, formatCurrency, formatMoneyCurrency } from "../pdfGenerator.js";
 import { shapeDocumentForClient } from "../clientAllowlist.js";
 import { findWorksheetRegisterCoverageSummary } from "../wave2Documents.js";
+import {
+  evaluateInvoiceDocumentEvidence,
+  formatDeliveryRefsSummary,
+  isVerifiedCustomerDelivery
+} from "../invoiceEvidenceRules.js";
 
 function getActor(req) {
   return req.user?.id ? req.db.users.find((u) => u.id === req.user.id) : null;
@@ -237,16 +242,48 @@ function findWorksheetDoc(db, id) {
 }
 
 function findInvoiceDoc(db, id) {
-  const invoice = db.invoices.find((i) => i.id === id);
+  const legacyInv = (db.invoices || []).find((i) => i.id === id) || null;
+  const v5Inv = !legacyInv ? ((db.v5_invoices || []).find((i) => i.id === id) || null) : null;
+  const invoice = legacyInv || v5Inv;
   if (!invoice) return null;
-  const po = db.purchase_orders.find((p) => p.id === invoice.purchase_order_id);
-  const job = db.dispatch_cards.find((d) => d.id === invoice.dispatch_card_id);
-  const quote = job ? db.quotes.find((q) => q.id === job.quotation_id) : (invoice.quotation_id ? db.quotes.find((q) => q.id === invoice.quotation_id) : null);
-  const client = quote ? db.clients.find((c) => c.id === quote.client_id) : (invoice.client_id ? db.clients.find((c) => c.id === invoice.client_id) : null);
-  const equipment = job ? db.equipment_tags.find((e) => e.id === job.equipment_tag_id) : null;
-  const lines = db.invoice_lines.filter((l) => l.invoice_id === invoice.id);
+
+  const po = (db.purchase_orders || []).find((p) => p.id === invoice.purchase_order_id) || null;
+  const job = (db.dispatch_cards || []).find((d) => d.id === invoice.dispatch_card_id) || null;
+  const quoteId = job?.quotation_id || invoice.quotation_id || po?.quotation_id || null;
+  const quote = quoteId ? (db.quotes || []).find((q) => q.id === quoteId) || null : null;
+  const clientId = quote?.client_id || invoice.client_id || null;
+  const client = clientId ? (db.clients || []).find((c) => c.id === clientId) || null : null;
+  const equipment = job ? (db.equipment_tags || []).find((e) => e.id === job.equipment_tag_id) || null : null;
+
+  const lines = legacyInv
+    ? (db.invoice_lines || []).filter((l) => l.invoice_id === invoice.id)
+    : (db.v5_invoice_lines || []).filter((l) => l.invoice_id === invoice.id);
   const effectiveLines = lines.length ? lines : (invoice.lines || []);
-  const worksheets = job ? db.field_worksheets.filter((worksheet) => worksheet.dispatch_card_id === job.id && isEligibleForDb(db, worksheet)) : [];
+  const worksheets = job
+    ? (db.field_worksheets || []).filter((worksheet) => worksheet.dispatch_card_id === job.id && isEligibleForDb(db, worksheet))
+    : [];
+
+  const allDeliveries = [...(db.customer_deliveries || []), ...(db.delivery_notes || [])];
+  const citedDeliveryIds = new Set(effectiveLines.map((l) => l.delivery_id).filter(Boolean));
+  if (v5Inv) {
+    for (const cons of db.v5_invoice_source_consumption || []) {
+      if (cons.invoice_id === invoice.id && ["customer_delivery", "delivery_note"].includes(cons.source_type) && cons.source_id) {
+        citedDeliveryIds.add(cons.source_id);
+      }
+    }
+  }
+  const seenDel = new Set();
+  const verifiedDeliveries = allDeliveries.filter((dn) => {
+    if (!dn?.id || seenDel.has(dn.id)) return false;
+    const matchesOrder = citedDeliveryIds.has(dn.id) ||
+      (quote && dn.quotation_id === quote.id) ||
+      (po && dn.purchase_order_id === po.id) ||
+      (job && dn.dispatch_card_id === job.id);
+    if (!matchesOrder || !isVerifiedCustomerDelivery(dn, null)) return false;
+    seenDel.add(dn.id);
+    return true;
+  });
+
   return {
     invoice,
     po,
@@ -256,8 +293,9 @@ function findInvoiceDoc(db, id) {
     equipment,
     lines: effectiveLines,
     worksheets,
+    verifiedDeliveries,
     hierarchy: hierarchyForEquipment(db, equipment),
-    generated_by_user: findUser(db, invoice.generated_by),
+    generated_by_user: findUser(db, invoice.generated_by || invoice.issued_by),
     company_profile: db.company_profile
   };
 }
@@ -316,8 +354,9 @@ export const getInvoiceDocument = (req, res) => {
   if (doc.po.requires_amendment) {
     return res.status(409).json({ success: false, message: "Invoice document blocked: PO amendment is required." });
   }
-  if (doc.worksheets.length === 0) {
-    return res.status(409).json({ success: false, message: "Invoice document blocked: supervisor-approved timesheet is required." });
+  const evidenceErr = evaluateInvoiceDocumentEvidence(req.db, doc);
+  if (evidenceErr) {
+    return res.status(evidenceErr.status).json({ success: false, code: evidenceErr.code, message: evidenceErr.message });
   }
   const actor = getActor(req);
   if (actor?.role === roles.CLIENT_VIEWER) {
@@ -833,8 +872,9 @@ export const getInvoicePdf = (req, res) => {
   if (doc.po.requires_amendment) {
     return res.status(409).json({ success: false, message: "Invoice document blocked: PO amendment is required." });
   }
-  if (doc.worksheets.length === 0) {
-    return res.status(409).json({ success: false, message: "Invoice document blocked: supervisor-approved timesheet is required." });
+  const evidenceErr = evaluateInvoiceDocumentEvidence(req.db, doc);
+  if (evidenceErr) {
+    return res.status(evidenceErr.status).json({ success: false, code: evidenceErr.code, message: evidenceErr.message });
   }
 
   const jobReference = doc.job?.dispatch_number || doc.job?.id;
@@ -875,6 +915,7 @@ export const getInvoicePdf = (req, res) => {
   const paymentInstr = doc.company_profile?.payment_instructions || null;
   const clientTax = doc.client?.tax_number || doc.client?.vat_number || doc.client?.tin || null;
 
+  const delSummary = formatDeliveryRefsSummary(doc.verifiedDeliveries, doc.lines);
   const model = {
     documentType: isPreviewMode ? "INVOICE_PREVIEW" : "INVOICE",
     documentTypeLabel: isPreviewMode ? "Invoice Preview (Not For Payment)" : "Invoice",
@@ -908,6 +949,8 @@ export const getInvoicePdf = (req, res) => {
         items: [
           { label: "Job Reference", ...refValue(jobReference, "Not") },
           { label: "Quote Ref", ...refValue(doc.quote ? `${doc.quote.quote_number} (rev ${doc.quote.revision_number ?? 0})` : null, "Not linked") },
+          ...(delSummary.deliveryNumbersText ? [{ label: "Delivery Note Ref", value: delSummary.deliveryNumbersText }] : []),
+          ...(delSummary.podRefsText ? [{ label: "Verified POD Ref", value: delSummary.podRefsText }] : []),
           { label: "Supplier Tax ID", ...refValue(supplierTax, "Tax ID incomplete") },
           { label: "Client Tax ID", ...refValue(clientTax, "Not recorded") }
         ]

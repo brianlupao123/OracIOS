@@ -2,6 +2,7 @@ import { isEligibleForDb } from "./timesheetEligibility.js";
 import { invoiceVarianceGate } from "./timesheetWorkflow.js";
 import { poScopeGate } from "./poVariance.js";
 import { countedTimesheets, pendingKioskTimesheets, reviewBlockedReason } from "./timesheetReview.js";
+import { collectVerifiedSupplyEvidence } from "./invoiceEvidenceRules.js";
 
 function linkedTimesheetEvidenceBlock(db, job) {
   const linkedHours = new Map();
@@ -63,27 +64,48 @@ export function invoiceReadinessBlock(db, job) {
     return { code: "VERIFIED_PO_AMOUNT_INVALID", message: "Invoice blocked: the verified PO must have a positive numeric amount.", status: 409 };
   }
 
-  if (!db.field_worksheets.some((item) => item.dispatch_card_id === job.id && isEligibleForDb(db, item))) {
-    return { code: "APPROVED_WORKSHEET_REQUIRED", message: "Invoice blocked: at least one supervisor-approved worksheet is required.", status: 400 };
+  const supplyEvidence = collectVerifiedSupplyEvidence(db, quote, po, job);
+
+  if (supplyEvidence.requiresServiceApproval) {
+    if (!db.field_worksheets.some((item) => item.dispatch_card_id === job.id && isEligibleForDb(db, item))) {
+      return { code: "APPROVED_WORKSHEET_REQUIRED", message: "Invoice blocked: at least one supervisor-approved worksheet is required.", status: 400 };
+    }
+
+    const evidenceBlock = linkedTimesheetEvidenceBlock(db, job);
+    if (evidenceBlock) return evidenceBlock;
+
+    const pendingKiosk = pendingKioskTimesheets(db, job.id);
+    if (pendingKiosk.length > 0) {
+      const detail = pendingKiosk.length === 1 ? "entry is" : "entries are";
+      const reason = reviewBlockedReason(db, job);
+      return {
+        code: "KIOSK_REVIEW_PENDING",
+        message: `Invoice blocked: ${pendingKiosk.length} kiosk timesheet ${detail} awaiting Supervisor review.${reason ? ` ${reason}` : ""}`,
+        status: 400
+      };
+    }
   }
 
-  const evidenceBlock = linkedTimesheetEvidenceBlock(db, job);
-  if (evidenceBlock) return evidenceBlock;
+  if (supplyEvidence.requiresSupplyDelivery) {
+    if (supplyEvidence.verifiedTotalMicro <= 0) {
+      return {
+        code: "DELIVERY_EVIDENCE_MISSING",
+        message: "Invoice blocked: verified customer delivery (POD) is required for supply order lines.",
+        status: 409
+      };
+    }
+    if (supplyEvidence.billableTotalMicro <= 0) {
+      return {
+        code: "INVOICE_EXCEEDS_VERIFIED_DELIVERY",
+        message: "Invoice blocked: no unbilled verified customer delivery quantity remains on this supply order.",
+        status: 409
+      };
+    }
+  }
 
   const dispatchMaterials = (db.material_usage || []).filter((item) => item.dispatch_card_id === job.id);
   if (dispatchMaterials.some((item) => !Number.isFinite(Number(item.total_cost)) || Number(item.total_cost) < 0)) {
     return { code: "INVALID_INVOICE_MATERIAL_VALUE", message: "Invoice blocked: a material usage record has an invalid amount.", status: 409 };
-  }
-
-  const pendingKiosk = pendingKioskTimesheets(db, job.id);
-  if (pendingKiosk.length > 0) {
-    const detail = pendingKiosk.length === 1 ? "entry is" : "entries are";
-    const reason = reviewBlockedReason(db, job);
-    return {
-      code: "KIOSK_REVIEW_PENDING",
-      message: `Invoice blocked: ${pendingKiosk.length} kiosk timesheet ${detail} awaiting Supervisor review.${reason ? ` ${reason}` : ""}`,
-      status: 400
-    };
   }
 
   if (po.requires_amendment) {
@@ -109,27 +131,55 @@ export function invoiceReadinessBlock(db, job) {
     };
   }
 
-  const variance = invoiceVarianceGate(db, job.id);
-  if (!variance.allow) {
-    return { code: "INVOICE_VARIANCE_BLOCK", message: variance.reason, status: 409 };
-  }
+  if (supplyEvidence.requiresServiceApproval) {
+    const variance = invoiceVarianceGate(db, job.id);
+    if (!variance.allow) {
+      return { code: "INVOICE_VARIANCE_BLOCK", message: variance.reason, status: 409 };
+    }
 
-  // Certified hours vs quoted/PO hours (dark under the same flag). Cleared only by Sales evidence for this exact overrun.
-  const scope = poScopeGate(db, job);
-  if (!scope.allow) {
-    return { code: "PO_SCOPE_OVERRUN_UNRESOLVED", message: scope.reason, status: 409 };
+    // Certified hours vs quoted/PO hours (dark under the same flag). Cleared only by Sales evidence for this exact overrun.
+    const scope = poScopeGate(db, job);
+    if (!scope.allow) {
+      return { code: "PO_SCOPE_OVERRUN_UNRESOLVED", message: scope.reason, status: 409 };
+    }
   }
 
   return null;
 }
 
 export function calculateLegacyInvoiceAmounts(db, job, quote) {
-  const timesheets = countedTimesheets(db, job.id);
+  const po = (db.purchase_orders || []).find((item) => item.id === job.purchase_order_id || item.quotation_id === quote.id) || null;
+  const supplyEvidence = collectVerifiedSupplyEvidence(db, quote, po, job);
+  const timesheets = supplyEvidence.requiresServiceApproval ? countedTimesheets(db, job.id) : [];
   const materials = (db.material_usage || []).filter((item) => item.dispatch_card_id === job.id);
   const laborTotal = timesheets.reduce((sum, item) => sum + Number(item.hours_logged) * Number(item.hourly_rate), 0);
   const laborHours = timesheets.reduce((sum, item) => sum + Number(item.hours_logged), 0);
-  const materialTotal = materials.reduce((sum, item) => sum + Number(item.total_cost), 0);
-  return { timesheets, materials, laborTotal, laborHours, materialTotal, total: laborTotal + materialTotal || Number(quote.total_amount) };
+  const legacyMaterialTotal = materials.reduce((sum, item) => sum + Number(item.total_cost), 0);
+  const verifiedSupplyTotal = Number((supplyEvidence.billableSupplyCents / 100).toFixed(2));
+
+  if (supplyEvidence.requiresSupplyDelivery) {
+    const materialTotal = verifiedSupplyTotal;
+    const total = Number((laborTotal + materialTotal).toFixed(2));
+    return {
+      timesheets,
+      materials,
+      supplyItems: supplyEvidence.billableSupplyItems,
+      laborTotal,
+      laborHours,
+      materialTotal,
+      total
+    };
+  }
+
+  return {
+    timesheets,
+    materials,
+    supplyItems: [],
+    laborTotal,
+    laborHours,
+    materialTotal: legacyMaterialTotal,
+    total: laborTotal + legacyMaterialTotal || Number(quote.total_amount)
+  };
 }
 
 function finiteAmount(value) {

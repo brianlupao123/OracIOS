@@ -783,7 +783,7 @@ export const CreateV5InvoiceDraftSchema = z.object({
   lines: z.array(z.object({
     quote_line_id: z.string().min(1),
     sources: z.array(z.object({
-      source_type: z.enum(["field_worksheet", "material_usage"]),
+      source_type: z.enum(["field_worksheet", "material_usage", "customer_delivery"]),
       source_id: z.string().min(1),
       quantity: z.number().positive().refine((v) => Math.abs(v * 1000000 - Math.round(v * 1000000)) < 1e-7, "Invalid decimal precision")
     })).optional()

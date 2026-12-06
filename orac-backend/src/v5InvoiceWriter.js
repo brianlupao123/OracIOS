@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import { isV5Verified, v5SignatureState, v5VerifiedHoursByQuoteLine } from "./v5SignatureEvidence.js";
 import { v5InvoiceWriterRefusal } from "./v5InvoiceWriterPolicy.js";
+import { isVerifiedCustomerDelivery } from "./invoiceEvidenceRules.js";
 
 const MICRO_UNITS = 1000000;
 const active = (record) => String(record?.status || "").toLowerCase() !== "voided";
@@ -98,11 +99,26 @@ function validAmendmentLink(db, dispatchId, quoteId) {
 }
 
 function sourceFor(db, dispatchId, type, id) {
+  if (type === "customer_delivery") {
+    const dispatch = (db.dispatch_cards || []).find((d) => d.id === dispatchId) || null;
+    return [...(db.customer_deliveries || []), ...(db.delivery_notes || [])].find((item) =>
+      item.id === id && (
+        item.dispatch_card_id === dispatchId ||
+        (dispatch?.quotation_id && item.quotation_id === dispatch.quotation_id) ||
+        (dispatch?.purchase_order_id && item.purchase_order_id === dispatch.purchase_order_id)
+      )
+    ) || null;
+  }
   const collection = type === "field_worksheet" ? db.field_worksheets : db.material_usage;
   return (collection || []).find((item) => item.id === id && item.dispatch_card_id === dispatchId) || null;
 }
 
-function sourceCapacityMicro(db, source, sourceType) {
+function sourceCapacityMicro(db, source, sourceType, quoteLineId = null) {
+  if (sourceType === "customer_delivery") {
+    const line = (source.lines || []).find((dl) => !quoteLineId || dl.quote_line_id === quoteLineId) || null;
+    if (!line) return null;
+    return toMicroUnits(Number(line.delivered_quantity ?? line.accepted_quantity ?? line.quantity));
+  }
   return toMicroUnits(sourceType === "field_worksheet" ? Number(source.hours) : Number(source.quantity_used));
 }
 
@@ -162,9 +178,14 @@ function issuedLineMicroUnits(db, lineId) {
 }
 
 function sourceAvailabilityMicro(db, line, sourceType, source, isOriginal) {
-  const capacity = sourceCapacityMicro(db, source, sourceType);
+  const capacity = sourceCapacityMicro(db, source, sourceType, line?.id || null);
   if (capacity === null) return 0;
   let available = capacity - consumedMicroUnits(db, sourceType, source.id);
+  if (sourceType === "customer_delivery") {
+    const dnLine = (source.lines || []).find((dl) => dl.quote_line_id === line.id) || null;
+    if (!dnLine || !isVerifiedCustomerDelivery(source, dnLine)) return 0;
+    return Math.max(0, available);
+  }
   const claims = amendmentAllocations(db, sourceType, source.id);
   if (isOriginal) {
     const linked = sourceType === "field_worksheet"
@@ -274,6 +295,27 @@ export function v5InvoiceDraftWorkspace(db, dispatchId, { storeDriver } = {}) {
       }
       return srcObj;
     }).filter((source) => source.selectable);
+    if (line.pricing_basis === "material") {
+      const deliveries = [...(db.customer_deliveries || []), ...(db.delivery_notes || [])].filter((dn) =>
+        dn.dispatch_card_id === dispatch.id || dn.quotation_id === quote.id || dn.purchase_order_id === po?.id
+      );
+      for (const dn of deliveries) {
+        const availMicro = sourceAvailabilityMicro(db, line, "customer_delivery", dn, isOriginal);
+        if (availMicro > 0) {
+          availableSources.push({
+            source_type: "customer_delivery",
+            source_id: dn.id,
+            delivery_number: dn.delivery_number || dn.id,
+            proof_of_delivery_ref: dn.proof_of_delivery_ref || dn.pod_id || null,
+            available_quantity: fromMicroUnits(availMicro),
+            available_micro_units: availMicro,
+            unit: "quantity",
+            evidence_status: "pod_verified",
+            selectable: true
+          });
+        }
+      }
+    }
     const evidence = ["minimum_hours", "fixed"].includes(line.pricing_basis)
       ? v5InvoiceLineEvidence(db, dispatch.id, line.id) : null;
     return [{
@@ -405,7 +447,7 @@ export function buildV5InvoiceCandidate(db, dispatchId, requestedLines, { storeD
       sourceIds.add(sourceKey);
       const source = sourceFor(db, dispatch.id, requestedSource.source_type, requestedSource.source_id);
       const requestedMicro = toMicroUnits(requestedSource.quantity);
-      const capacity = source && sourceCapacityMicro(db, source, requestedSource.source_type);
+      const capacity = source && sourceCapacityMicro(db, source, requestedSource.source_type, line.id);
       if (!source || requestedMicro === null || capacity === null) {
         add(blockers, "V5_EVIDENCE_SOURCE_INVALID", "An evidence source is missing or has an invalid quantity.", { quote_line_id: line.id, source_id: requestedSource.source_id });
         sourceError = true;
@@ -431,19 +473,31 @@ export function buildV5InvoiceCandidate(db, dispatchId, requestedLines, { storeD
         sourceError = true;
         continue;
       }
+      if (requestedSource.source_type === "customer_delivery") {
+        const dnLine = (source.lines || []).find((dl) => dl.quote_line_id === line.id) || null;
+        if (line.pricing_basis !== "material" || !dnLine || !isVerifiedCustomerDelivery(source, dnLine)) {
+          add(blockers, "V5_DELIVERY_EVIDENCE_INELIGIBLE", "Only verified outbound customer deliveries (POD) can cover a supply line.", { quote_line_id: line.id, source_id: source.id });
+          sourceError = true;
+          continue;
+        }
+      }
       const alreadyConsumed = consumedMicroUnits(db, requestedSource.source_type, source.id);
-      const amendmentClaims = amendmentAllocations(db, requestedSource.source_type, source.id)
-        .reduce((total, item) => total + (toMicroUnits(Number(item.quantity)) ?? 0), 0);
-      let available = capacity - alreadyConsumed;
-      if (isOriginal) {
-        if (requestedSource.source_type === "field_worksheet" && source.quote_line_id !== line.id) available = -1;
-        if (requestedSource.source_type === "material_usage" && currentOriginalAllocation(db, source.id)?.quote_line_id !== line.id) available = -1;
-        available -= amendmentClaims;
-      } else {
-        const claim = amendmentAllocations(db, requestedSource.source_type, source.id)
-          .filter((item) => item.amendment_quote_line_id === line.id)
+      const amendmentClaims = requestedSource.source_type === "customer_delivery"
+        ? 0
+        : amendmentAllocations(db, requestedSource.source_type, source.id)
           .reduce((total, item) => total + (toMicroUnits(Number(item.quantity)) ?? 0), 0);
-        available = Math.min(available, claim);
+      let available = capacity - alreadyConsumed;
+      if (requestedSource.source_type !== "customer_delivery") {
+        if (isOriginal) {
+          if (requestedSource.source_type === "field_worksheet" && source.quote_line_id !== line.id) available = -1;
+          if (requestedSource.source_type === "material_usage" && currentOriginalAllocation(db, source.id)?.quote_line_id !== line.id) available = -1;
+          available -= amendmentClaims;
+        } else {
+          const claim = amendmentAllocations(db, requestedSource.source_type, source.id)
+            .filter((item) => item.amendment_quote_line_id === line.id)
+            .reduce((total, item) => total + (toMicroUnits(Number(item.quantity)) ?? 0), 0);
+          available = Math.min(available, claim);
+        }
       }
       if (requestedMicro > available) {
         add(blockers, "V5_EVIDENCE_SOURCE_EXHAUSTED", "The requested source portion is not available to this quote line.", { quote_line_id: line.id, source_id: source.id });

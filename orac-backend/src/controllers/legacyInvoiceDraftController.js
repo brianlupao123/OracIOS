@@ -59,7 +59,18 @@ function candidate(db, dispatch, quote) {
       register_ids: registerIds,
       worksheet_register_coverage: worksheetCoverage
     } : {}),
-    material_ids: (amounts.materials || []).map((item) => item.id).sort()
+    material_ids: (amounts.materials || []).map((item) => item.id).sort(),
+    ...(Array.isArray(amounts.supplyItems) && amounts.supplyItems.length > 0 ? {
+      delivery_ids: [...new Set(amounts.supplyItems.map((s) => s.delivery_id).filter(Boolean))].sort(),
+      proof_of_delivery_refs: [...new Set(amounts.supplyItems.map((s) => s.proof_of_delivery_ref).filter(Boolean))].sort(),
+      supply_items: amounts.supplyItems.map((s) => ({
+        quote_line_id: s.quote_line_id,
+        delivery_id: s.delivery_id,
+        quantity: s.quantity,
+        quantity_micro: s.quantity_micro,
+        line_total_cents: s.line_total_cents
+      }))
+    } : {})
   };
   return {
     ...snapshot,

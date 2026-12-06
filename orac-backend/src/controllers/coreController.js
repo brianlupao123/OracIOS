@@ -114,7 +114,9 @@ const clientScopedResolvers = {
   },
   invoices: (item, db) => {
     const job = db.dispatch_cards.find((d) => d.id === item.dispatch_card_id);
-    return job ? (db.quotes.find((q) => q.id === job.quotation_id)?.client_id || null) : null;
+    if (job) return db.quotes.find((q) => q.id === job.quotation_id)?.client_id || item.client_id || null;
+    if (item.quotation_id) return db.quotes.find((q) => q.id === item.quotation_id)?.client_id || item.client_id || null;
+    return item.client_id || null;
   }
 };
 
