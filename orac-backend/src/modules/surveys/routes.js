@@ -5,11 +5,12 @@ import { Router } from "express";
 import {
   bookSurvey, listSurveys, getSurveyMeetingAccess,
   completeSurveyWithNotes, extractSurveyAiScopeAndDraftQuote, getSurveySummary,
-  convertBookingToSurvey
+  convertBookingToSurvey, getSurveyBookingOptions
 } from "../../controllers/surveyController.js";
 
 const surveysRouter = Router();
 
+surveysRouter.get("/surveys/booking-options", getSurveyBookingOptions);
 surveysRouter.post("/surveys/book", bookSurvey);
 surveysRouter.post("/surveys/convert-booking", convertBookingToSurvey);
 surveysRouter.get("/surveys", listSurveys);

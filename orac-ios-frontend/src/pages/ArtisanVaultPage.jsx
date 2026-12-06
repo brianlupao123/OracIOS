@@ -1,5 +1,7 @@
 import React, { useEffect, useState } from "react";
-import { artisans } from "../api/client.js";
+import { artisans, technicianProfiles } from "../api/client.js";
+import TechnicianChooser from "../components/TechnicianChooser.jsx";
+import { chooserStateFromResult } from "../lib/technicianChooserModel.js";
 import RegisterTable from "../components/RegisterTable.jsx";
 import Modal from "../components/Modal.jsx";
 import PageHeaderBanner from "../components/PageHeaderBanner.jsx";
@@ -21,6 +23,15 @@ export default function ArtisanVaultPage({ user }) {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [successMsg, setSuccessMsg] = useState("");
+  // Batch 4.2: Technician list for the pickers. The server decides who may read it (viewTechnicianProfiles);
+  // a role without access keeps the typed fields. Nothing about the list is stored in the browser.
+  const [chooser, setChooser] = useState({ status: "loading", options: [] });
+  async function loadTechnicians() {
+    setChooser({ status: "loading", options: [] });
+    try { setChooser(chooserStateFromResult({ data: await technicianProfiles.list() })); }
+    catch (error) { setChooser(chooserStateFromResult({ error })); }
+  }
+  useEffect(() => { loadTechnicians(); }, []);
 
   const [summary, setSummary] = useState(null);
   const [quals, setQuals] = useState([]);
@@ -310,8 +321,8 @@ export default function ArtisanVaultPage({ user }) {
             <form onSubmit={handleVerifyGate} className="mt-6 space-y-4">
               <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
                 <div>
-                  <label className="block text-sm font-medium text-gray-700 dark:text-gray-300">Dispatch Card ID</label>
-                  <input
+                  <label htmlFor="artisan-dispatch-card-id" className="block text-sm font-medium text-gray-700 dark:text-gray-300">Dispatch Card ID</label>
+                  <input id="artisan-dispatch-card-id"
                     type="text"
                     required
                     value={gateTest.dispatch_card_id}
@@ -320,18 +331,13 @@ export default function ArtisanVaultPage({ user }) {
                   />
                 </div>
                 <div>
-                  <label className="block text-sm font-medium text-gray-700 dark:text-gray-300">Technician ID</label>
-                  <input
-                    type="text"
-                    required
-                    value={gateTest.technician_id}
-                    onChange={(e) => setGateTest({ ...gateTest, technician_id: e.target.value })}
-                    className="mt-1 block w-full rounded-md border border-gray-300 dark:border-gray-700 bg-white dark:bg-gray-800 px-3 py-2 text-sm text-gray-900 dark:text-white"
-                  />
+                  <TechnicianChooser idField="artisan-technician-id" withName={false} chooser={chooser} onRetry={loadTechnicians}
+                    value={{ technician_id: gateTest.technician_id, technician_name: "" }}
+                    onChange={(picked) => setGateTest({ ...gateTest, technician_id: picked.technician_id })} />
                 </div>
                 <div>
-                  <label className="block text-sm font-medium text-gray-700 dark:text-gray-300">Target Mining Site</label>
-                  <select
+                  <label htmlFor="artisan-target-mining-site" className="block text-sm font-medium text-gray-700 dark:text-gray-300">Target Mining Site</label>
+                  <select id="artisan-target-mining-site"
                     value={gateTest.mine_site}
                     onChange={(e) => setGateTest({ ...gateTest, mine_site: e.target.value })}
                     className="mt-1 block w-full rounded-md border border-gray-300 dark:border-gray-700 bg-white dark:bg-gray-800 px-3 py-2 text-sm text-gray-900 dark:text-white"
@@ -376,32 +382,17 @@ export default function ArtisanVaultPage({ user }) {
         <Modal isOpen={qualModalOpen} title="Register Artisan Qualification in Vault" onClose={() => setQualModalOpen(false)}>
           <form onSubmit={handleCreateQual} className="space-y-4">
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-              <div>
-                <label className="block text-sm font-medium text-gray-700 dark:text-gray-300">Technician ID</label>
-                <input
-                  type="text"
-                  required
-                  value={qualForm.technician_id}
-                  onChange={(e) => setQualForm({ ...qualForm, technician_id: e.target.value })}
-                  className="mt-1 block w-full rounded-md border border-gray-300 dark:border-gray-700 bg-white dark:bg-gray-800 px-3 py-2 text-sm text-gray-900 dark:text-white"
-                />
-              </div>
-              <div>
-                <label className="block text-sm font-medium text-gray-700 dark:text-gray-300">Technician Name</label>
-                <input
-                  type="text"
-                  required
-                  value={qualForm.technician_name}
-                  onChange={(e) => setQualForm({ ...qualForm, technician_name: e.target.value })}
-                  className="mt-1 block w-full rounded-md border border-gray-300 dark:border-gray-700 bg-white dark:bg-gray-800 px-3 py-2 text-sm text-gray-900 dark:text-white"
-                />
+              <div className="md:col-span-2">
+                <TechnicianChooser idField="artisan-technician-id-2" nameField="artisan-technician-name" chooser={chooser} onRetry={loadTechnicians}
+                  value={{ technician_id: qualForm.technician_id, technician_name: qualForm.technician_name }}
+                  onChange={(picked) => setQualForm({ ...qualForm, ...picked })} />
               </div>
             </div>
 
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
               <div>
-                <label className="block text-sm font-medium text-gray-700 dark:text-gray-300">Trade Discipline</label>
-                <select
+                <label htmlFor="artisan-trade-discipline" className="block text-sm font-medium text-gray-700 dark:text-gray-300">Trade Discipline</label>
+                <select id="artisan-trade-discipline"
                   value={qualForm.trade_discipline}
                   onChange={(e) => setQualForm({ ...qualForm, trade_discipline: e.target.value })}
                   className="mt-1 block w-full rounded-md border border-gray-300 dark:border-gray-700 bg-white dark:bg-gray-800 px-3 py-2 text-sm text-gray-900 dark:text-white"
@@ -415,8 +406,8 @@ export default function ArtisanVaultPage({ user }) {
                 </select>
               </div>
               <div>
-                <label className="block text-sm font-medium text-gray-700 dark:text-gray-300">Qualification Type</label>
-                <select
+                <label htmlFor="artisan-qualification-type" className="block text-sm font-medium text-gray-700 dark:text-gray-300">Qualification Type</label>
+                <select id="artisan-qualification-type"
                   value={qualForm.qualification_type}
                   onChange={(e) => setQualForm({ ...qualForm, qualification_type: e.target.value })}
                   className="mt-1 block w-full rounded-md border border-gray-300 dark:border-gray-700 bg-white dark:bg-gray-800 px-3 py-2 text-sm text-gray-900 dark:text-white"
@@ -434,8 +425,8 @@ export default function ArtisanVaultPage({ user }) {
 
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
               <div>
-                <label className="block text-sm font-medium text-gray-700 dark:text-gray-300">Certificate Number</label>
-                <input
+                <label htmlFor="artisan-certificate-number" className="block text-sm font-medium text-gray-700 dark:text-gray-300">Certificate Number</label>
+                <input id="artisan-certificate-number"
                   type="text"
                   required
                   value={qualForm.certificate_number}
@@ -444,8 +435,8 @@ export default function ArtisanVaultPage({ user }) {
                 />
               </div>
               <div>
-                <label className="block text-sm font-medium text-gray-700 dark:text-gray-300">Issuing Authority</label>
-                <input
+                <label htmlFor="artisan-issuing-authority" className="block text-sm font-medium text-gray-700 dark:text-gray-300">Issuing Authority</label>
+                <input id="artisan-issuing-authority"
                   type="text"
                   required
                   value={qualForm.issuing_authority}
@@ -457,8 +448,8 @@ export default function ArtisanVaultPage({ user }) {
 
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
               <div>
-                <label className="block text-sm font-medium text-gray-700 dark:text-gray-300">Issue Date</label>
-                <input
+                <label htmlFor="artisan-issue-date" className="block text-sm font-medium text-gray-700 dark:text-gray-300">Issue Date</label>
+                <input id="artisan-issue-date"
                   type="date"
                   required
                   value={qualForm.issue_date}
@@ -467,8 +458,8 @@ export default function ArtisanVaultPage({ user }) {
                 />
               </div>
               <div>
-                <label className="block text-sm font-medium text-gray-700 dark:text-gray-300">Expiry Date</label>
-                <input
+                <label htmlFor="artisan-expiry-date" className="block text-sm font-medium text-gray-700 dark:text-gray-300">Expiry Date</label>
+                <input id="artisan-expiry-date"
                   type="date"
                   required
                   value={qualForm.expiry_date}
@@ -495,32 +486,17 @@ export default function ArtisanVaultPage({ user }) {
         <Modal isOpen={indModalOpen} title="Record Mine Site Induction" onClose={() => setIndModalOpen(false)}>
           <form onSubmit={handleRecordInd} className="space-y-4">
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-              <div>
-                <label className="block text-sm font-medium text-gray-700 dark:text-gray-300">Technician ID</label>
-                <input
-                  type="text"
-                  required
-                  value={indForm.technician_id}
-                  onChange={(e) => setIndForm({ ...indForm, technician_id: e.target.value })}
-                  className="mt-1 block w-full rounded-md border border-gray-300 dark:border-gray-700 bg-white dark:bg-gray-800 px-3 py-2 text-sm text-gray-900 dark:text-white"
-                />
-              </div>
-              <div>
-                <label className="block text-sm font-medium text-gray-700 dark:text-gray-300">Technician Name</label>
-                <input
-                  type="text"
-                  required
-                  value={indForm.technician_name}
-                  onChange={(e) => setIndForm({ ...indForm, technician_name: e.target.value })}
-                  className="mt-1 block w-full rounded-md border border-gray-300 dark:border-gray-700 bg-white dark:bg-gray-800 px-3 py-2 text-sm text-gray-900 dark:text-white"
-                />
+              <div className="md:col-span-2">
+                <TechnicianChooser idField="artisan-technician-id-3" nameField="artisan-technician-name-2" chooser={chooser} onRetry={loadTechnicians}
+                  value={{ technician_id: indForm.technician_id, technician_name: indForm.technician_name }}
+                  onChange={(picked) => setIndForm({ ...indForm, ...picked })} />
               </div>
             </div>
 
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
               <div>
-                <label className="block text-sm font-medium text-gray-700 dark:text-gray-300">Mining Site</label>
-                <select
+                <label htmlFor="artisan-mining-site" className="block text-sm font-medium text-gray-700 dark:text-gray-300">Mining Site</label>
+                <select id="artisan-mining-site"
                   value={indForm.mine_site}
                   onChange={(e) => setIndForm({ ...indForm, mine_site: e.target.value })}
                   className="mt-1 block w-full rounded-md border border-gray-300 dark:border-gray-700 bg-white dark:bg-gray-800 px-3 py-2 text-sm text-gray-900 dark:text-white"
@@ -533,8 +509,8 @@ export default function ArtisanVaultPage({ user }) {
                 </select>
               </div>
               <div>
-                <label className="block text-sm font-medium text-gray-700 dark:text-gray-300">Induction Card Number</label>
-                <input
+                <label htmlFor="artisan-induction-card-number" className="block text-sm font-medium text-gray-700 dark:text-gray-300">Induction Card Number</label>
+                <input id="artisan-induction-card-number"
                   type="text"
                   required
                   value={indForm.induction_card_number}
@@ -546,8 +522,8 @@ export default function ArtisanVaultPage({ user }) {
 
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
               <div>
-                <label className="block text-sm font-medium text-gray-700 dark:text-gray-300">Induction Date</label>
-                <input
+                <label htmlFor="artisan-induction-date" className="block text-sm font-medium text-gray-700 dark:text-gray-300">Induction Date</label>
+                <input id="artisan-induction-date"
                   type="date"
                   required
                   value={indForm.induction_date}
@@ -556,8 +532,8 @@ export default function ArtisanVaultPage({ user }) {
                 />
               </div>
               <div>
-                <label className="block text-sm font-medium text-gray-700 dark:text-gray-300">Expiry Date</label>
-                <input
+                <label htmlFor="artisan-expiry-date-2" className="block text-sm font-medium text-gray-700 dark:text-gray-300">Expiry Date</label>
+                <input id="artisan-expiry-date-2"
                   type="date"
                   required
                   value={indForm.expiry_date}

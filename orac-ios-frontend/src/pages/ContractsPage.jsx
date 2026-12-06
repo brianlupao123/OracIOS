@@ -1,4 +1,6 @@
+import { childEmptyMessage, tagsForClient } from "../lib/clientScope.js";
 import React, { useCallback, useEffect, useMemo, useState } from "react";
+import Field from "../components/ui/Field.jsx"; // Batch 3.4: shared Field replaces the local copy (same id/label/error/hint props)
 import { collections, contracts, maintenanceSchedules } from "../api/client.js";
 import { Icon, ICONS } from "../components/icons.jsx";
 import PageHeaderBanner from "../components/PageHeaderBanner.jsx";
@@ -31,17 +33,6 @@ const STATUS_STYLES = {
 
 const EMPTY_CONTRACT = { client_id: "", title: "", start_date: "", end_date: "", total_value: "", status: "Draft" };
 const EMPTY_SCHEDULE = { contract_id: "", equipment_tag_id: "", frequency: "Monthly", next_due_date: "", notes: "" };
-
-function Field({ id, label, error, hint, children }) {
-  return (
-    <div>
-      <label htmlFor={id} className="mb-1 block text-sm font-medium text-orac-slate">{label}</label>
-      {children}
-      {hint && !error && <p id={`${id}-hint`} className="mt-1 text-xs text-gray-500">{hint}</p>}
-      {error && <p id={`${id}-error`} className="mt-1 text-xs font-medium text-red-700">{error}</p>}
-    </div>
-  );
-}
 
 const fieldProps = (id, error, hint) => ({
   id,
@@ -113,7 +104,14 @@ function ScheduleForm({ draft, openContracts, contractById, tags, submitting, on
   const { mode, values, errors, serverError, original } = draft;
   const editing = mode === "edit";
   const contract = contractById.get(editing ? original.contract_id : values.contract_id) || null;
-  const set = (key) => (event) => onChange({ ...values, [key]: event.target.value });
+  // Changing the contract clears an equipment tag that does not belong to the new contract's client.
+  const set = (key) => (event) => {
+    const next = { ...values, [key]: event.target.value };
+    if (key === "contract_id") next.equipment_tag_id = "";
+    onChange(next);
+  };
+  const clientTags = tagsForClient(tags, contract?.client_id, original?.equipment_tag_id);
+  const tagHint = childEmptyMessage({ parentChosen: Boolean(contract), parentNoun: "contract", childCount: clientTags.length, childNoun: "equipment", loadFailed: false });
 
   return (
     <form onSubmit={onSubmit} noValidate aria-labelledby="schedule-form-title" className="space-y-4 border-b border-gray-200 bg-gray-50 p-4" data-evidence="schedule-form">
@@ -154,11 +152,11 @@ function ScheduleForm({ draft, openContracts, contractById, tags, submitting, on
         id="schedule-equipment_tag_id"
         label="Equipment tag (optional)"
         error={errors.equipment_tag_id}
-        hint="Leave empty to cover the whole contract. Only equipment belonging to the contract's client is accepted."
+        hint={tagHint || "Leave empty to cover the whole contract. Only this client's equipment is listed"}
       >
         <select {...fieldProps("schedule-equipment_tag_id", errors.equipment_tag_id, true)} value={values.equipment_tag_id} onChange={set("equipment_tag_id")} disabled={submitting}>
           <option value="">No specific equipment</option>
-          {tags.filter((tag) => tag.is_active !== false || tag.id === original?.equipment_tag_id).map((tag) => (
+          {clientTags.map((tag) => (
             <option key={tag.id} value={tag.id}>{tag.tag_code} {tag.equipment_name}</option>
           ))}
         </select>

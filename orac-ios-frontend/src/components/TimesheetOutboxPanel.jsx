@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useState } from "react";
 import { dispatch } from "../api/client.js";
 import { listOutbox, retryItem, removeFromOutbox } from "../offlineTimesheetOutbox.js";
+import ConfirmDialog from "./ui/ConfirmDialog.jsx";
 import { OUTBOX_CHANGED, OUTBOX_SYNC_DONE, runOutboxSync, isOutboxSyncing, subscribeOutbox, notifyOutboxChanged } from "../offlineOutboxSync.js";
 
 // Timesheets saved on this device and not yet accepted by the server. The background sending is done by
@@ -13,6 +14,7 @@ export default function TimesheetOutboxPanel({ user, refreshKey, onSynced }) {
   const [items, setItems] = useState([]);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState("");
+  const [removing, setRemoving] = useState(null); // Batch 5.1: in-page confirm before deleting an unsent Timesheet
 
   const reload = useCallback(() => { setItems(listOutbox(storage(), user.id)); setBusy(isOutboxSyncing(user.id)); }, [user.id]);
 
@@ -53,13 +55,17 @@ export default function TimesheetOutboxPanel({ user, refreshKey, onSynced }) {
                 The server did not accept this Timesheet: {i.last_error}
                 <div className="mt-1 flex gap-3">
                   <button type="button" onClick={() => { retryItem(storage(), user.id, i.id); notifyOutboxChanged(); sync(); }} className="font-semibold underline">Try again</button>
-                  <button type="button" onClick={() => { if (window.confirm("Remove this unsent Timesheet from this device? It has not reached the server and cannot be recovered.")) { removeFromOutbox(storage(), user.id, i.id); notifyOutboxChanged(); } }} className="font-semibold text-red-800 underline">Remove from this device</button>
+                  <button type="button" onClick={() => setRemoving(i)} className="font-semibold text-red-800 underline">Remove from this device</button>
                 </div>
               </div>
             ) : <div className="text-xs text-gray-600">Will be sent automatically{i.attempts ? ` (tried ${i.attempts} time${i.attempts === 1 ? "" : "s"})` : ""}.</div>}
           </li>
         ))}
       </ul>
+      <ConfirmDialog isOpen={Boolean(removing)} title="Remove unsent Timesheet" tone="danger"
+        message="Remove this unsent Timesheet from this device? It has not reached the server and cannot be recovered."
+        confirmText="Remove from this device" onClose={() => setRemoving(null)}
+        onConfirm={() => { removeFromOutbox(storage(), user.id, removing.id); notifyOutboxChanged(); setRemoving(null); }} />
     </section>
   );
 }

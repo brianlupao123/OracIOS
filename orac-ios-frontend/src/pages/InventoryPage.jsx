@@ -52,6 +52,8 @@ export default function InventoryPage({ user }) {
 
   const [itemModal, setItemModal] = useState({ open: false, data: null });
   const [supplierModal, setSupplierModal] = useState({ open: false, data: null });
+  const [movementError, setMovementError] = useState("");
+  const movementErrorRef = useRef(null);
   const [itemModalError, setItemModalError] = useState("");
   const [supplierModalError, setSupplierModalError] = useState("");
   const [historyModal, setHistoryModal] = useState({ open: false, item: null, movements: [], loading: false, error: "" });
@@ -89,12 +91,17 @@ export default function InventoryPage({ user }) {
 
   useEffect(() => { if (activeTab === "reconciliation") loadReconciliation(); }, [activeTab]);
 
+  // A refused movement is explained next to the form that was submitted and takes focus,
+  // so it is not left at the top of the page, out of sight and unannounced.
+  useEffect(() => { if (movementError) movementErrorRef.current?.focus(); }, [movementError]);
+
   async function handleMovement(e) {
     e.preventDefault();
     if (submitting) return;
     setError("");
+    setMovementError("");
     const problem = movementProblem(form);
-    if (problem) { setError(problem); return; }
+    if (problem) { setMovementError(problem); return; }
     setSubmitting(true);
     try {
       const payload = {
@@ -119,7 +126,7 @@ export default function InventoryPage({ user }) {
     } catch (err) {
       // Gracefully show negative stock blocks from backend. The attempt key is kept, so retrying the
       // identical request cannot create a second movement if the first one actually succeeded.
-      setError(err.message);
+      setMovementError(err.message);
     } finally {
       setSubmitting(false);
     }
@@ -268,9 +275,15 @@ export default function InventoryPage({ user }) {
                     </Button>
                   </div>
                   <div className="space-y-4">
+                    {movementError && (
+                      <div ref={movementErrorRef} tabIndex={-1} role="alert" aria-labelledby="inv-movement-error-title" data-evidence="inventory-movement-error" className="rounded-lg border-2 border-orac-danger-text p-3">
+                        <h3 id="inv-movement-error-title" className="text-ux-label font-semibold text-orac-danger-text">The movement was not saved</h3>
+                        <p className="mt-1 text-ux-body text-orac-text-primary">{movementError}</p>
+                      </div>
+                    )}
                     <div>
-                      <label className="mb-1 block text-ux-label font-semibold text-orac-text-primary">Item</label>
-                      <select
+                      <label htmlFor="inv-item" className="mb-1 block text-ux-label font-semibold text-orac-text-primary">Item</label>
+                      <select id="inv-item"
                         value={form.stock_item_id}
                         onChange={(e) => {
                           const chosen = items.find((i) => i.id === e.target.value);
@@ -287,8 +300,8 @@ export default function InventoryPage({ user }) {
                     </div>
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                       <div>
-                        <label className="mb-1 block text-ux-label font-semibold text-orac-text-primary">Type</label>
-                        <select
+                        <label htmlFor="inv-type" className="mb-1 block text-ux-label font-semibold text-orac-text-primary">Type</label>
+                        <select id="inv-type"
                           value={form.movement_type}
                           onChange={(e) => setForm({ ...form, movement_type: e.target.value, category: "" })}
                           className="w-full min-h-[44px] rounded-lg border border-orac-border-strong px-3.5 py-2 text-ux-body text-orac-text-primary bg-orac-canvas focus:border-orac-accent focus:ring-2 focus:ring-orac-focus-ring/30"
@@ -299,8 +312,8 @@ export default function InventoryPage({ user }) {
                         </select>
                       </div>
                       <div>
-                        <label className="mb-1 block text-ux-label font-semibold text-orac-text-primary">Quantity</label>
-                        <input
+                        <label htmlFor="inv-quantity" className="mb-1 block text-ux-label font-semibold text-orac-text-primary">Quantity</label>
+                        <input id="inv-quantity"
                           type="number"
                           value={form.quantity}
                           onChange={(e) => setForm({ ...form, quantity: e.target.value })}
@@ -314,8 +327,8 @@ export default function InventoryPage({ user }) {
                       </div>
                     </div>
                     <div>
-                      <label className="mb-1 block text-ux-label font-semibold text-orac-text-primary">Reason</label>
-                      <input
+                      <label htmlFor="inv-reason" className="mb-1 block text-ux-label font-semibold text-orac-text-primary">Reason</label>
+                      <input id="inv-reason"
                         type="text"
                         value={form.reason}
                         onChange={(e) => setForm({ ...form, reason: e.target.value })}
@@ -327,23 +340,23 @@ export default function InventoryPage({ user }) {
                     {isSupplierReceipt(form) && (
                       <div data-evidence="inventory-receipt-source" className="space-y-3 rounded-lg border border-orac-border-default bg-orac-surface-muted p-4">
                         <div>
-                          <label className="mb-1 block text-ux-label font-semibold text-orac-text-primary">Received from (supplier)</label>
-                          <select data-evidence="inventory-receipt-supplier" value={form.supplier_id} onChange={(e) => setForm({ ...form, supplier_id: e.target.value })} className="w-full min-h-[44px] rounded-lg border border-orac-border-strong px-3.5 py-2 text-ux-body text-orac-text-primary bg-orac-canvas focus:border-orac-accent focus:ring-2 focus:ring-orac-focus-ring/30" required>
+                          <label htmlFor="inv-received-from-supplier" className="mb-1 block text-ux-label font-semibold text-orac-text-primary">Received from (supplier)</label>
+                          <select id="inv-received-from-supplier" data-evidence="inventory-receipt-supplier" value={form.supplier_id} onChange={(e) => setForm({ ...form, supplier_id: e.target.value })} className="w-full min-h-[44px] rounded-lg border border-orac-border-strong px-3.5 py-2 text-ux-body text-orac-text-primary bg-orac-canvas focus:border-orac-accent focus:ring-2 focus:ring-orac-focus-ring/30" required>
                             <option value="">Select supplier...</option>
                             {suppliers.map((s) => (<option key={s.id} value={s.id}>{s.name}</option>))}
                           </select>
                         </div>
                         <div>
-                          <label className="mb-1 block text-ux-label font-semibold text-orac-text-primary">Delivery note / supplier invoice no.</label>
-                          <input data-evidence="inventory-receipt-document" type="text" value={form.source_document_ref} onChange={(e) => setForm({ ...form, source_document_ref: e.target.value })} maxLength={120} className="w-full min-h-[44px] rounded-lg border border-orac-border-strong px-3.5 py-2 text-ux-body text-orac-text-primary bg-orac-canvas focus:border-orac-accent focus:ring-2 focus:ring-orac-focus-ring/30" required />
+                          <label htmlFor="inv-delivery-note-supplier-i" className="mb-1 block text-ux-label font-semibold text-orac-text-primary">Delivery note / supplier invoice no.</label>
+                          <input id="inv-delivery-note-supplier-i" data-evidence="inventory-receipt-document" type="text" value={form.source_document_ref} onChange={(e) => setForm({ ...form, source_document_ref: e.target.value })} maxLength={120} className="w-full min-h-[44px] rounded-lg border border-orac-border-strong px-3.5 py-2 text-ux-body text-orac-text-primary bg-orac-canvas focus:border-orac-accent focus:ring-2 focus:ring-orac-focus-ring/30" required />
                           <p className="mt-1 text-ux-caption text-orac-text-muted">Proof of delivery. A client purchase order is not supplier evidence.</p>
                         </div>
                       </div>
                     )}
                     {form.movement_type !== "out" && (
                       <div>
-                        <label className="mb-1 block text-ux-label font-semibold text-orac-text-primary">Category (optional)</label>
-                        <select data-evidence="inventory-movement-category" value={form.category} onChange={(e) => setForm({ ...form, category: e.target.value })} className="w-full min-h-[44px] rounded-lg border border-orac-border-strong px-3.5 py-2 text-ux-body text-orac-text-primary bg-orac-canvas focus:border-orac-accent focus:ring-2 focus:ring-orac-focus-ring/30">
+                        <label htmlFor="inv-category-optional" className="mb-1 block text-ux-label font-semibold text-orac-text-primary">Category (optional)</label>
+                        <select id="inv-category-optional" data-evidence="inventory-movement-category" value={form.category} onChange={(e) => setForm({ ...form, category: e.target.value })} className="w-full min-h-[44px] rounded-lg border border-orac-border-strong px-3.5 py-2 text-ux-body text-orac-text-primary bg-orac-canvas focus:border-orac-accent focus:ring-2 focus:ring-orac-focus-ring/30">
                           {form.movement_type === "in" ? (
                             <>
                               <option value="">Receipt</option>
@@ -551,19 +564,19 @@ export default function InventoryPage({ user }) {
       <Modal title={itemModal.data ? "Edit stock item" : "Create stock item"} isOpen={itemModal.open} onClose={() => { setItemModal({ open: false, data: null }); setItemModalError(""); }} size="lg">
         <form onSubmit={handleItemSave} className="space-y-4">
           {itemModalError && <ErrorBanner message={itemModalError} />}
-          <div><label className="mb-1 block text-ux-label font-semibold text-orac-text-primary">Item Code</label><input name="item_code" defaultValue={itemModal.data?.item_code || ""} required className="w-full min-h-[44px] rounded-lg border border-orac-border-strong px-3.5 py-2 text-ux-body text-orac-text-primary bg-orac-canvas focus:border-orac-accent focus:ring-2 focus:ring-orac-focus-ring/30" /></div>
-          <div><label className="mb-1 block text-ux-label font-semibold text-orac-text-primary">Item Name</label><input name="item_name" defaultValue={itemModal.data?.item_name || ""} required className="w-full min-h-[44px] rounded-lg border border-orac-border-strong px-3.5 py-2 text-ux-body text-orac-text-primary bg-orac-canvas focus:border-orac-accent focus:ring-2 focus:ring-orac-focus-ring/30" /></div>
+          <div><label htmlFor="inv-item-code" className="mb-1 block text-ux-label font-semibold text-orac-text-primary">Item Code</label><input id="inv-item-code" name="item_code" defaultValue={itemModal.data?.item_code || ""} required className="w-full min-h-[44px] rounded-lg border border-orac-border-strong px-3.5 py-2 text-ux-body text-orac-text-primary bg-orac-canvas focus:border-orac-accent focus:ring-2 focus:ring-orac-focus-ring/30" /></div>
+          <div><label htmlFor="inv-item-name" className="mb-1 block text-ux-label font-semibold text-orac-text-primary">Item Name</label><input id="inv-item-name" name="item_name" defaultValue={itemModal.data?.item_name || ""} required className="w-full min-h-[44px] rounded-lg border border-orac-border-strong px-3.5 py-2 text-ux-body text-orac-text-primary bg-orac-canvas focus:border-orac-accent focus:ring-2 focus:ring-orac-focus-ring/30" /></div>
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            <div><label className="mb-1 block text-ux-label font-semibold text-orac-text-primary">Unit of measure</label><input name="unit_of_measure" defaultValue={itemModal.data?.unit_of_measure || ""} required className="w-full min-h-[44px] rounded-lg border border-orac-border-strong px-3.5 py-2 text-ux-body text-orac-text-primary bg-orac-canvas focus:border-orac-accent focus:ring-2 focus:ring-orac-focus-ring/30" placeholder="e.g. m2, each, set" /></div>
-            <div><label className="mb-1 block text-ux-label font-semibold text-orac-text-primary">Unit cost</label><input name="unit_cost" type="number" step="0.01" defaultValue={itemModal.data?.unit_cost || "0"} required className="w-full min-h-[44px] rounded-lg border border-orac-border-strong px-3.5 py-2 text-ux-body text-orac-text-primary bg-orac-canvas focus:border-orac-accent focus:ring-2 focus:ring-orac-focus-ring/30" /></div>
+            <div><label htmlFor="inv-unit-of-measure" className="mb-1 block text-ux-label font-semibold text-orac-text-primary">Unit of measure</label><input id="inv-unit-of-measure" name="unit_of_measure" defaultValue={itemModal.data?.unit_of_measure || ""} required className="w-full min-h-[44px] rounded-lg border border-orac-border-strong px-3.5 py-2 text-ux-body text-orac-text-primary bg-orac-canvas focus:border-orac-accent focus:ring-2 focus:ring-orac-focus-ring/30" placeholder="e.g. m2, each, set" /></div>
+            <div><label htmlFor="inv-unit-cost" className="mb-1 block text-ux-label font-semibold text-orac-text-primary">Unit cost</label><input id="inv-unit-cost" name="unit_cost" type="number" step="0.01" defaultValue={itemModal.data?.unit_cost || "0"} required className="w-full min-h-[44px] rounded-lg border border-orac-border-strong px-3.5 py-2 text-ux-body text-orac-text-primary bg-orac-canvas focus:border-orac-accent focus:ring-2 focus:ring-orac-focus-ring/30" /></div>
           </div>
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            <div><label className="mb-1 block text-ux-label font-semibold text-orac-text-primary">Starting quantity on hand</label><input name="quantity_on_hand" type="number" defaultValue={itemModal.data?.quantity_on_hand || "0"} disabled={!!itemModal.data} className="w-full min-h-[44px] rounded-lg border border-orac-border-strong px-3.5 py-2 text-ux-body text-orac-text-primary bg-orac-surface-muted focus:border-orac-accent focus:ring-2 focus:ring-orac-focus-ring/30 disabled:text-orac-text-muted" /></div>
-            <div><label className="mb-1 block text-ux-label font-semibold text-orac-text-primary">Reorder level</label><input name="reorder_level" type="number" defaultValue={itemModal.data?.reorder_level || "0"} required className="w-full min-h-[44px] rounded-lg border border-orac-border-strong px-3.5 py-2 text-ux-body text-orac-text-primary bg-orac-canvas focus:border-orac-accent focus:ring-2 focus:ring-orac-focus-ring/30" /></div>
+            <div><label htmlFor="inv-starting-quantity-on-han" className="mb-1 block text-ux-label font-semibold text-orac-text-primary">Starting quantity on hand</label><input id="inv-starting-quantity-on-han" name="quantity_on_hand" type="number" defaultValue={itemModal.data?.quantity_on_hand || "0"} disabled={!!itemModal.data} className="w-full min-h-[44px] rounded-lg border border-orac-border-strong px-3.5 py-2 text-ux-body text-orac-text-primary bg-orac-surface-muted focus:border-orac-accent focus:ring-2 focus:ring-orac-focus-ring/30 disabled:text-orac-text-muted" /></div>
+            <div><label htmlFor="inv-reorder-level" className="mb-1 block text-ux-label font-semibold text-orac-text-primary">Reorder level</label><input id="inv-reorder-level" name="reorder_level" type="number" defaultValue={itemModal.data?.reorder_level || "0"} required className="w-full min-h-[44px] rounded-lg border border-orac-border-strong px-3.5 py-2 text-ux-body text-orac-text-primary bg-orac-canvas focus:border-orac-accent focus:ring-2 focus:ring-orac-focus-ring/30" /></div>
           </div>
           <div>
-            <label className="mb-1 block text-ux-label font-semibold text-orac-text-primary">Primary supplier</label>
-            <select name="supplier_id" defaultValue={itemModal.data?.supplier_id || ""} className="w-full min-h-[44px] rounded-lg border border-orac-border-strong px-3.5 py-2 text-ux-body text-orac-text-primary bg-orac-canvas focus:border-orac-accent focus:ring-2 focus:ring-orac-focus-ring/30">
+            <label htmlFor="inv-primary-supplier" className="mb-1 block text-ux-label font-semibold text-orac-text-primary">Primary supplier</label>
+            <select id="inv-primary-supplier" name="supplier_id" defaultValue={itemModal.data?.supplier_id || ""} className="w-full min-h-[44px] rounded-lg border border-orac-border-strong px-3.5 py-2 text-ux-body text-orac-text-primary bg-orac-canvas focus:border-orac-accent focus:ring-2 focus:ring-orac-focus-ring/30">
               <option value="">None / Unknown</option>
               {suppliers.map(s => <option key={s.id} value={s.id}>{s.name}</option>)}
             </select>
@@ -579,13 +592,13 @@ export default function InventoryPage({ user }) {
       <Modal title={supplierModal.data ? "Edit supplier" : "Add supplier"} isOpen={supplierModal.open} onClose={() => { setSupplierModal({ open: false, data: null }); setSupplierModalError(""); }} size="lg">
         <form onSubmit={handleSupplierSave} className="space-y-4">
           {supplierModalError && <ErrorBanner message={supplierModalError} />}
-          <div><label className="mb-1 block text-ux-label font-semibold text-orac-text-primary">Supplier name</label><input name="name" defaultValue={supplierModal.data?.name || ""} required className="w-full min-h-[44px] rounded-lg border border-orac-border-strong px-3.5 py-2 text-ux-body text-orac-text-primary bg-orac-canvas focus:border-orac-accent focus:ring-2 focus:ring-orac-focus-ring/30" /></div>
-          <div><label className="mb-1 block text-ux-label font-semibold text-orac-text-primary">Contact person</label><input name="contact_person" defaultValue={supplierModal.data?.contact_person || ""} className="w-full min-h-[44px] rounded-lg border border-orac-border-strong px-3.5 py-2 text-ux-body text-orac-text-primary bg-orac-canvas focus:border-orac-accent focus:ring-2 focus:ring-orac-focus-ring/30" /></div>
+          <div><label htmlFor="inv-supplier-name" className="mb-1 block text-ux-label font-semibold text-orac-text-primary">Supplier name</label><input id="inv-supplier-name" name="name" defaultValue={supplierModal.data?.name || ""} required className="w-full min-h-[44px] rounded-lg border border-orac-border-strong px-3.5 py-2 text-ux-body text-orac-text-primary bg-orac-canvas focus:border-orac-accent focus:ring-2 focus:ring-orac-focus-ring/30" /></div>
+          <div><label htmlFor="inv-contact-person" className="mb-1 block text-ux-label font-semibold text-orac-text-primary">Contact person</label><input id="inv-contact-person" name="contact_person" defaultValue={supplierModal.data?.contact_person || ""} className="w-full min-h-[44px] rounded-lg border border-orac-border-strong px-3.5 py-2 text-ux-body text-orac-text-primary bg-orac-canvas focus:border-orac-accent focus:ring-2 focus:ring-orac-focus-ring/30" /></div>
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            <div><label className="mb-1 block text-ux-label font-semibold text-orac-text-primary">Email</label><input name="email" type="email" defaultValue={supplierModal.data?.email || ""} className="w-full min-h-[44px] rounded-lg border border-orac-border-strong px-3.5 py-2 text-ux-body text-orac-text-primary bg-orac-canvas focus:border-orac-accent focus:ring-2 focus:ring-orac-focus-ring/30" /></div>
-            <div><label className="mb-1 block text-ux-label font-semibold text-orac-text-primary">Phone</label><input name="phone" defaultValue={supplierModal.data?.phone || ""} className="w-full min-h-[44px] rounded-lg border border-orac-border-strong px-3.5 py-2 text-ux-body text-orac-text-primary bg-orac-canvas focus:border-orac-accent focus:ring-2 focus:ring-orac-focus-ring/30" /></div>
+            <div><label htmlFor="inv-email" className="mb-1 block text-ux-label font-semibold text-orac-text-primary">Email</label><input id="inv-email" name="email" type="email" defaultValue={supplierModal.data?.email || ""} className="w-full min-h-[44px] rounded-lg border border-orac-border-strong px-3.5 py-2 text-ux-body text-orac-text-primary bg-orac-canvas focus:border-orac-accent focus:ring-2 focus:ring-orac-focus-ring/30" /></div>
+            <div><label htmlFor="inv-phone" className="mb-1 block text-ux-label font-semibold text-orac-text-primary">Phone</label><input id="inv-phone" name="phone" defaultValue={supplierModal.data?.phone || ""} className="w-full min-h-[44px] rounded-lg border border-orac-border-strong px-3.5 py-2 text-ux-body text-orac-text-primary bg-orac-canvas focus:border-orac-accent focus:ring-2 focus:ring-orac-focus-ring/30" /></div>
           </div>
-          <div><label className="mb-1 block text-ux-label font-semibold text-orac-text-primary">Lead time (days)</label><input name="lead_time_days" type="number" defaultValue={supplierModal.data?.lead_time_days || "0"} className="w-full min-h-[44px] rounded-lg border border-orac-border-strong px-3.5 py-2 text-ux-body text-orac-text-primary bg-orac-canvas focus:border-orac-accent focus:ring-2 focus:ring-orac-focus-ring/30" /></div>
+          <div><label htmlFor="inv-lead-time-days" className="mb-1 block text-ux-label font-semibold text-orac-text-primary">Lead time (days)</label><input id="inv-lead-time-days" name="lead_time_days" type="number" defaultValue={supplierModal.data?.lead_time_days || "0"} className="w-full min-h-[44px] rounded-lg border border-orac-border-strong px-3.5 py-2 text-ux-body text-orac-text-primary bg-orac-canvas focus:border-orac-accent focus:ring-2 focus:ring-orac-focus-ring/30" /></div>
           <div className="pt-4 flex justify-end gap-3">
             <Button variant="secondary" onClick={() => { setSupplierModal({ open: false, data: null }); setSupplierModalError(""); }}>Cancel</Button>
             <Button type="submit" variant="primary">Save Supplier</Button>

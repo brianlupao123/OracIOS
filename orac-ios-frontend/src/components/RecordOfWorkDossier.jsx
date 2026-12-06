@@ -175,9 +175,9 @@ export default function RecordOfWorkDossier({ isOpen, onClose, user, initialClie
         {/* Search & Scope Controls — Hidden on Print */}
         <div className="print:hidden rounded-xl border border-orac-border-default bg-orac-canvas p-4 space-y-4">
           <div className="grid gap-3 sm:grid-cols-4">
-            <div>
-              <label className="mb-1 block text-ux-caption font-semibold text-orac-text-primary">Select Client</label>
+            <Field id="dossier-client" label="Select Client">
               <Select
+                id="dossier-client"
                 value={selectedClientId}
                 onChange={(e) => {
                   setSelectedClientId(e.target.value);
@@ -190,10 +190,10 @@ export default function RecordOfWorkDossier({ isOpen, onClose, user, initialClie
                   </option>
                 ))}
               </Select>
-            </div>
-            <div>
-              <label className="mb-1 block text-ux-caption font-semibold text-orac-text-primary">Mine Site / Project</label>
+            </Field>
+            <Field id="dossier-site" label="Mine Site / Project" hint={filteredSites.length ? "" : "No active site is registered for this client"}>
               <Select
+                id="dossier-site"
                 value={selectedSiteId}
                 onChange={(e) => setSelectedSiteId(e.target.value)}
               >
@@ -204,7 +204,7 @@ export default function RecordOfWorkDossier({ isOpen, onClose, user, initialClie
                   </option>
                 ))}
               </Select>
-            </div>
+            </Field>
             <Field id="dossier-start-date" label="Worksheet start date">
               <Input
                 id="dossier-start-date"

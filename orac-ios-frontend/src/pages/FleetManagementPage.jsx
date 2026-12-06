@@ -1,4 +1,9 @@
 import React, { useEffect, useState } from "react";
+import Field from "../components/ui/Field.jsx";
+import Input from "../components/ui/Input.jsx";
+import Select from "../components/ui/Select.jsx";
+import ErrorSummary from "../components/ui/ErrorSummary.jsx";
+import { FLEET_FIELD_IDS, validateDispatchFields, validateFuelFields, validateVehicleFields, withoutProblems } from "../fleetFormModel.js";
 import { fleet } from "../api/client.js";
 import RegisterTable from "../components/RegisterTable.jsx";
 import Modal from "../components/Modal.jsx";
@@ -36,6 +41,17 @@ export default function FleetManagementPage({ user }) {
   const [returnModalOpen, setReturnModalOpen] = useState(false);
   const [fuelModalOpen, setFuelModalOpen] = useState(false);
   const [submitting, setSubmitting] = useState(false);
+
+  // Batch 4.1: problems per dialog, shown in a linked summary inside that dialog (the page banner sits
+  // behind an open dialog, so a refusal there was never seen). Keys: vehicle, dispatch, fuel.
+  const [fleetProblems, setFleetProblems] = useState({ vehicle: [], dispatch: [], fuel: [] });
+  const [fleetServerError, setFleetServerError] = useState({ vehicle: "", dispatch: "", fuel: "" });
+  const FORM_KEY = { vehicleForm: "vehicle", dispatchForm: "dispatch", fuelForm: "fuel" };
+  const fleetErr = (form, field) => fleetProblems[FORM_KEY[form]]?.find((x) => x.field === field)?.message;
+  const clearFleet = (form, field) => setFleetProblems((all) => ({ ...all, [FORM_KEY[form]]: withoutProblems(all[FORM_KEY[form]], field) }));
+  const resetFleet = (key) => { setFleetProblems((all) => ({ ...all, [key]: [] })); setFleetServerError((all) => ({ ...all, [key]: "" })); };
+  // Validate one dialog; returns true when it may be sent.
+  function checkFleet(key, problems) { setFleetProblems((all) => ({ ...all, [key]: problems })); setFleetServerError((all) => ({ ...all, [key]: "" })); return problems.length === 0; }
 
   // Forms
   const [vehicleForm, setVehicleForm] = useState({
@@ -97,6 +113,7 @@ export default function FleetManagementPage({ user }) {
 
   async function handleCreateVehicle(e) {
     e.preventDefault();
+    if (!checkFleet("vehicle", validateVehicleFields(vehicleForm))) return;
     setSubmitting(true);
     setError("");
     try {
@@ -105,7 +122,7 @@ export default function FleetManagementPage({ user }) {
       setVehicleModalOpen(false);
       await loadAll();
     } catch (err) {
-      setError(err.message);
+      setFleetServerError((all) => ({ ...all, vehicle: err.message })); // shown inside the dialog, values kept
     } finally {
       setSubmitting(false);
     }
@@ -113,6 +130,7 @@ export default function FleetManagementPage({ user }) {
 
   async function handleDispatchVehicle(e) {
     e.preventDefault();
+    if (!checkFleet("dispatch", validateDispatchFields(dispatchForm))) return;
     setSubmitting(true);
     setError("");
     try {
@@ -121,7 +139,7 @@ export default function FleetManagementPage({ user }) {
       setDispatchModalOpen(false);
       await loadAll();
     } catch (err) {
-      setError(err.message);
+      setFleetServerError((all) => ({ ...all, dispatch: err.message })); // shown inside the dialog, values kept
     } finally {
       setSubmitting(false);
     }
@@ -148,6 +166,7 @@ export default function FleetManagementPage({ user }) {
 
   async function handleLogFuel(e) {
     e.preventDefault();
+    if (!checkFleet("fuel", validateFuelFields(fuelForm))) return;
     setSubmitting(true);
     setError("");
     try {
@@ -161,7 +180,7 @@ export default function FleetManagementPage({ user }) {
       setFuelModalOpen(false);
       await loadAll();
     } catch (err) {
-      setError(err.message);
+      setFleetServerError((all) => ({ ...all, fuel: err.message })); // shown inside the dialog, values kept
     } finally {
       setSubmitting(false);
     }
@@ -220,9 +239,9 @@ export default function FleetManagementPage({ user }) {
             <div className="p-6 bg-white border border-gray-200 rounded-lg shadow-sm space-y-4">
               <SectionTitle title="Fleet Quick Actions" />
               <div className="flex flex-wrap gap-3">
-                <Button onClick={() => setVehicleModalOpen(true)}>+ Register New Vehicle</Button>
-                <Button variant="secondary" onClick={() => setDispatchModalOpen(true)}>+ Dispatch Vehicle for Job</Button>
-                <Button variant="secondary" onClick={() => setFuelModalOpen(true)}>+ Log Fuel Voucher</Button>
+                <Button onClick={() => { resetFleet("vehicle"); setVehicleModalOpen(true); }}>+ Register New Vehicle</Button>
+                <Button variant="secondary" onClick={() => { resetFleet("dispatch"); setDispatchModalOpen(true); }}>+ Dispatch Vehicle for Job</Button>
+                <Button variant="secondary" onClick={() => { resetFleet("fuel"); setFuelModalOpen(true); }}>+ Log Fuel Voucher</Button>
               </div>
             </div>
           </div>
@@ -233,7 +252,7 @@ export default function FleetManagementPage({ user }) {
           <div className="space-y-4">
             <div className="flex justify-between items-center">
               <SectionTitle title="Vehicle Fleet Registry" />
-              <Button onClick={() => setVehicleModalOpen(true)}>+ Register Vehicle</Button>
+              <Button onClick={() => { resetFleet("vehicle"); setVehicleModalOpen(true); }}>+ Register Vehicle</Button>
             </div>
 
             <RegisterTable renderFromRow
@@ -268,7 +287,7 @@ export default function FleetManagementPage({ user }) {
           <div className="space-y-4">
             <div className="flex justify-between items-center">
               <SectionTitle title="Vehicle Job Dispatches & Trips" />
-              <Button onClick={() => setDispatchModalOpen(true)}>+ Dispatch Vehicle</Button>
+              <Button onClick={() => { resetFleet("dispatch"); setDispatchModalOpen(true); }}>+ Dispatch Vehicle</Button>
             </div>
             <p className="text-sm text-gray-600">
               Trip logs link physical vehicles to ORAC dispatch cards, tracking departure and return odometer readings and driver accountability.
@@ -281,7 +300,7 @@ export default function FleetManagementPage({ user }) {
           <div className="space-y-4">
             <div className="flex justify-between items-center">
               <SectionTitle title="Fuel Consumption Vouchers" />
-              <Button onClick={() => setFuelModalOpen(true)}>+ Log Fuel Voucher</Button>
+              <Button onClick={() => { resetFleet("fuel"); setFuelModalOpen(true); }}>+ Log Fuel Voucher</Button>
             </div>
             <p className="text-sm text-gray-600">
               Fuel vouchers are denominated strictly in USD with litrage and odometer checks to calculate fleet fuel efficiency (km/L).
@@ -292,47 +311,41 @@ export default function FleetManagementPage({ user }) {
 
       {/* MODAL: REGISTER VEHICLE */}
       <Modal isOpen={vehicleModalOpen} onClose={() => setVehicleModalOpen(false)} title="Register Fleet Vehicle">
-        <form onSubmit={handleCreateVehicle} className="space-y-4">
-          <div>
-            <label className="block text-xs font-semibold text-gray-700 mb-1">Plate Number</label>
-            <input
+        <form noValidate onSubmit={handleCreateVehicle} className="space-y-4">
+          <ErrorSummary problems={fleetProblems.vehicle} fieldIds={FLEET_FIELD_IDS.vehicle} serverError={fleetServerError.vehicle} />
+          <Field id="fleet-plate-number" label="Plate Number" required summary error={fleetErr('vehicleForm', 'plate_number')}>
+            <Input id="fleet-plate-number"
+              onInput={() => clearFleet('vehicleForm', 'plate_number')}
               type="text"
               placeholder="e.g. AFG-4421"
-              className="w-full border border-gray-300 rounded-lg p-2 text-sm"
               value={vehicleForm.plate_number}
               onChange={(e) => setVehicleForm({ ...vehicleForm, plate_number: e.target.value })}
-              required
             />
-          </div>
+          </Field>
 
-          <div className="grid grid-cols-2 gap-2">
-            <div>
-              <label className="block text-xs font-semibold text-gray-700 mb-1">Make</label>
-              <input
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+            <Field id="fleet-make" label="Make" required summary error={fleetErr('vehicleForm', 'make')}>
+              <Input id="fleet-make"
+                onInput={() => clearFleet('vehicleForm', 'make')}
                 type="text"
-                className="w-full border border-gray-300 rounded-lg p-2 text-sm"
                 value={vehicleForm.make}
                 onChange={(e) => setVehicleForm({ ...vehicleForm, make: e.target.value })}
-                required
               />
-            </div>
-            <div>
-              <label className="block text-xs font-semibold text-gray-700 mb-1">Model</label>
-              <input
+            </Field>
+            <Field id="fleet-model" label="Model" required summary error={fleetErr('vehicleForm', 'model')}>
+              <Input id="fleet-model"
+                onInput={() => clearFleet('vehicleForm', 'model')}
                 type="text"
-                className="w-full border border-gray-300 rounded-lg p-2 text-sm"
                 value={vehicleForm.model}
                 onChange={(e) => setVehicleForm({ ...vehicleForm, model: e.target.value })}
-                required
               />
-            </div>
+            </Field>
           </div>
 
-          <div className="grid grid-cols-2 gap-2">
-            <div>
-              <label className="block text-xs font-semibold text-gray-700 mb-1">Vehicle Type</label>
-              <select
-                className="w-full border border-gray-300 rounded-lg p-2 text-sm"
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+            <Field id="fleet-vehicle-type" label="Vehicle Type" summary error={fleetErr('vehicleForm', 'vehicle_type')}>
+              <Select id="fleet-vehicle-type"
+                onInput={() => clearFleet('vehicleForm', 'vehicle_type')}
                 value={vehicleForm.vehicle_type}
                 onChange={(e) => setVehicleForm({ ...vehicleForm, vehicle_type: e.target.value })}
               >
@@ -340,54 +353,46 @@ export default function FleetManagementPage({ user }) {
                 <option value="HEAVY_HAULAGE_15T">Heavy Haulage 15T</option>
                 <option value="MOBILE_CRANE">Mobile Splicing Crane</option>
                 <option value="LIGHT_VEHICLE">Light Vehicle</option>
-              </select>
-            </div>
-            <div>
-              <label className="block text-xs font-semibold text-gray-700 mb-1">Current Odometer (km)</label>
-              <input
+              </Select>
+            </Field>
+            <Field id="fleet-current-odometer-km" label="Current Odometer (km)" required summary error={fleetErr('vehicleForm', 'current_odometer_km')}>
+              <Input id="fleet-current-odometer-km"
+                onInput={() => clearFleet('vehicleForm', 'current_odometer_km')}
                 type="number"
-                className="w-full border border-gray-300 rounded-lg p-2 text-sm"
                 value={vehicleForm.current_odometer_km}
                 onChange={(e) => setVehicleForm({ ...vehicleForm, current_odometer_km: Number(e.target.value) })}
-                required
               />
-            </div>
+            </Field>
           </div>
 
-          <div className="grid grid-cols-2 gap-2">
-            <div>
-              <label className="block text-xs font-semibold text-gray-700 mb-1">VID Certificate Number</label>
-              <input
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+            <Field id="fleet-vid-certificate-number" label="VID Certificate Number" required summary error={fleetErr('vehicleForm', 'vid_certificate_number')}>
+              <Input id="fleet-vid-certificate-number"
+                onInput={() => clearFleet('vehicleForm', 'vid_certificate_number')}
                 type="text"
                 placeholder="VID-2026-XXXX"
-                className="w-full border border-gray-300 rounded-lg p-2 text-sm"
                 value={vehicleForm.vid_certificate_number}
                 onChange={(e) => setVehicleForm({ ...vehicleForm, vid_certificate_number: e.target.value })}
-                required
               />
-            </div>
-            <div>
-              <label className="block text-xs font-semibold text-gray-700 mb-1">VID Certificate Expiry Date</label>
-              <input
+            </Field>
+            <Field id="fleet-vid-certificate-expiry-d" label="VID Certificate Expiry Date" required summary error={fleetErr('vehicleForm', 'vid_expiry_date')}>
+              <Input id="fleet-vid-certificate-expiry-d"
+                onInput={() => clearFleet('vehicleForm', 'vid_expiry_date')}
                 type="date"
-                className="w-full border border-gray-300 rounded-lg p-2 text-sm"
                 value={vehicleForm.vid_expiry_date}
                 onChange={(e) => setVehicleForm({ ...vehicleForm, vid_expiry_date: e.target.value })}
-                required
               />
-            </div>
+            </Field>
           </div>
 
-          <div>
-            <label className="block text-xs font-semibold text-gray-700 mb-1">Insurance Policy Expiry Date</label>
-            <input
+          <Field id="fleet-insurance-policy-expiry-" label="Insurance Policy Expiry Date" required summary error={fleetErr('vehicleForm', 'insurance_expiry_date')}>
+            <Input id="fleet-insurance-policy-expiry-"
+              onInput={() => clearFleet('vehicleForm', 'insurance_expiry_date')}
               type="date"
-              className="w-full border border-gray-300 rounded-lg p-2 text-sm"
               value={vehicleForm.insurance_expiry_date}
               onChange={(e) => setVehicleForm({ ...vehicleForm, insurance_expiry_date: e.target.value })}
-              required
             />
-          </div>
+          </Field>
 
           <div className="flex justify-end gap-2 pt-2">
             <Button variant="secondary" onClick={() => setVehicleModalOpen(false)}>Cancel</Button>
@@ -398,11 +403,11 @@ export default function FleetManagementPage({ user }) {
 
       {/* MODAL: DISPATCH VEHICLE */}
       <Modal isOpen={dispatchModalOpen} onClose={() => setDispatchModalOpen(false)} title="Dispatch Vehicle for Site Job">
-        <form onSubmit={handleDispatchVehicle} className="space-y-4">
-          <div>
-            <label className="block text-xs font-semibold text-gray-700 mb-1">Select Available Vehicle</label>
-            <select
-              className="w-full border border-gray-300 rounded-lg p-2 text-sm"
+        <form noValidate onSubmit={handleDispatchVehicle} className="space-y-4">
+          <ErrorSummary problems={fleetProblems.dispatch} fieldIds={FLEET_FIELD_IDS.dispatch} serverError={fleetServerError.dispatch} />
+          <Field id="fleet-select-available-vehicle" label="Select Available Vehicle" required summary error={fleetErr('dispatchForm', 'vehicle_id')}>
+            <Select id="fleet-select-available-vehicle"
+              onInput={() => clearFleet('dispatchForm', 'vehicle_id')}
               value={dispatchForm.vehicle_id}
               onChange={(e) => {
                 const v = vehicles.find((item) => item.id === e.target.value);
@@ -412,7 +417,6 @@ export default function FleetManagementPage({ user }) {
                   departure_odometer_km: v?.current_odometer_km || 0
                 });
               }}
-              required
             >
               <option value="">-- Choose Vehicle --</option>
               {vehicles.filter((v) => v.status === "AVAILABLE").map((v) => (
@@ -420,55 +424,47 @@ export default function FleetManagementPage({ user }) {
                   {v.plate_number} — {v.make} {v.model} (VID exp: {v.vid_expiry_date})
                 </option>
               ))}
-            </select>
-          </div>
+            </Select>
+          </Field>
 
-          <div className="grid grid-cols-2 gap-2">
-            <div>
-              <label className="block text-xs font-semibold text-gray-700 mb-1">Driver Name</label>
-              <input
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+            <Field id="fleet-driver-name" label="Driver Name" required summary error={fleetErr('dispatchForm', 'driver_name')}>
+              <Input id="fleet-driver-name"
+                onInput={() => clearFleet('dispatchForm', 'driver_name')}
                 type="text"
-                className="w-full border border-gray-300 rounded-lg p-2 text-sm"
                 value={dispatchForm.driver_name}
                 onChange={(e) => setDispatchForm({ ...dispatchForm, driver_name: e.target.value })}
-                required
               />
-            </div>
-            <div>
-              <label className="block text-xs font-semibold text-gray-700 mb-1">Departure Odometer (km)</label>
-              <input
+            </Field>
+            <Field id="fleet-departure-odometer-km" label="Departure Odometer (km)" required summary error={fleetErr('dispatchForm', 'departure_odometer_km')}>
+              <Input id="fleet-departure-odometer-km"
+                onInput={() => clearFleet('dispatchForm', 'departure_odometer_km')}
                 type="number"
-                className="w-full border border-gray-300 rounded-lg p-2 text-sm"
                 value={dispatchForm.departure_odometer_km}
                 onChange={(e) => setDispatchForm({ ...dispatchForm, departure_odometer_km: Number(e.target.value) })}
-                required
               />
-            </div>
+            </Field>
           </div>
 
-          <div>
-            <label className="block text-xs font-semibold text-gray-700 mb-1">Destination Mine / Plant</label>
-            <input
+          <Field id="fleet-destination-mine-plant" label="Destination Mine / Plant" required summary error={fleetErr('dispatchForm', 'destination')}>
+            <Input id="fleet-destination-mine-plant"
+              onInput={() => clearFleet('dispatchForm', 'destination')}
               type="text"
               placeholder="e.g. Zimplats SMC Selous Concentrator"
-              className="w-full border border-gray-300 rounded-lg p-2 text-sm"
               value={dispatchForm.destination}
               onChange={(e) => setDispatchForm({ ...dispatchForm, destination: e.target.value })}
-              required
             />
-          </div>
+          </Field>
 
-          <div>
-            <label className="block text-xs font-semibold text-gray-700 mb-1">Operational Purpose</label>
-            <input
+          <Field id="fleet-operational-purpose" label="Operational Purpose" required summary error={fleetErr('dispatchForm', 'purpose')}>
+            <Input id="fleet-operational-purpose"
+              onInput={() => clearFleet('dispatchForm', 'purpose')}
               type="text"
               placeholder="e.g. Emergency Conveyor Splice CV-04"
-              className="w-full border border-gray-300 rounded-lg p-2 text-sm"
               value={dispatchForm.purpose}
               onChange={(e) => setDispatchForm({ ...dispatchForm, purpose: e.target.value })}
-              required
             />
-          </div>
+          </Field>
 
           <div className="flex justify-end gap-2 pt-2">
             <Button variant="secondary" onClick={() => setDispatchModalOpen(false)}>Cancel</Button>
@@ -479,11 +475,11 @@ export default function FleetManagementPage({ user }) {
 
       {/* MODAL: LOG FUEL */}
       <Modal isOpen={fuelModalOpen} onClose={() => setFuelModalOpen(false)} title="Log Fuel Voucher">
-        <form onSubmit={handleLogFuel} className="space-y-4">
-          <div>
-            <label className="block text-xs font-semibold text-gray-700 mb-1">Select Vehicle</label>
-            <select
-              className="w-full border border-gray-300 rounded-lg p-2 text-sm"
+        <form noValidate onSubmit={handleLogFuel} className="space-y-4">
+          <ErrorSummary problems={fleetProblems.fuel} fieldIds={FLEET_FIELD_IDS.fuel} serverError={fleetServerError.fuel} />
+          <Field id="fleet-select-vehicle" label="Select Vehicle" required summary error={fleetErr('fuelForm', 'vehicle_id')}>
+            <Select id="fleet-select-vehicle"
+              onInput={() => clearFleet('fuelForm', 'vehicle_id')}
               value={fuelForm.vehicle_id}
               onChange={(e) => {
                 const v = vehicles.find((item) => item.id === e.target.value);
@@ -493,62 +489,53 @@ export default function FleetManagementPage({ user }) {
                   odometer_km: v?.current_odometer_km || 0
                 });
               }}
-              required
             >
               <option value="">-- Choose Vehicle --</option>
               {vehicles.map((v) => (
                 <option key={v.id} value={v.id}>{v.plate_number} — {v.make} {v.model}</option>
               ))}
-            </select>
-          </div>
+            </Select>
+          </Field>
 
-          <div>
-            <label className="block text-xs font-semibold text-gray-700 mb-1">Voucher Number</label>
-            <input
+          <Field id="fleet-voucher-number" label="Voucher Number" required summary error={fleetErr('fuelForm', 'voucher_number')}>
+            <Input id="fleet-voucher-number"
+              onInput={() => clearFleet('fuelForm', 'voucher_number')}
               type="text"
               placeholder="e.g. PUMA-HRE-9901"
-              className="w-full border border-gray-300 rounded-lg p-2 text-sm"
               value={fuelForm.voucher_number}
               onChange={(e) => setFuelForm({ ...fuelForm, voucher_number: e.target.value })}
-              required
             />
-          </div>
+          </Field>
 
-          <div className="grid grid-cols-2 gap-2">
-            <div>
-              <label className="block text-xs font-semibold text-gray-700 mb-1">Litres</label>
-              <input
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+            <Field id="fleet-litres" label="Litres" required summary error={fleetErr('fuelForm', 'litres')}>
+              <Input id="fleet-litres"
+                onInput={() => clearFleet('fuelForm', 'litres')}
                 type="number"
                 step="0.1"
-                className="w-full border border-gray-300 rounded-lg p-2 text-sm"
                 value={fuelForm.litres}
                 onChange={(e) => setFuelForm({ ...fuelForm, litres: Number(e.target.value) })}
-                required
               />
-            </div>
-            <div>
-              <label className="block text-xs font-semibold text-gray-700 mb-1">Total Cost (USD)</label>
-              <input
+            </Field>
+            <Field id="fleet-total-cost-usd" label="Total Cost (USD)" required summary error={fleetErr('fuelForm', 'cost_usd')}>
+              <Input id="fleet-total-cost-usd"
+                onInput={() => clearFleet('fuelForm', 'cost_usd')}
                 type="number"
                 step="0.01"
-                className="w-full border border-gray-300 rounded-lg p-2 text-sm"
                 value={fuelForm.cost_usd}
                 onChange={(e) => setFuelForm({ ...fuelForm, cost_usd: Number(e.target.value) })}
-                required
               />
-            </div>
+            </Field>
           </div>
 
-          <div>
-            <label className="block text-xs font-semibold text-gray-700 mb-1">Current Odometer (km)</label>
-            <input
+          <Field id="fleet-current-odometer-km-2" label="Current Odometer (km)" required summary error={fleetErr('fuelForm', 'odometer_km')}>
+            <Input id="fleet-current-odometer-km-2"
+              onInput={() => clearFleet('fuelForm', 'odometer_km')}
               type="number"
-              className="w-full border border-gray-300 rounded-lg p-2 text-sm"
               value={fuelForm.odometer_km}
               onChange={(e) => setFuelForm({ ...fuelForm, odometer_km: Number(e.target.value) })}
-              required
             />
-          </div>
+          </Field>
 
           <div className="flex justify-end gap-2 pt-2">
             <Button variant="secondary" onClick={() => setFuelModalOpen(false)}>Cancel</Button>

@@ -6,6 +6,8 @@ export default function Field({
   required = false,
   hint,
   error,
+  // summary: the page shows a linked error summary, so this inline message is not announced a second time.
+  summary = false,
   children,
   className = "",
   ...props
@@ -52,7 +54,7 @@ export default function Field({
       {error && (
         <p
           id={errorId}
-          role="alert"
+          role={summary ? undefined : "alert"}
           className="flex items-center gap-1.5 text-ux-secondary font-semibold text-orac-danger-text"
         >
           <svg

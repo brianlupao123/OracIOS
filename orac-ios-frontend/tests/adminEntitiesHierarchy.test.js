@@ -22,7 +22,8 @@ test("every parent relationship is picked with the shared SearchableSelect compo
   // rather than four separate hand-rolled pickers.
   assert.match(page, /<SearchableSelect[\s\S]*?options=\{parentSelectOptions\}/);
   assert.match(page, /value=\{parentId\}/);
-  assert.match(page, /onChange=\{setParentId\}/);
+  // Batch 3.2: choosing a parent still sets parentId, and also clears that field's own error.
+  assert.match(page, /onChange=\{\(v\) => \{ setParentId\(v\);/);
 });
 
 test("the parent picker filters to active parents but preserves the record's own (possibly inactive) current parent", () => {
@@ -105,8 +106,11 @@ test("the table remains wrapped by the shared DataTable component (inherits hori
 });
 
 test("saving without a parent selected is blocked client-side with a clear message before any request is sent", () => {
-  assert.match(page, /if \(currentConfig\.parentField && !parentId\)/);
-  assert.match(page, /Select a \$\{currentConfig\.parentNoun\} before saving\./);
+  // Batch 3.2: the check lives in adminEntityFormModel.js and returns before any admin.* call.
+  assert.match(page, /validateEntityFields\(activeEntity, payload, \{ parentField: currentConfig\.parentField, parentId, parentNoun: currentConfig\.parentNoun \}\)/);
+  assert.match(page, /setProblems\(found\);\s*if \(found\.length\) return;/);
+  const model = read("src/adminEntityFormModel.js");
+  assert.match(model, /if \(parentField && !parentId\) problems\.push\(\{ field: PARENT_FIELD, message: `Select a \$\{parentNoun\}` \}\)/);
 });
 
 test("clients are named as part of the hierarchy even though they are managed on a separate tab", () => {

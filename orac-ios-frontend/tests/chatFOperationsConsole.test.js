@@ -85,7 +85,10 @@ test("Administration search is client-side only and adds no new API calls", () =
   const src = read("src/pages/AdminPage.jsx");
   assert.match(src, /useMemo/);
   const calls = (src.match(/admin\.\w+|collections\.\w+/g) || []).sort();
-  assert.deepEqual([...new Set(calls)], ["admin.createClient","admin.createUser","admin.deactivateEntity","admin.getCompanyProfile","admin.reactivateEntity","admin.updateClient","admin.updateCompanyProfile","admin.updateUser","collections.list"]);
+  assert.deepEqual([...new Set(calls)], ["admin.createClient","admin.deactivateEntity","admin.getCompanyProfile","admin.reactivateEntity","admin.updateClient","admin.updateCompanyProfile","collections.list"]);
+  // The user form moved into AdminUserFormModal; the set of calls it makes is unchanged.
+  const modalCalls = (read("src/components/AdminUserFormModal.jsx").match(/admin\.\w+|collections\.\w+/g) || []).sort();
+  assert.deepEqual([...new Set(modalCalls)], ["admin.createUser", "admin.updateUser"]);
 });
 
 test("Chat G/H boundaries: clear inventory movement rules and entity config are preserved", () => {

@@ -10,6 +10,10 @@ import { PageLoadingSkeleton } from "../components/PageStates.jsx";
 import Button from "../components/ui/Button.jsx";
 import Badge from "../components/ui/Badge.jsx";
 import ConfirmDialog from "../components/ui/ConfirmDialog.jsx";
+import Field from "../components/ui/Field.jsx";
+import Input from "../components/ui/Input.jsx";
+import ErrorSummary from "../components/ui/ErrorSummary.jsx";
+import { ENTITY_FORM_FIELDS, PARENT_FIELD, entityFieldId, entityFieldIds, fieldForServerMessage, validateEntityFields, withoutProblems } from "../adminEntityFormModel.js";
 import { formatMoney } from "../lib/format.js";
 
 // The full master-data chain this tab surfaces. Client sits at the top but
@@ -162,6 +166,8 @@ export default function AdminEntitiesTab({ user }) {
   const [modal, setModal] = useState({ open: false, item: null });
   const [parentId, setParentId] = useState("");
   const [formError, setFormError] = useState("");
+  const [problems, setProblems] = useState([]); // Batch 3.2: field problems shown in a linked summary inside the dialog
+  const [confirmError, setConfirmError] = useState("");
   const [confirmAction, setConfirmAction] = useState(null);
   const [confirmBusy, setConfirmBusy] = useState(false);
   const [showInactive, setShowInactive] = useState(false);
@@ -197,6 +203,7 @@ export default function AdminEntitiesTab({ user }) {
     if (modal.open) {
       setParentId(currentConfig.parentField ? modal.item?.[currentConfig.parentField] || "" : "");
       setFormError("");
+      setProblems([]);
     }
   }, [modal.open, modal.item, activeEntity]);
 
@@ -204,13 +211,11 @@ export default function AdminEntitiesTab({ user }) {
     e.preventDefault();
     setFormError("");
 
-    if (currentConfig.parentField && !parentId) {
-      setFormError(`Select a ${currentConfig.parentNoun} before saving.`);
-      return;
-    }
-
     const form = new FormData(e.target);
     const payload = Object.fromEntries(form.entries());
+    const found = validateEntityFields(activeEntity, payload, { parentField: currentConfig.parentField, parentId, parentNoun: currentConfig.parentNoun });
+    setProblems(found);
+    if (found.length) return;
     if (currentConfig.parentField) payload[currentConfig.parentField] = parentId;
 
     // Type casting
@@ -240,7 +245,10 @@ export default function AdminEntitiesTab({ user }) {
       setModal({ open: false, item: null });
       loadData(activeEntity);
     } catch (err) {
-      setFormError(err.message);
+      // A refusal (for example a duplicate tag code, HTTP 409) keeps the dialog and every typed value.
+      const field = fieldForServerMessage(activeEntity, err.message);
+      if (field) setProblems([{ field, message: err.message }]);
+      else setFormError(err.message);
     }
   }
 
@@ -301,14 +309,14 @@ export default function AdminEntitiesTab({ user }) {
       </div>
 
       {/* Main Content */}
-      <div className="flex-1 space-y-4">
+      <div className="flex-1 min-w-0 space-y-4">
         <div className="bg-orac-surface p-6 rounded-xl shadow-sm border border-orac-border-default space-y-4">
           {currentConfig.key !== "catalog_items" && (
             <ScopeTrail
               items={HIERARCHY_CHAIN.map((label) => ({ label, active: label === currentConfig.singular }))}
             />
           )}
-          <div className="flex justify-between items-center gap-4">
+          <div className="flex flex-wrap justify-between items-center gap-4">
             <div>
               <div className="flex items-center gap-2">
                 <h2 className="text-ux-section font-semibold text-orac-text-primary">{currentConfig.label}</h2>
@@ -318,7 +326,7 @@ export default function AdminEntitiesTab({ user }) {
               </div>
               <p className="mt-1 text-ux-body text-orac-text-secondary">{currentConfig.purpose}</p>
             </div>
-            <div className="flex items-center gap-2 shrink-0">
+            <div className="flex flex-wrap items-center gap-2">
               <div className="inline-flex rounded-lg border border-orac-border-default overflow-hidden shadow-2xs">
                 <Button
                   variant="secondary"
@@ -453,95 +461,40 @@ export default function AdminEntitiesTab({ user }) {
         onClose={() => setModal({ open: false, item: null })}
         size="lg"
       >
-        <form onSubmit={handleSave} className="space-y-4">
-          {formError && <ErrorBanner message={formError} />}
+        <form noValidate onSubmit={handleSave} className="space-y-4">
+          <ErrorSummary problems={problems} fieldIds={entityFieldIds(activeEntity)} serverError={formError} />
 
           {currentConfig.parentField && (
             <div>
               <ScopeTrail
                 items={(selectedParent?.hierarchy_path || []).map((n) => ({ label: n.name }))}
               />
-              <label className="mb-1 block text-ux-label font-semibold text-orac-text-primary">
-                {currentConfig.parentLabel}
-              </label>
-              <SearchableSelect
-                ariaLabel={currentConfig.parentLabel}
-                options={parentSelectOptions}
-                value={parentId}
-                onChange={setParentId}
-                placeholder={`Select ${currentConfig.parentNoun}...`}
-              />
-              <p className="mt-1 text-ux-caption text-orac-text-muted">
-                Only active {currentConfig.parentNoun}s are offered for a new link
-                {editingCurrentParentIsInactive
-                  ? " — this record's current one is shown even though it is now inactive, so its history is not lost."
-                  : "."}
-              </p>
+              <Field id={entityFieldId(activeEntity, PARENT_FIELD)} label={currentConfig.parentLabel} required summary
+                error={problems.find((p) => p.field === PARENT_FIELD)?.message}
+                hint={`Only active ${currentConfig.parentNoun}s are offered for a new link${editingCurrentParentIsInactive ? ". This record's current one is shown even though it is now inactive, so its history is not lost" : ""}`}>
+                <SearchableSelect
+                  id={entityFieldId(activeEntity, PARENT_FIELD)}
+                  ariaLabel={currentConfig.parentLabel}
+                  options={parentSelectOptions}
+                  value={parentId}
+                  onChange={(v) => { setParentId(v); setProblems((prev) => withoutProblems(prev, PARENT_FIELD)); }}
+                  placeholder={`Select ${currentConfig.parentNoun}...`}
+                />
+              </Field>
             </div>
           )}
 
-          {/* FIX: field names below now match the real backend schemas
-              (schemas.js) and seeded records (curatedDemoData.js). The
-              previous names (part_number/description/tag_number, and the
-              missing plant_code/section_code inputs) meant these forms
-              submitted payloads the backend's Zod schemas rejected with
-              "X is required" for every entity except Mine Sites, and the
-              catalog/equipment tables rendered blank for existing records. */}
-          {activeEntity === "catalog_items" ? (
-            <>
-              <div>
-                <label className="mb-1 block text-ux-label font-semibold text-orac-text-primary">Item Code</label>
-                <input name="item_code" defaultValue={modal.item?.item_code || ""} required className="w-full min-h-[44px] rounded-lg border border-orac-border-strong bg-orac-canvas px-3.5 py-2 text-ux-body text-orac-text-primary focus:border-orac-accent focus:ring-2 focus:ring-orac-focus-ring/30" />
-              </div>
-              <div>
-                <label className="mb-1 block text-ux-label font-semibold text-orac-text-primary">Item Name</label>
-                <input name="item_name" defaultValue={modal.item?.item_name || ""} required className="w-full min-h-[44px] rounded-lg border border-orac-border-strong bg-orac-canvas px-3.5 py-2 text-ux-body text-orac-text-primary focus:border-orac-accent focus:ring-2 focus:ring-orac-focus-ring/30" />
-              </div>
-              <div>
-                <label className="mb-1 block text-ux-label font-semibold text-orac-text-primary">Unit Price</label>
-                <input name="unit_price" type="number" step="0.01" defaultValue={modal.item?.unit_price || ""} required className="w-full min-h-[44px] rounded-lg border border-orac-border-strong bg-orac-canvas px-3.5 py-2 text-ux-body text-orac-text-primary focus:border-orac-accent focus:ring-2 focus:ring-orac-focus-ring/30" />
-              </div>
-            </>
-          ) : activeEntity !== "equipment_tags" ? (
-            <div>
-              <label className="mb-1 block text-ux-label font-semibold text-orac-text-primary">Name</label>
-              <input name="name" defaultValue={modal.item?.name || ""} required className="w-full min-h-[44px] rounded-lg border border-orac-border-strong bg-orac-canvas px-3.5 py-2 text-ux-body text-orac-text-primary focus:border-orac-accent focus:ring-2 focus:ring-orac-focus-ring/30" />
-            </div>
-          ) : null}
-
-          {activeEntity === "mine_sites" && (
-            <div>
-              <label className="mb-1 block text-ux-label font-semibold text-orac-text-primary">Location</label>
-              <input name="location" defaultValue={modal.item?.location || ""} className="w-full min-h-[44px] rounded-lg border border-orac-border-strong bg-orac-canvas px-3.5 py-2 text-ux-body text-orac-text-primary focus:border-orac-accent focus:ring-2 focus:ring-orac-focus-ring/30" />
-            </div>
-          )}
-
-          {activeEntity === "plants" && (
-            <div>
-              <label className="mb-1 block text-ux-label font-semibold text-orac-text-primary">Plant Code</label>
-              <input name="plant_code" defaultValue={modal.item?.plant_code || ""} required className="w-full min-h-[44px] rounded-lg border border-orac-border-strong bg-orac-canvas px-3.5 py-2 text-ux-body text-orac-text-primary focus:border-orac-accent focus:ring-2 focus:ring-orac-focus-ring/30" />
-            </div>
-          )}
-
-          {activeEntity === "plant_sections" && (
-            <div>
-              <label className="mb-1 block text-ux-label font-semibold text-orac-text-primary">Section Code</label>
-              <input name="section_code" defaultValue={modal.item?.section_code || ""} required className="w-full min-h-[44px] rounded-lg border border-orac-border-strong bg-orac-canvas px-3.5 py-2 text-ux-body text-orac-text-primary focus:border-orac-accent focus:ring-2 focus:ring-orac-focus-ring/30" />
-            </div>
-          )}
-
-          {activeEntity === "equipment_tags" && (
-            <>
-              <div>
-                <label className="mb-1 block text-ux-label font-semibold text-orac-text-primary">Tag Code</label>
-                <input name="tag_code" defaultValue={modal.item?.tag_code || ""} required className="w-full min-h-[44px] rounded-lg border border-orac-border-strong bg-orac-canvas px-3.5 py-2 text-ux-body text-orac-text-primary focus:border-orac-accent focus:ring-2 focus:ring-orac-focus-ring/30" />
-              </div>
-              <div>
-                <label className="mb-1 block text-ux-label font-semibold text-orac-text-primary">Equipment Name</label>
-                <input name="equipment_name" defaultValue={modal.item?.equipment_name || ""} required className="w-full min-h-[44px] rounded-lg border border-orac-border-strong bg-orac-canvas px-3.5 py-2 text-ux-body text-orac-text-primary focus:border-orac-accent focus:ring-2 focus:ring-orac-focus-ring/30" />
-              </div>
-            </>
-          )}
+          {/* Field names match the backend schemas (schemas.js) and seeded records; the payload is unchanged. */}
+          {(ENTITY_FORM_FIELDS[activeEntity] || []).map((f) => {
+            const id = entityFieldId(activeEntity, f.name);
+            return (
+              <Field key={`${activeEntity}-${f.name}`} id={id} label={f.label} required={f.required} summary
+                error={problems.find((p) => p.field === f.name)?.message}>
+                <Input id={id} name={f.name} type={f.type || "text"} step={f.step} defaultValue={modal.item?.[f.name] ?? ""}
+                  onInput={() => setProblems((prev) => withoutProblems(prev, f.name))} />
+              </Field>
+            );
+          })}
 
           {/* FIX: this used to be an Active/Inactive <select>, but the backend
               never reads is_active from create/update bodies for these
@@ -550,7 +503,7 @@ export default function AdminEntitiesTab({ user }) {
               action (deactivateEntity/reactivateEntity, which records who and
               when), so the form now says so instead of offering a dead control. */}
           <div>
-            <label className="mb-1 block text-ux-label font-semibold text-orac-text-primary">Status</label>
+            <p className="mb-1 block text-ux-label font-semibold text-orac-text-primary">Status</p>
             <p className="text-ux-body text-orac-text-primary">
               {!modal.item ? "New records start Active." : modal.item.is_active !== false ? "Active" : "Inactive"}
             </p>
@@ -571,7 +524,8 @@ export default function AdminEntitiesTab({ user }) {
 
       <ConfirmDialog
         isOpen={!!confirmAction}
-        onClose={() => setConfirmAction(null)}
+        error={confirmError}
+        onClose={() => { setConfirmAction(null); setConfirmError(""); }}
         onConfirm={async () => {
           if (!confirmAction) return;
           setConfirmBusy(true);
@@ -582,9 +536,10 @@ export default function AdminEntitiesTab({ user }) {
               await admin.reactivateEntity(confirmAction.entity, confirmAction.row.id);
             }
             setConfirmAction(null);
+            setConfirmError("");
             loadData(activeEntity);
           } catch (err) {
-            alert("Error: " + err.message);
+            setConfirmError(err.message); // shown inside the dialog; the action can be retried or cancelled
           } finally {
             setConfirmBusy(false);
           }

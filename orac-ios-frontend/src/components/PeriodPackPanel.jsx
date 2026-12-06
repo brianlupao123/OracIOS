@@ -1,5 +1,8 @@
 import React, { useEffect, useState } from "react";
 import { collections, documents } from "../api/client.js";
+import SearchableSelect from "./SearchableSelect.jsx";
+import Field from "./ui/Field.jsx";
+import { childEmptyMessage, sitesForClient } from "../lib/clientScope.js";
 
 const INPUT = "min-h-[44px] w-full rounded-md border border-orac-border bg-white p-2 text-sm dark:bg-transparent";
 
@@ -12,6 +15,8 @@ export default function PeriodPackPanel({ worksheets }) {
   const [dispatches, setDispatches] = useState([]);
   const [sites, setSites] = useState([]);
   const [loadError, setLoadError] = useState("");
+  const [sitesFailed, setSitesFailed] = useState(false);
+  const [clientError, setClientError] = useState("");
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState("");
   const today = new Date().toISOString().slice(0, 10);
@@ -20,7 +25,7 @@ export default function PeriodPackPanel({ worksheets }) {
   useEffect(() => {
     Promise.all([
       collections.list("clients"), collections.list("quotes"), collections.list("dispatch_cards"),
-      collections.list("mine_sites").catch(() => [])
+      collections.list("mine_sites").catch(() => { setSitesFailed(true); return []; })
     ]).then(([c, q, d, s]) => { setClients(c || []); setQuotes(q || []); setDispatches(d || []); setSites(s || []); })
       .catch((err) => setLoadError(err.message));
   }, []);
@@ -29,12 +34,16 @@ export default function PeriodPackPanel({ worksheets }) {
   const clientDispatches = dispatches.filter((d) => form.client_id && clientOf(d) === form.client_id);
   const technicians = [...new Map((worksheets || []).filter((w) => w.technician_id).map((w) => [w.technician_id, w.technician_name || w.technician_id])).entries()];
 
-  const set = (key) => (e) => setForm((prev) => ({ ...prev, [key]: e.target.type === "checkbox" ? e.target.checked : e.target.value, ...(key === "client_id" ? { dispatch_id: "" } : {}) }));
+  const set = (key) => (e) => setForm((prev) => ({ ...prev, [key]: e.target.type === "checkbox" ? e.target.checked : e.target.value }));
+  // A new client clears the site and task, so a pack can never carry another client's site or task.
+  const chooseClient = (clientId) => { setClientError(""); setForm((prev) => ({ ...prev, client_id: clientId, site: "", dispatch_id: "" })); };
+  const clientSites = sitesForClient(sites, form.client_id);
+  const siteHint = childEmptyMessage({ parentChosen: Boolean(form.client_id), parentNoun: "client", childCount: clientSites.length, childNoun: "site", loadFailed: sitesFailed });
 
   async function download(e) {
     e.preventDefault();
     setMessage("");
-    if (!form.client_id) { setMessage("Choose a client first. A pack always covers one client only."); return; }
+    if (!form.client_id) { setClientError("Choose a client. A pack always covers one client only"); document.getElementById("pp-client")?.focus(); return; }
     setBusy(true);
     try { await documents.periodPackPdf(form); setMessage("Period pack downloaded."); }
     catch (err) { setMessage(err.message); }
@@ -50,12 +59,14 @@ export default function PeriodPackPanel({ worksheets }) {
       </p>
       {loadError && <p role="alert" className="mb-2 text-sm text-red-700">Could not load the lists: {loadError}</p>}
       <form onSubmit={download} className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
-        <div><label htmlFor="pp-client" className="mb-1 block text-sm font-medium text-orac-slate">Client</label>
-          <select id="pp-client" value={form.client_id} onChange={set("client_id")} className={INPUT}><option value="">Select client...</option>{clients.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}</select></div>
+        <Field id="pp-client" label="Client" required error={clientError} hint={clients.length ? "" : "No clients are available to you"}>
+          <SearchableSelect id="pp-client" ariaLabel="Client" options={clients.map((c) => ({ value: c.id, label: c.name }))} value={form.client_id} onChange={chooseClient} placeholder="Select client..." />
+        </Field>
         <div><label htmlFor="pp-from" className="mb-1 block text-sm font-medium text-orac-slate">From</label><input id="pp-from" type="date" value={form.from} onChange={set("from")} className={INPUT} required /></div>
         <div><label htmlFor="pp-to" className="mb-1 block text-sm font-medium text-orac-slate">To</label><input id="pp-to" type="date" value={form.to} onChange={set("to")} className={INPUT} required /></div>
-        <div><label htmlFor="pp-site" className="mb-1 block text-sm font-medium text-orac-slate">Site (optional)</label>
-          <select id="pp-site" value={form.site} onChange={set("site")} className={INPUT}><option value="">All sites</option>{sites.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}</select></div>
+        <Field id="pp-site" label="Site (optional)" hint={siteHint}>
+          <select id="pp-site" value={form.site} onChange={set("site")} className={INPUT} disabled={!form.client_id}><option value="">All sites of this client</option>{clientSites.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}</select>
+        </Field>
         <div><label htmlFor="pp-tech" className="mb-1 block text-sm font-medium text-orac-slate">Technician (optional)</label>
           <select id="pp-tech" value={form.technician_id} onChange={set("technician_id")} className={INPUT}><option value="">All technicians</option>{technicians.map(([id, name]) => <option key={id} value={id}>{name}</option>)}</select></div>
         <div><label htmlFor="pp-task" className="mb-1 block text-sm font-medium text-orac-slate">Task / dispatch (optional)</label>

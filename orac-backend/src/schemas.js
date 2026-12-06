@@ -1067,6 +1067,8 @@ export const BookVirtualSurveySchema = z.object({
   equipment_tag_id: z.string().min(1, "Equipment tag ID is required"),
   equipment_tag_name: z.string().min(1, "Equipment tag name is required"),
   mine_site: z.string().min(1, "Mine site is required"),
+  mine_site_id: z.string().trim().min(1).optional(),
+  booking_source: z.literal("directory").optional(),
   scheduled_at: z.string().min(1, "Scheduled date and time is required"),
   duration_minutes: z.number().int().positive().default(60),
   host_specialist_id: z.string().min(1, "Host specialist ID is required"),

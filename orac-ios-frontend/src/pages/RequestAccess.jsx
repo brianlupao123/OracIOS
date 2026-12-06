@@ -1,4 +1,6 @@
 import React, { useEffect, useRef, useState } from "react";
+import ErrorSummary from "../components/ui/ErrorSummary.jsx";
+import { problemFor, validateAccessRequest, withoutProblems } from "../authFormModel.js";
 import { Link } from "react-router-dom";
 import { accessRequests } from "../api/client.js";
 import SearchableSelect from "../components/SearchableSelect.jsx";
@@ -19,6 +21,7 @@ const ROLE_OPTIONS = [
 export default function RequestAccess() {
   const [form, setForm] = useState({ name: "", email: "", requested_role: "", reason: "" });
   const [error, setError] = useState("");
+  const [problems, setProblems] = useState([]); // Batch 5.3
   const [submitted, setSubmitted] = useState(false);
   const [busy, setBusy] = useState(false);
   const roleHelp = useRef(null);
@@ -36,10 +39,9 @@ export default function RequestAccess() {
   async function handleSubmit(e) {
     e.preventDefault();
     setError("");
-    if (!form.name || !form.email || !form.requested_role) {
-      setError("Name, email, and requested role are all required.");
-      return;
-    }
+    const found = validateAccessRequest(form);
+    setProblems(found);
+    if (found.length) return;
     setBusy(true);
     try {
       await accessRequests.submit(form);
@@ -81,7 +83,8 @@ export default function RequestAccess() {
                 </Link>
               </div>
             ) : (
-              <form onSubmit={handleSubmit} className="space-y-4">
+              <form noValidate onSubmit={handleSubmit} className="space-y-4">
+                <ErrorSummary problems={problems} fieldIds={{ name: "request-name", email: "request-email", requested_role: "request-role" }} serverError={error} />
                 <div>
                   <label htmlFor="request-name" className="mb-1.5 block text-sm font-semibold text-orac-text-primary">
                     Full name
@@ -91,11 +94,13 @@ export default function RequestAccess() {
                     name="name"
                     autoComplete="name"
                     value={form.name}
-                    onChange={(e) => setForm((f) => ({ ...f, name: e.target.value }))}
+                    onChange={(e) => { setForm((f) => ({ ...f, name: e.target.value })); setProblems((p) => withoutProblems(p, "name")); }}
                     placeholder="e.g. John Moyo"
+                    aria-invalid={problemFor(problems, "name") ? true : undefined}
+                    aria-describedby={problemFor(problems, "name") ? "request-name-error" : undefined}
                     className="w-full min-h-[44px] rounded-lg border border-orac-border-strong bg-orac-canvas px-3.5 py-2.5 text-base text-orac-text-primary placeholder:text-orac-text-muted focus:border-orac-accent focus:outline-none focus:ring-4 focus:ring-orac-focus-ring/10 transition-all"
-                    required
                   />
+                  {problemFor(problems, "name") && <p id="request-name-error" className="mt-1.5 text-ux-secondary font-semibold text-orac-danger-text">{problemFor(problems, "name")}</p>}
                 </div>
 
                 <div>
@@ -109,11 +114,13 @@ export default function RequestAccess() {
                     inputMode="email"
                     type="email"
                     value={form.email}
-                    onChange={(e) => setForm((f) => ({ ...f, email: e.target.value }))}
+                    onChange={(e) => { setForm((f) => ({ ...f, email: e.target.value })); setProblems((p) => withoutProblems(p, "email")); }}
                     placeholder="john.moyo@oracsystems.com"
+                    aria-invalid={problemFor(problems, "email") ? true : undefined}
+                    aria-describedby={problemFor(problems, "email") ? "request-email-error" : undefined}
                     className="w-full min-h-[44px] rounded-lg border border-orac-border-strong bg-orac-canvas px-3.5 py-2.5 text-base text-orac-text-primary placeholder:text-orac-text-muted focus:border-orac-accent focus:outline-none focus:ring-4 focus:ring-orac-focus-ring/10 transition-all"
-                    required
                   />
+                  {problemFor(problems, "email") && <p id="request-email-error" className="mt-1.5 text-ux-secondary font-semibold text-orac-danger-text">{problemFor(problems, "email")}</p>}
                 </div>
 
                 <div>
@@ -126,9 +133,10 @@ export default function RequestAccess() {
                     ariaDescribedBy="request-role-hint"
                     options={ROLE_OPTIONS}
                     value={form.requested_role}
-                    onChange={(v) => setForm((f) => ({ ...f, requested_role: v }))}
+                    onChange={(v) => { setForm((f) => ({ ...f, requested_role: v })); setProblems((p) => withoutProblems(p, "requested_role")); }}
                     placeholder="Select a role..."
                   />
+                  {problemFor(problems, "requested_role") && <p id="request-role-error" className="mt-1.5 text-ux-secondary font-semibold text-orac-danger-text">{problemFor(problems, "requested_role")}</p>}
                   <p id="request-role-hint" className="mt-1.5 text-ux-secondary text-orac-text-secondary">
                     Choose the role that matches your work. Admin access is assigned separately.
                   </p>
@@ -166,11 +174,6 @@ export default function RequestAccess() {
                   />
                 </div>
 
-                {error && (
-                  <div role="alert" className="rounded-lg border border-orac-danger-border bg-orac-danger-bg px-4 py-3 text-sm text-orac-danger-text">
-                    {error}
-                  </div>
-                )}
 
                 <button
                   type="submit"

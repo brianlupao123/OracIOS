@@ -1,4 +1,5 @@
 import React, { useCallback, useState } from "react";
+import Field from "./ui/Field.jsx"; // Batch 3.4: shared Field replaces the local copy (same id/label/error props)
 import { v5Signature } from "../api/client.js";
 import {
   canRecordV5Evidence, canShowConfirm, confirmPayload, contactPayload, emptyContactForm, emptyPaperForm, evidenceStatusLabel,
@@ -22,15 +23,6 @@ const TONE = {
 const Chip = ({ tone = "info", children }) => <span className={`inline-block rounded-full border px-2 py-0.5 text-xs font-semibold ${TONE[tone]}`}>{children}</span>;
 const todayIso = () => new Date().toISOString().slice(0, 10);
 
-function Field({ id, label, error, children }) {
-  return (
-    <div>
-      <label htmlFor={id} className="mb-1 block text-xs font-medium text-gray-600">{label}</label>
-      {children}
-      {error && <p role="alert" className="mt-1 text-xs text-red-700">{error}</p>}
-    </div>
-  );
-}
 function Check({ id, label, checked, onChange, error }) {
   return (
     <div>

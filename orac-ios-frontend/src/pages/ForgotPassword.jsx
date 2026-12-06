@@ -2,16 +2,22 @@ import React, { useState } from "react";
 import { Link } from "react-router-dom";
 import { auth } from "../api/client.js";
 import AuthShell from "../components/ui/AuthShell.jsx";
+import ErrorSummary from "../components/ui/ErrorSummary.jsx";
+import { problemFor, validateForgot, withoutProblems } from "../authFormModel.js";
 
 export default function ForgotPassword() {
   const [email, setEmail] = useState("");
   const [submitted, setSubmitted] = useState(false);
   const [error, setError] = useState("");
+  const [problems, setProblems] = useState([]); // Batch 5.3
   const [busy, setBusy] = useState(false);
 
   async function handleSubmit(e) {
     e.preventDefault();
     setError("");
+    const found = validateForgot({ email });
+    setProblems(found);
+    if (found.length) return;
     setBusy(true);
     try {
       await auth.requestPasswordReset(email);
@@ -53,7 +59,8 @@ export default function ForgotPassword() {
                 </Link>
               </div>
             ) : (
-              <form onSubmit={handleSubmit} className="space-y-5">
+              <form noValidate onSubmit={handleSubmit} className="space-y-5">
+                <ErrorSummary problems={problems} fieldIds={{ email: "forgot-email" }} serverError={error} />
                 <div>
                   <label htmlFor="forgot-email" className="mb-2 block text-sm font-semibold text-orac-text-primary">
                     Email address
@@ -65,19 +72,16 @@ export default function ForgotPassword() {
                     inputMode="email"
                     type="email"
                     value={email}
-                    onChange={(e) => setEmail(e.target.value)}
+                    onChange={(e) => { setEmail(e.target.value); setProblems((p) => withoutProblems(p, "email")); }}
                     placeholder="you@company.com"
+                    aria-invalid={problemFor(problems, "email") ? true : undefined}
+                    aria-describedby={problemFor(problems, "email") ? "forgot-email-error" : undefined}
                     className="w-full min-h-[44px] rounded-lg border border-orac-border-strong bg-orac-canvas px-3.5 py-3 text-base text-orac-text-primary placeholder:text-orac-text-muted focus:border-orac-accent focus:outline-none focus:ring-4 focus:ring-orac-focus-ring/10 transition-all"
-                    required
                     autoFocus
                   />
+                  {problemFor(problems, "email") && <p id="forgot-email-error" className="mt-1.5 text-ux-secondary font-semibold text-orac-danger-text">{problemFor(problems, "email")}</p>}
                 </div>
 
-                {error && (
-                  <div role="alert" className="rounded-lg border border-orac-danger-border bg-orac-danger-bg px-4 py-3 text-sm text-orac-danger-text">
-                    {error}
-                  </div>
-                )}
 
                 <button
                   type="submit"

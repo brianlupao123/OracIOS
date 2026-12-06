@@ -351,8 +351,8 @@ export default function HseCompliancePage({ user }) {
           <form onSubmit={handleRecordPpe} className="space-y-4">
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
               <div>
-                <label className="block text-sm font-medium text-gray-700 dark:text-gray-300">Technician ID</label>
-                <input
+                <label htmlFor="hse-technician-id" className="block text-sm font-medium text-gray-700 dark:text-gray-300">Technician ID</label>
+                <input id="hse-technician-id"
                   type="text"
                   required
                   value={ppeForm.technician_id}
@@ -361,8 +361,8 @@ export default function HseCompliancePage({ user }) {
                 />
               </div>
               <div>
-                <label className="block text-sm font-medium text-gray-700 dark:text-gray-300">Technician Name</label>
-                <input
+                <label htmlFor="hse-technician-name" className="block text-sm font-medium text-gray-700 dark:text-gray-300">Technician Name</label>
+                <input id="hse-technician-name"
                   type="text"
                   required
                   value={ppeForm.technician_name}
@@ -374,8 +374,8 @@ export default function HseCompliancePage({ user }) {
 
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
               <div>
-                <label className="block text-sm font-medium text-gray-700 dark:text-gray-300">Dispatch Card ID</label>
-                <input
+                <label htmlFor="hse-dispatch-card-id" className="block text-sm font-medium text-gray-700 dark:text-gray-300">Dispatch Card ID</label>
+                <input id="hse-dispatch-card-id"
                   type="text"
                   required
                   value={ppeForm.dispatch_card_id}
@@ -384,8 +384,8 @@ export default function HseCompliancePage({ user }) {
                 />
               </div>
               <div>
-                <label className="block text-sm font-medium text-gray-700 dark:text-gray-300">Site Location</label>
-                <input
+                <label htmlFor="hse-site-location" className="block text-sm font-medium text-gray-700 dark:text-gray-300">Site Location</label>
+                <input id="hse-site-location"
                   type="text"
                   required
                   value={ppeForm.site_location}
@@ -499,8 +499,8 @@ export default function HseCompliancePage({ user }) {
           <form onSubmit={handleCreateToolbox} className="space-y-4">
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
               <div>
-                <label className="block text-sm font-medium text-gray-700 dark:text-gray-300">Talk Date</label>
-                <input
+                <label htmlFor="hse-talk-date" className="block text-sm font-medium text-gray-700 dark:text-gray-300">Talk Date</label>
+                <input id="hse-talk-date"
                   type="date"
                   required
                   value={toolboxForm.talk_date}
@@ -509,8 +509,8 @@ export default function HseCompliancePage({ user }) {
                 />
               </div>
               <div>
-                <label className="block text-sm font-medium text-gray-700 dark:text-gray-300">Site Location</label>
-                <input
+                <label htmlFor="hse-site-location-2" className="block text-sm font-medium text-gray-700 dark:text-gray-300">Site Location</label>
+                <input id="hse-site-location-2"
                   type="text"
                   required
                   value={toolboxForm.site_location}
@@ -521,8 +521,8 @@ export default function HseCompliancePage({ user }) {
             </div>
 
             <div>
-              <label className="block text-sm font-medium text-gray-700 dark:text-gray-300">Safety Topic</label>
-              <input
+              <label htmlFor="hse-safety-topic" className="block text-sm font-medium text-gray-700 dark:text-gray-300">Safety Topic</label>
+              <input id="hse-safety-topic"
                 type="text"
                 required
                 value={toolboxForm.topic}
@@ -561,8 +561,8 @@ export default function HseCompliancePage({ user }) {
             </fieldset>
 
             <div>
-              <label className="block text-sm font-medium text-gray-700 dark:text-gray-300">Hazards Identified</label>
-              <textarea
+              <label htmlFor="hse-hazards-identified" className="block text-sm font-medium text-gray-700 dark:text-gray-300">Hazards Identified</label>
+              <textarea id="hse-hazards-identified"
                 required
                 rows={2}
                 value={toolboxForm.hazards_identified}
@@ -572,8 +572,8 @@ export default function HseCompliancePage({ user }) {
             </div>
 
             <div>
-              <label className="block text-sm font-medium text-gray-700 dark:text-gray-300">Control Measures Implemented</label>
-              <textarea
+              <label htmlFor="hse-control-measures-impleme" className="block text-sm font-medium text-gray-700 dark:text-gray-300">Control Measures Implemented</label>
+              <textarea id="hse-control-measures-impleme"
                 required
                 rows={2}
                 value={toolboxForm.control_measures}
@@ -600,8 +600,8 @@ export default function HseCompliancePage({ user }) {
           <form onSubmit={handleReportIncident} className="space-y-4">
             <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
               <div>
-                <label className="block text-sm font-medium text-gray-700 dark:text-gray-300">Incident Date</label>
-                <input
+                <label htmlFor="hse-incident-date" className="block text-sm font-medium text-gray-700 dark:text-gray-300">Incident Date</label>
+                <input id="hse-incident-date"
                   type="date"
                   required
                   value={incidentForm.incident_date}
@@ -610,8 +610,8 @@ export default function HseCompliancePage({ user }) {
                 />
               </div>
               <div>
-                <label className="block text-sm font-medium text-gray-700 dark:text-gray-300">Site Location</label>
-                <input
+                <label htmlFor="hse-site-location-3" className="block text-sm font-medium text-gray-700 dark:text-gray-300">Site Location</label>
+                <input id="hse-site-location-3"
                   type="text"
                   required
                   value={incidentForm.site_location}
@@ -634,8 +634,8 @@ export default function HseCompliancePage({ user }) {
             </div>
 
             <div>
-              <label className="block text-sm font-medium text-gray-700 dark:text-gray-300">Incident Description</label>
-              <textarea
+              <label htmlFor="hse-incident-description" className="block text-sm font-medium text-gray-700 dark:text-gray-300">Incident Description</label>
+              <textarea id="hse-incident-description"
                 required
                 rows={2}
                 value={incidentForm.description}
@@ -645,8 +645,8 @@ export default function HseCompliancePage({ user }) {
             </div>
 
             <div>
-              <label className="block text-sm font-medium text-gray-700 dark:text-gray-300">Immediate Action Taken</label>
-              <textarea
+              <label htmlFor="hse-immediate-action-taken" className="block text-sm font-medium text-gray-700 dark:text-gray-300">Immediate Action Taken</label>
+              <textarea id="hse-immediate-action-taken"
                 required
                 rows={2}
                 value={incidentForm.immediate_action_taken}
@@ -657,8 +657,8 @@ export default function HseCompliancePage({ user }) {
 
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
               <div>
-                <label className="block text-sm font-medium text-gray-700 dark:text-gray-300">Root Cause (Optional)</label>
-                <input
+                <label htmlFor="hse-root-cause-optional" className="block text-sm font-medium text-gray-700 dark:text-gray-300">Root Cause (Optional)</label>
+                <input id="hse-root-cause-optional"
                   type="text"
                   value={incidentForm.root_cause}
                   onChange={(e) => setIncidentForm({ ...incidentForm, root_cause: e.target.value })}
@@ -666,8 +666,8 @@ export default function HseCompliancePage({ user }) {
                 />
               </div>
               <div>
-                <label className="block text-sm font-medium text-gray-700 dark:text-gray-300">Corrective Action (Optional)</label>
-                <input
+                <label htmlFor="hse-corrective-action-option" className="block text-sm font-medium text-gray-700 dark:text-gray-300">Corrective Action (Optional)</label>
+                <input id="hse-corrective-action-option"
                   type="text"
                   value={incidentForm.corrective_preventative_action}
                   onChange={(e) => setIncidentForm({ ...incidentForm, corrective_preventative_action: e.target.value })}

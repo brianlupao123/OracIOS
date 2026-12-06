@@ -1,5 +1,7 @@
 import React, { useState } from "react";
 import PasswordInput from "../components/ui/PasswordInput.jsx";
+import ErrorSummary from "../components/ui/ErrorSummary.jsx";
+import { problemFor, validateLogin, withoutProblems } from "../authFormModel.js";
 import { Link, useNavigate } from "react-router-dom";
 import { auth } from "../api/client.js";
 import { totpEnrollmentUiEnabled } from "../totpFlags.js";
@@ -14,6 +16,7 @@ export default function LoginPage({ onLogin, sessionExpired = false }) {
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [error, setError] = useState("");
+  const [problems, setProblems] = useState([]); // Batch 5.3: field problems in a linked summary
   const [busy, setBusy] = useState(false);
   const [challenge, setChallenge] = useState(null);
   const [factorValue, setFactorValue] = useState("");
@@ -23,12 +26,18 @@ export default function LoginPage({ onLogin, sessionExpired = false }) {
     if (e) e.preventDefault();
     const targetEmail = directEmail || email;
     const targetPassword = directPassword || password;
-    if (!targetEmail) return;
+    // An empty submit used to do nothing; now it says what is missing. Password is not required here
+    // because local development allows email-only sign-in; the server decides (see below).
+    const found = validateLogin({ email: targetEmail });
+    setProblems(found);
+    if (found.length) return;
 
     setError("");
     setBusy(true);
     try {
-      const user = await auth.login(targetEmail, targetPassword);
+      // An empty password is omitted, not sent as "": the server allows email-only sign-in in local
+      // development and answers "Password is required." where config.requirePassword is on.
+      const user = await auth.login(targetEmail, targetPassword || undefined);
       if (user?.status === "verification_required") {
         setChallenge(user);
         setPassword("");
@@ -154,7 +163,8 @@ export default function LoginPage({ onLogin, sessionExpired = false }) {
                 </p>
               </form>
             ) : (
-              <form onSubmit={handleSubmit} className="space-y-5">
+              <form noValidate onSubmit={handleSubmit} className="space-y-5">
+                <ErrorSummary problems={problems} fieldIds={{ email: "login-email" }} serverError={error} />
                 <div>
                   <label htmlFor="login-email" className="mb-2 block text-ux-label font-semibold text-orac-text-primary">
                     Email address
@@ -166,13 +176,15 @@ export default function LoginPage({ onLogin, sessionExpired = false }) {
                     autoComplete="username"
                     inputMode="email"
                     value={email}
-                    onChange={(e) => setEmail(e.target.value)}
+                    onChange={(e) => { setEmail(e.target.value); setProblems((p) => withoutProblems(p, "email")); }}
                     placeholder="you@company.com"
+                    aria-invalid={problemFor(problems, "email") ? true : undefined}
+                    aria-describedby={problemFor(problems, "email") ? "login-email-error" : undefined}
                     className="w-full min-h-[44px] rounded-lg border border-orac-border-strong bg-orac-canvas px-3.5 py-3 text-base text-orac-text-primary placeholder:text-orac-text-muted focus:border-orac-accent focus:outline-none focus:ring-4 focus:ring-orac-focus-ring/10 transition-all"
-                    required
                     autoFocus
                     disabled={busy}
                   />
+                  {problemFor(problems, "email") && <p id="login-email-error" className="mt-1.5 text-ux-secondary font-semibold text-orac-danger-text">{problemFor(problems, "email")}</p>}
                 </div>
 
                 <div>
@@ -186,17 +198,11 @@ export default function LoginPage({ onLogin, sessionExpired = false }) {
                     onChange={(e) => setPassword(e.target.value)}
                     placeholder="Enter your password"
                     showCapsLockHint
-                    required
                     autoComplete="current-password"
                     disabled={busy}
                   />
                 </div>
 
-                {error && (
-                  <div role="alert" className="rounded-lg border border-orac-danger-border bg-orac-danger-bg px-4 py-3 text-ux-secondary text-orac-danger-text">
-                    {error}
-                  </div>
-                )}
 
                 <div className="text-right text-ux-secondary">
                   <Link to="/forgot-password" className="font-semibold text-orac-accent hover:underline transition-colors">

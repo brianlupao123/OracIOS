@@ -9,6 +9,7 @@ import Button from "../components/ui/Button.jsx";
 import Badge from "../components/ui/Badge.jsx";
 import SectionTitle from "../components/ui/SectionTitle.jsx";
 import Field from "../components/ui/Field.jsx";
+import ReasonDialog from "../components/ui/ReasonDialog.jsx";
 import { canReceiveSupplierOrder, openReceiptLines, buildReceiptPayload } from "../procurementReceipt.js";
 
 const TABS = [
@@ -38,6 +39,8 @@ export default function ProcurementPage({ user }) {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [successMsg, setSuccessMsg] = useState("");
+  // Batch 5.1: in-page comment step. Cancel now cancels (the old prompt fell through to the action with empty comments).
+  const [prDecision, setPrDecision] = useState(null);
 
   // Data sets
   const [summary, setSummary] = useState(null);
@@ -159,8 +162,8 @@ export default function ProcurementPage({ user }) {
     }
   }
 
-  async function handleApprovePr(id, action) {
-    const comments = prompt(`Enter comments for ${action}:`) || "";
+  async function handleApprovePr(id, action, comments = "") {
+    setPrDecision(null);
     setError("");
     try {
       await procurement.approveRequest(id, action, comments);
@@ -375,8 +378,8 @@ export default function ProcurementPage({ user }) {
                 { key: "actions", title: "Actions", render: (r) => (
                   r.status === "PENDING_APPROVAL" && canApprove ? (
                     <div className="flex gap-2">
-                      <Button size="sm" variant="ghost" onClick={() => handleApprovePr(r.id, "APPROVE")}>Approve</Button>
-                      <Button size="sm" variant="ghost" onClick={() => handleApprovePr(r.id, "REJECT")}>Reject</Button>
+                      <Button size="sm" variant="ghost" onClick={() => setPrDecision({ id: r.id, action: "APPROVE" })}>Approve</Button>
+                      <Button size="sm" variant="ghost" onClick={() => setPrDecision({ id: r.id, action: "REJECT" })}>Reject</Button>
                     </div>
                   ) : <span className="text-xs text-gray-400">Locked</span>
                 )}
@@ -703,8 +706,8 @@ export default function ProcurementPage({ user }) {
       <Modal isOpen={prModalOpen} onClose={() => setPrModalOpen(false)} title="Raise Procurement Request (PR)">
         <form onSubmit={handleCreatePr} className="space-y-4">
           <div>
-            <label className="block text-xs font-semibold text-gray-700 mb-1">Department</label>
-            <input
+            <label htmlFor="proc-department" className="block text-xs font-semibold text-gray-700 mb-1">Department</label>
+            <input id="proc-department"
               type="text"
               className="w-full border border-gray-300 rounded-lg p-2 text-sm"
               value={prForm.department}
@@ -750,12 +753,14 @@ export default function ProcurementPage({ user }) {
           </Field>
 
           <div>
-            <label className="block text-xs font-semibold text-gray-700 mb-1">Item Details</label>
-            <div className="grid grid-cols-3 gap-2">
-              <input
+            <p id="proc-item-details-heading" className="mb-1 block text-ux-label font-semibold text-orac-text-primary">Item Details</p>
+            <div role="group" aria-labelledby="proc-item-details-heading" className="grid grid-cols-1 gap-2 sm:grid-cols-3">
+              <label className="block space-y-1 text-ux-secondary font-semibold text-orac-text-primary sm:col-span-2">
+                <span>Item name</span>
+                <input id="proc-item-details"
                 type="text"
                 placeholder="Item name"
-                className="border border-gray-300 rounded-lg p-2 text-sm col-span-2"
+                className="w-full min-h-[44px] border border-gray-300 rounded-lg p-2 text-sm"
                 value={prForm.items[0].item_name}
                 onChange={(e) => {
                   const items = [...prForm.items];
@@ -764,10 +769,13 @@ export default function ProcurementPage({ user }) {
                 }}
                 required
               />
-              <input
+              </label>
+              <label className="block space-y-1 text-ux-secondary font-semibold text-orac-text-primary">
+                <span>Quantity</span>
+                <input
                 type="number"
                 placeholder="Qty"
-                className="border border-gray-300 rounded-lg p-2 text-sm"
+                className="w-full min-h-[44px] border border-gray-300 rounded-lg p-2 text-sm"
                 value={prForm.items[0].quantity}
                 onChange={(e) => {
                   const items = [...prForm.items];
@@ -776,11 +784,14 @@ export default function ProcurementPage({ user }) {
                 }}
                 required
               />
-              <input
+              </label>
+              <label className="block space-y-1 text-ux-secondary font-semibold text-orac-text-primary sm:col-span-2">
+                <span>Estimated unit cost (USD)</span>
+                <input
                 type="number"
                 step="0.01"
                 placeholder="Est. Unit Cost (USD)"
-                className="border border-gray-300 rounded-lg p-2 text-sm col-span-2"
+                className="w-full min-h-[44px] border border-gray-300 rounded-lg p-2 text-sm"
                 value={prForm.items[0].estimated_unit_cost}
                 onChange={(e) => {
                   const items = [...prForm.items];
@@ -789,10 +800,13 @@ export default function ProcurementPage({ user }) {
                 }}
                 required
               />
-              <input
+              </label>
+              <label className="block space-y-1 text-ux-secondary font-semibold text-orac-text-primary">
+                <span>Unit of measure</span>
+                <input
                 type="text"
                 placeholder="Unit (e.g. rolls)"
-                className="border border-gray-300 rounded-lg p-2 text-sm"
+                className="w-full min-h-[44px] border border-gray-300 rounded-lg p-2 text-sm"
                 value={prForm.items[0].unit_of_measure}
                 onChange={(e) => {
                   const items = [...prForm.items];
@@ -801,6 +815,7 @@ export default function ProcurementPage({ user }) {
                 }}
                 required
               />
+              </label>
             </div>
           </div>
 
@@ -815,8 +830,8 @@ export default function ProcurementPage({ user }) {
       <Modal isOpen={poModalOpen} onClose={() => setPoModalOpen(false)} title="Issue Supplier Purchase Order">
         <form onSubmit={handleCreatePo} className="space-y-4">
           <div>
-            <label className="block text-xs font-semibold text-gray-700 mb-1">Select Supplier</label>
-            <select
+            <label htmlFor="proc-select-supplier" className="block text-xs font-semibold text-gray-700 mb-1">Select Supplier</label>
+            <select id="proc-select-supplier"
               className="w-full border border-gray-300 rounded-lg p-2 text-sm"
               value={poForm.supplier_id}
               onChange={(e) => setPoForm({ ...poForm, supplier_id: e.target.value })}
@@ -830,8 +845,8 @@ export default function ProcurementPage({ user }) {
           </div>
 
           <div>
-            <label className="block text-xs font-semibold text-gray-700 mb-1">Link to Approved PR (Optional)</label>
-            <select
+            <label htmlFor="proc-link-to-approved-pr-opti" className="block text-xs font-semibold text-gray-700 mb-1">Link to Approved PR (Optional)</label>
+            <select id="proc-link-to-approved-pr-opti"
               className="w-full border border-gray-300 rounded-lg p-2 text-sm"
               value={poForm.procurement_request_id}
               onChange={(e) => setPoForm({ ...poForm, procurement_request_id: e.target.value })}
@@ -845,8 +860,8 @@ export default function ProcurementPage({ user }) {
 
           <div className="grid grid-cols-2 gap-2">
             <div>
-              <label className="block text-xs font-semibold text-gray-700 mb-1">Payment Terms</label>
-              <input
+              <label htmlFor="proc-payment-terms" className="block text-xs font-semibold text-gray-700 mb-1">Payment Terms</label>
+              <input id="proc-payment-terms"
                 type="text"
                 className="w-full border border-gray-300 rounded-lg p-2 text-sm"
                 value={poForm.payment_terms}
@@ -854,8 +869,8 @@ export default function ProcurementPage({ user }) {
               />
             </div>
             <div>
-              <label className="block text-xs font-semibold text-gray-700 mb-1">Expected Delivery</label>
-              <input
+              <label htmlFor="proc-expected-delivery" className="block text-xs font-semibold text-gray-700 mb-1">Expected Delivery</label>
+              <input id="proc-expected-delivery"
                 type="date"
                 className="w-full border border-gray-300 rounded-lg p-2 text-sm"
                 value={poForm.expected_delivery_date}
@@ -866,9 +881,9 @@ export default function ProcurementPage({ user }) {
           </div>
 
           <div>
-            <label className="block text-xs font-semibold text-gray-700 mb-1">Line Item</label>
+            <label htmlFor="proc-line-item" className="block text-xs font-semibold text-gray-700 mb-1">Line Item</label>
             <div className="grid grid-cols-2 gap-2">
-              <input
+              <input id="proc-line-item"
                 type="text"
                 placeholder="Item Code (e.g. RL-60)"
                 className="border border-gray-300 rounded-lg p-2 text-sm"
@@ -931,8 +946,8 @@ export default function ProcurementPage({ user }) {
       <Modal isOpen={grnModalOpen} onClose={() => setGrnModalOpen(false)} title="Receive Goods Note (GRN)">
         <form onSubmit={handleReceiveGrn} className="space-y-4">
           <div>
-            <label className="block text-xs font-semibold text-gray-700 mb-1">Delivery Document Reference</label>
-            <input
+            <label htmlFor="proc-delivery-document-refere" className="block text-xs font-semibold text-gray-700 mb-1">Delivery Document Reference</label>
+            <input id="proc-delivery-document-refere"
               type="text"
               className="w-full border border-gray-300 rounded-lg p-2 text-sm"
               value={grnForm.delivery_note_ref}
@@ -942,8 +957,8 @@ export default function ProcurementPage({ user }) {
           </div>
 
           <div>
-            <label className="block text-xs font-semibold text-gray-700 mb-1">Received Date</label>
-            <input
+            <label htmlFor="proc-received-date" className="block text-xs font-semibold text-gray-700 mb-1">Received Date</label>
+            <input id="proc-received-date"
               type="date"
               className="w-full border border-gray-300 rounded-lg p-2 text-sm"
               value={grnForm.received_date}
@@ -957,8 +972,8 @@ export default function ProcurementPage({ user }) {
               <span className="text-xs font-bold text-gray-800">Item: {it.item_code} · Outstanding: {it.remaining}</span>
               <div className="grid grid-cols-2 gap-2">
                 <div>
-                  <label className="block text-xs text-gray-600">Accepted Qty</label>
-                  <input
+                  <label htmlFor="proc-accepted-qty" className="block text-xs text-gray-600">Accepted Qty</label>
+                  <input id="proc-accepted-qty"
                     type="number"
                     className="w-full border border-gray-300 rounded p-1 text-sm"
                     min="0"
@@ -974,8 +989,8 @@ export default function ProcurementPage({ user }) {
                   />
                 </div>
                 <div>
-                  <label className="block text-xs text-gray-600">Rejected Qty</label>
-                  <input
+                  <label htmlFor="proc-rejected-qty" className="block text-xs text-gray-600">Rejected Qty</label>
+                  <input id="proc-rejected-qty"
                     type="number"
                     className="w-full border border-gray-300 rounded p-1 text-sm"
                     min="0"
@@ -1003,8 +1018,8 @@ export default function ProcurementPage({ user }) {
       <Modal isOpen={sivModalOpen} onClose={() => setSivModalOpen(false)} title="Issue Store Voucher (SIV)">
         <form onSubmit={handleIssueSiv} className="space-y-4">
           <div>
-            <label className="block text-xs font-semibold text-gray-700 mb-1">Purpose / Service Job</label>
-            <input
+            <label htmlFor="proc-purpose-service-job" className="block text-xs font-semibold text-gray-700 mb-1">Purpose / Service Job</label>
+            <input id="proc-purpose-service-job"
               type="text"
               className="w-full border border-gray-300 rounded-lg p-2 text-sm"
               value={sivForm.purpose}
@@ -1014,8 +1029,8 @@ export default function ProcurementPage({ user }) {
           </div>
 
           <div>
-            <label className="block text-xs font-semibold text-gray-700 mb-1">Requested By</label>
-            <input
+            <label htmlFor="proc-requested-by" className="block text-xs font-semibold text-gray-700 mb-1">Requested By</label>
+            <input id="proc-requested-by"
               type="text"
               className="w-full border border-gray-300 rounded-lg p-2 text-sm"
               value={sivForm.requested_by}
@@ -1025,8 +1040,8 @@ export default function ProcurementPage({ user }) {
           </div>
 
           <div>
-            <label className="block text-xs font-semibold text-gray-700 mb-1">Select Stock Item to Issue</label>
-            <select
+            <label htmlFor="proc-select-stock-item-to-iss" className="block text-xs font-semibold text-gray-700 mb-1">Select Stock Item to Issue</label>
+            <select id="proc-select-stock-item-to-iss"
               className="w-full border border-gray-300 rounded-lg p-2 text-sm"
               value={sivForm.items[0].stock_item_id}
               onChange={(e) => {
@@ -1046,8 +1061,8 @@ export default function ProcurementPage({ user }) {
           </div>
 
           <div>
-            <label className="block text-xs font-semibold text-gray-700 mb-1">Quantity to Issue</label>
-            <input
+            <label htmlFor="proc-quantity-to-issue" className="block text-xs font-semibold text-gray-700 mb-1">Quantity to Issue</label>
+            <input id="proc-quantity-to-issue"
               type="number"
               min="1"
               className="w-full border border-gray-300 rounded-lg p-2 text-sm"
@@ -1067,6 +1082,10 @@ export default function ProcurementPage({ user }) {
           </div>
         </form>
       </Modal>
+      <ReasonDialog isOpen={Boolean(prDecision)} title={prDecision?.action === "REJECT" ? "Reject procurement request" : "Approve procurement request"}
+        label={prDecision?.action === "REJECT" ? "Reason for rejecting" : "Comments (optional)"} required={prDecision?.action === "REJECT"}
+        confirmText={prDecision?.action === "REJECT" ? "Reject request" : "Approve request"} tone={prDecision?.action === "REJECT" ? "danger" : "primary"}
+        onCancel={() => setPrDecision(null)} onConfirm={(comments) => handleApprovePr(prDecision.id, prDecision.action, comments)} />
     </div>
   );
 }

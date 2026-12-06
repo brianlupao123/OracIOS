@@ -1,5 +1,9 @@
 import React, { useEffect, useRef, useState } from "react";
-import { surveys } from "../api/client.js";
+import { collections, surveys } from "../api/client.js";
+import SearchableSelect from "../components/SearchableSelect.jsx";
+import Field from "../components/ui/Field.jsx";
+import Input from "../components/ui/Input.jsx";
+import { EMPTY_OPTIONS, FIELD_IDS, clientChoices, emptyMessage, equipmentChoices, normaliseOptions, reconcileSelection, selectClient, selectEquipment, selectSite, siteChoices, toPayload, validateBooking } from "./surveyBookingModel.js";
 import DataTable from "../components/DataTable.jsx";
 import Modal from "../components/Modal.jsx";
 import PageHeaderBanner from "../components/PageHeaderBanner.jsx";
@@ -64,6 +68,7 @@ export default function VirtualSurveysPage({ user }) {
   const [bookForm, setBookForm] = useState({
     client_id: "",
     client_name: "",
+    mine_site_id: "",
     equipment_tag_id: "",
     equipment_tag_name: "",
     mine_site: "",
@@ -74,6 +79,42 @@ export default function VirtualSurveysPage({ user }) {
     client_engineer_name: "",
     client_engineer_email: ""
   });
+
+  const [bookOptions, setBookOptions] = useState(EMPTY_OPTIONS);
+  const [optionsState, setOptionsState] = useState("idle");
+  const [optionsNotice, setOptionsNotice] = useState("");
+  const [fieldErrors, setFieldErrors] = useState([]);
+  const errorSummaryRef = useRef(null);
+
+  async function loadBookingOptions() {
+    setOptionsState("loading");
+    try {
+      const next = normaliseOptions(await collections.list("surveys/booking-options"));
+      setBookOptions(next);
+      // Keep what the person already typed; only drop choices the server no longer offers.
+      setBookForm((previous) => {
+        const { form, cleared } = reconcileSelection(previous, next);
+        setOptionsNotice(cleared.length ? `The ${cleared.join(", ")} you chose is no longer available. Choose again.` : "");
+        return form;
+      });
+      setOptionsState("ready");
+    } catch {
+      setOptionsState("error");
+    }
+  }
+
+  useEffect(() => {
+    if (bookModalOpen) loadBookingOptions();
+    else { setFieldErrors([]); setOptionsNotice(""); }
+  }, [bookModalOpen]);
+
+  useEffect(() => {
+    if (fieldErrors.length) errorSummaryRef.current?.focus();
+  }, [fieldErrors]);
+
+  function fieldError(field) {
+    return fieldErrors.find((item) => item.field === field)?.message || "";
+  }
 
   const [evidenceDraft, setEvidenceDraft] = useState(null);
   const draft = selectedSurvey && evidenceDraft?.surveyId === selectedSurvey.id ? evidenceDraft : null;
@@ -152,12 +193,15 @@ export default function VirtualSurveysPage({ user }) {
 
   async function handleBookSurvey(e) {
     e.preventDefault();
+    const problems = validateBooking(bookForm);
+    setFieldErrors(problems);
+    if (problems.length) return;
     setSubmitting(true);
     setBookError("");
     setError("");
     setSuccessMsg("");
     try {
-      const res = await surveys.bookSurvey(bookForm);
+      const res = await surveys.bookSurvey(toPayload(bookForm));
       const record = res.data ?? res;
       const scheduledTime = formatSurveyTime(record.scheduled_at);
       setSuccessMsg(record.meeting_is_mock
@@ -167,6 +211,7 @@ export default function VirtualSurveysPage({ user }) {
           : "Virtual Technical Survey booked.");
       setBookModalOpen(false);
       setBookForm((previous) => ({ ...previous, scheduled_at: "" }));
+      setFieldErrors([]);
       if (!hasUnsavedEvidence && record.id) {
         setEvidenceDraft(null);
         setAiResult(null);
@@ -594,111 +639,86 @@ export default function VirtualSurveysPage({ user }) {
         <Modal isOpen nativeDialog title="Book Virtual Technical Survey Appointment" onClose={() => {
           if (!submitting) setBookModalOpen(false);
         }}>
-          <form onSubmit={handleBookSurvey} className="space-y-4">
+          <form onSubmit={handleBookSurvey} noValidate className="space-y-4">
+            {fieldErrors.length > 0 && (
+              <div ref={errorSummaryRef} tabIndex={-1} role="alert" aria-labelledby="survey-error-title" className="rounded-lg border-2 border-orac-danger-text p-3">
+                <h3 id="survey-error-title" className="text-ux-label font-semibold text-orac-danger-text">There is a problem</h3>
+                <ul className="mt-1 list-disc pl-5 text-ux-body">
+                  {fieldErrors.map((item) => (
+                    <li key={item.field}>
+                      <a href={`#${FIELD_IDS[item.field]}`} className="underline" onClick={(event) => { event.preventDefault(); document.getElementById(FIELD_IDS[item.field])?.focus(); }}>{item.message}</a>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            )}
             {bookError && <ErrorBanner message={bookError} />}
+            {optionsState === "loading" && <p role="status" className="text-ux-secondary text-orac-text-muted">Loading clients, sites and equipment…</p>}
+            {optionsState === "error" && (
+              <div role="alert" className="rounded-lg border border-orac-border-strong p-3 text-ux-body">
+                <p>The client, site and equipment lists could not load. What you have entered is kept.</p>
+                <Button variant="secondary" onClick={loadBookingOptions}>Try again</Button>
+              </div>
+            )}
+            {optionsNotice && <p role="status" className="text-ux-secondary text-orac-text-muted">{optionsNotice}</p>}
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-              <div>
-                <label className="block text-sm font-medium text-gray-700 dark:text-gray-300">Client ID</label>
-                <input
-                  type="text"
-                  required
+              <Field id="survey-client" label="Client" required hint={emptyMessage(bookOptions, bookForm, "client") || "Only clients you can book for are listed"} error={fieldError("client_id")}>
+                <SearchableSelect
+                  id="survey-client"
+                  ariaLabel="Client"
+                  options={clientChoices(bookOptions)}
                   value={bookForm.client_id}
-                  onChange={(e) => setBookForm({ ...bookForm, client_id: e.target.value })}
-                  className="mt-1 block w-full rounded-md border border-gray-300 dark:border-gray-700 bg-white dark:bg-gray-800 px-3 py-2 text-sm text-gray-900 dark:text-white"
+                  onChange={(value) => setBookForm((f) => selectClient(f, bookOptions, value))}
+                  placeholder="Select..."
+                  emptyLabel={emptyMessage(bookOptions, bookForm, "client") || "No matches"}
+                  disabled={optionsState !== "ready" || !true}
                 />
-              </div>
-              <div>
-                <label className="block text-sm font-medium text-gray-700 dark:text-gray-300">Client Name</label>
-                <input
-                  type="text"
-                  required
-                  value={bookForm.client_name}
-                  onChange={(e) => setBookForm({ ...bookForm, client_name: e.target.value })}
-                  className="mt-1 block w-full rounded-md border border-gray-300 dark:border-gray-700 bg-white dark:bg-gray-800 px-3 py-2 text-sm text-gray-900 dark:text-white"
+              </Field>
+              <Field id="survey-site" label="Site" required hint={emptyMessage(bookOptions, bookForm, "site") || "Sites of the chosen client"} error={fieldError("mine_site_id")}>
+                <SearchableSelect
+                  id="survey-site"
+                  ariaLabel="Site"
+                  options={siteChoices(bookOptions, bookForm.client_id)}
+                  value={bookForm.mine_site_id}
+                  onChange={(value) => setBookForm((f) => selectSite(f, bookOptions, value))}
+                  placeholder="Select..."
+                  emptyLabel={emptyMessage(bookOptions, bookForm, "site") || "No matches"}
+                  disabled={optionsState !== "ready" || !bookForm.client_id}
                 />
-              </div>
+              </Field>
             </div>
-
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-              <div>
-                <label className="block text-sm font-medium text-gray-700 dark:text-gray-300">Equipment Tag ID</label>
-                <input
-                  type="text"
-                  required
+              <Field id="survey-equipment" label="Equipment" required hint={emptyMessage(bookOptions, bookForm, "equipment") || "Equipment at the chosen site"} error={fieldError("equipment_tag_id")}>
+                <SearchableSelect
+                  id="survey-equipment"
+                  ariaLabel="Equipment"
+                  options={equipmentChoices(bookOptions, bookForm.mine_site_id)}
                   value={bookForm.equipment_tag_id}
-                  onChange={(e) => setBookForm({ ...bookForm, equipment_tag_id: e.target.value })}
-                  className="mt-1 block w-full rounded-md border border-gray-300 dark:border-gray-700 bg-white dark:bg-gray-800 px-3 py-2 text-sm text-gray-900 dark:text-white"
+                  onChange={(value) => setBookForm((f) => selectEquipment(f, bookOptions, value))}
+                  placeholder="Select..."
+                  emptyLabel={emptyMessage(bookOptions, bookForm, "equipment") || "No matches"}
+                  disabled={optionsState !== "ready" || !bookForm.mine_site_id}
                 />
-              </div>
-              <div>
-                <label className="block text-sm font-medium text-gray-700 dark:text-gray-300">Equipment Name</label>
-                <input
-                  type="text"
-                  required
-                  value={bookForm.equipment_tag_name}
-                  onChange={(e) => setBookForm({ ...bookForm, equipment_tag_name: e.target.value })}
-                  className="mt-1 block w-full rounded-md border border-gray-300 dark:border-gray-700 bg-white dark:bg-gray-800 px-3 py-2 text-sm text-gray-900 dark:text-white"
-                />
-              </div>
+              </Field>
+              <Field id="survey-scheduled-at" label="Scheduled date and time (Zimbabwe)" required error={fieldError("scheduled_at")}
+                hint={`Choose a future time in Zimbabwe (CAT)${formatSurveyTime(bookForm.scheduled_at) ? `. Selected: ${formatSurveyTime(bookForm.scheduled_at)}` : ""}`}>
+                <Input id="survey-scheduled-at" type="datetime-local" value={bookForm.scheduled_at} onChange={(e) => setBookForm({ ...bookForm, scheduled_at: e.target.value })} />
+              </Field>
             </div>
-
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-              <div>
-                <label className="block text-sm font-medium text-gray-700 dark:text-gray-300">Mining Site</label>
-                <input
-                  type="text"
-                  required
-                  value={bookForm.mine_site}
-                  onChange={(e) => setBookForm({ ...bookForm, mine_site: e.target.value })}
-                  className="mt-1 block w-full rounded-md border border-gray-300 dark:border-gray-700 bg-white dark:bg-gray-800 px-3 py-2 text-sm text-gray-900 dark:text-white"
-                />
-              </div>
-              <div>
-                <label htmlFor="survey-scheduled-at" className="block text-sm font-medium text-gray-700 dark:text-gray-300">Scheduled date and time (Zimbabwe)</label>
-                <input
-                  id="survey-scheduled-at"
-                  aria-describedby="survey-scheduled-at-hint"
-                  type="datetime-local"
-                  required
-                  value={bookForm.scheduled_at}
-                  onChange={(e) => setBookForm({ ...bookForm, scheduled_at: e.target.value })}
-                  className="mt-1 block w-full rounded-md border border-gray-300 dark:border-gray-700 bg-white dark:bg-gray-800 px-3 py-2 text-sm text-gray-900 dark:text-white"
-                />
-                <p id="survey-scheduled-at-hint" className="mt-1 text-sm text-orac-text-muted">
-                  Choose a future date and time in Zimbabwe (CAT).
-                  {formatSurveyTime(bookForm.scheduled_at) && ` Selected: ${formatSurveyTime(bookForm.scheduled_at)}.`}
-                </p>
-              </div>
-            </div>
-
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-              <div>
-                <label className="block text-sm font-medium text-gray-700 dark:text-gray-300">Client Engineer Name</label>
-                <input
-                  type="text"
-                  required
-                  value={bookForm.client_engineer_name}
-                  onChange={(e) => setBookForm({ ...bookForm, client_engineer_name: e.target.value })}
-                  className="mt-1 block w-full rounded-md border border-gray-300 dark:border-gray-700 bg-white dark:bg-gray-800 px-3 py-2 text-sm text-gray-900 dark:text-white"
-                />
-              </div>
-              <div>
-                <label htmlFor="survey-engineer-email" className="block text-sm font-medium text-gray-700 dark:text-gray-300">Client Engineer Email (optional)</label>
-                <input
-                  id="survey-engineer-email"
-                  type="email"
-                  value={bookForm.client_engineer_email}
-                  onChange={(e) => setBookForm({ ...bookForm, client_engineer_email: e.target.value })}
-                  className="mt-1 block w-full rounded-md border border-gray-300 dark:border-gray-700 bg-white dark:bg-gray-800 px-3 py-2 text-sm text-gray-900 dark:text-white"
-                />
-              </div>
+              <Field id="survey-engineer-name" label="Client engineer name" required error={fieldError("client_engineer_name")}>
+                <Input id="survey-engineer-name" autoComplete="off" value={bookForm.client_engineer_name} onChange={(e) => setBookForm({ ...bookForm, client_engineer_name: e.target.value })} />
+              </Field>
+              <Field id="survey-engineer-email" label="Client engineer email (optional)">
+                <Input id="survey-engineer-email" type="email" autoComplete="off" value={bookForm.client_engineer_email} onChange={(e) => setBookForm({ ...bookForm, client_engineer_email: e.target.value })} />
+              </Field>
             </div>
 
             <div className="flex justify-end space-x-3 pt-4 border-t border-gray-200 dark:border-gray-700">
               <Button variant="secondary" disabled={submitting} onClick={() => setBookModalOpen(false)}>
                 Cancel
               </Button>
-              <Button variant="primary" type="submit" disabled={submitting}>
+              <Button variant="primary" type="submit" disabled={submitting || optionsState !== "ready"}>
                 {submitting ? "Booking Room..." : "Book Survey Appointment"}
               </Button>
             </div>

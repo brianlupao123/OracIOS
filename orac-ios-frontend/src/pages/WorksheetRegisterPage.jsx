@@ -3,6 +3,7 @@ import { Link } from "react-router-dom";
 import { collections, worksheetRegisters } from "../api/client.js";
 import StatusBadge from "../components/StatusBadge.jsx";
 import Modal from "../components/Modal.jsx";
+import ConfirmDialog from "../components/ui/ConfirmDialog.jsx";
 import PoVarianceBanner from "../components/PoVarianceBanner.jsx";
 import {
   reconciliationLabel, SEVERITY_LABEL, sortExceptions, exceptionCountsText, formatTotal, formatDateShort, formatDateFull, displayCells,
@@ -36,6 +37,7 @@ export default function WorksheetRegisterPage({ user }) {
   const [clientsNote, setClientsNote] = useState("");
   const [sources, setSources] = useState({ timesheets: [], dailySheets: [] });
   const [manualName, setManualName] = useState("");
+  const [confirmReconcile, setConfirmReconcile] = useState(false); // Batch 3.3: in-page confirm
   const [selectedKeys, setSelectedKeys] = useState({});
   const [ackNote, setAckNote] = useState("");
   const [reviewComment, setReviewComment] = useState("");
@@ -313,7 +315,7 @@ export default function WorksheetRegisterPage({ user }) {
               <button disabled={busy} onClick={() => act(() => worksheetRegisters.review(detail.id, "approve", reviewComment), "Approved.")} className="rounded bg-emerald-600 px-4 py-2 text-sm font-semibold text-white">Approve</button>
               <button disabled={busy || !reviewComment.trim()} onClick={() => act(() => worksheetRegisters.review(detail.id, "return", reviewComment), "Returned for correction.")} className="rounded border border-red-300 px-4 py-2 text-sm font-semibold text-red-700 disabled:opacity-50">Return</button>
             </>)}
-            {actions.can_reconcile && <button disabled={busy} onClick={() => { if (window.confirm("Record non-billable reconciliation evidence for this approved Worksheet? This does not bill anything.")) act(() => worksheetRegisters.reconcile(detail.id), (r) => (r?.already_recorded ? "Evidence was already recorded." : "Non-billable reconciliation evidence recorded.")); }} className="rounded border border-gray-300 px-4 py-2 text-sm font-semibold text-gray-700">Record reconciliation evidence (non-billable)</button>}
+            {actions.can_reconcile && <button disabled={busy} onClick={() => setConfirmReconcile(true)} className="rounded border border-gray-300 px-4 py-2 text-sm font-semibold text-gray-700">Record reconciliation evidence (non-billable)</button>}
             {actions.can_cancel && (<>
               <input value={cancelReason} onChange={(e) => setCancelReason(e.target.value)} placeholder="Cancellation reason" className="w-52 rounded border border-gray-300 px-2 py-1 text-sm" />
               <button disabled={busy || cancelReason.trim().length < 3} onClick={() => act(() => worksheetRegisters.cancel(detail.id, cancelReason.trim()), "Cancelled.")} className="text-sm font-semibold text-red-700 underline disabled:opacity-50">Cancel</button>
@@ -354,7 +356,7 @@ export default function WorksheetRegisterPage({ user }) {
                 </label>
               ))}
             </div>
-            <div className="mt-2 flex gap-2"><input value={manualName} onChange={(e) => setManualName(e.target.value)} placeholder="Add employee by name (no linked account)" className="min-h-11 min-w-0 flex-1 rounded border border-gray-300 px-3 py-2" /><button onClick={addManual} className="min-h-11 rounded border border-gray-300 px-3 py-2 font-semibold text-gray-700">Add</button></div>
+            <label htmlFor="register-manual-name" className="mt-2 block text-ux-label font-semibold text-orac-text-primary">Add employee by name (no linked account)</label><p id="register-manual-name-hint" className="text-ux-secondary text-orac-text-muted">Matched to Timesheets by name only, so overlap checks against billed time cannot run for this person</p><div className="mt-1 flex gap-2"><input id="register-manual-name" aria-describedby="register-manual-name-hint" value={manualName} onChange={(e) => setManualName(e.target.value)} className="min-h-11 min-w-0 flex-1 rounded border border-gray-300 px-3 py-2" /><button onClick={addManual} className="min-h-11 rounded border border-gray-300 px-3 py-2 font-semibold text-gray-700">Add</button></div>
             <div className="mt-2 text-xs text-gray-600">On roster: {form.roster.length ? form.roster.map((r) => r.display_name).join(", ") : "none yet"}</div>
           </div>
           <p className="text-xs text-gray-500">There is no field to type hours or a rate: the Worksheet is generated from approved Timesheets.</p>
@@ -398,6 +400,10 @@ export default function WorksheetRegisterPage({ user }) {
           )}
         </div>
       </Modal>
+      <ConfirmDialog isOpen={confirmReconcile && Boolean(detail)} title="Record reconciliation evidence" tone="warning"
+        message="Record non-billable reconciliation evidence for this approved Worksheet? This does not bill anything."
+        confirmText="Record evidence" onClose={() => setConfirmReconcile(false)}
+        onConfirm={() => { setConfirmReconcile(false); act(() => worksheetRegisters.reconcile(detail.id), (r) => (r?.already_recorded ? "Evidence was already recorded." : "Non-billable reconciliation evidence recorded.")); }} />
     </div>
   );
 }

@@ -317,7 +317,7 @@ test("the page implements loading, empty, submitting, validation, API error, for
   assert.match(page, /err\.sessionExpired/);
   assert.match(form, /submitting/);
   assert.match(form, /Sending\.\.\./);
-  assert.match(form, /validateInternalRequestForm\(/);
+  assert.match(form, /validateInternalRequestFields\(/);
   assert.match(form, /role="status"/);
   assert.match(page, /role="status"/);
   assert.match(card, /busy/);

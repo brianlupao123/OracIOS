@@ -1,5 +1,8 @@
 import { Link } from "react-router-dom";
 import React, { useEffect, useMemo, useState } from "react";
+import { listState } from "../lib/listState.js";
+import { ErrorBanner, PageLoadingSkeleton } from "../components/PageStates.jsx";
+import Button from "../components/ui/Button.jsx";
 import { collections, contractorLogs } from "../api/client.js";
 import StatusBadge from "../components/StatusBadge.jsx";
 import Modal from "../components/Modal.jsx";
@@ -134,12 +137,17 @@ export default function ContractorLogPage({ user }) {
         className="mb-6"
       />
 
-      {error && <div className="mb-4 rounded-md bg-red-50 border border-red-200 px-4 py-2 text-sm text-red-700">{error}</div>}
-      {loading && <div className="text-sm text-gray-500">Loading...</div>}
+      {/* Batch 4.4: a failed load is never shown as an empty list; Try again re-runs the same load. */}
+      {listState({ loading, error, count: items.length }) === "failure" && (
+        <div className="mb-4 space-y-2"><ErrorBanner message={`Contractor log sheets could not be loaded. ${error}`} />
+          <Button variant="secondary" onClick={load}>Try again</Button></div>
+      )}
+      {error && listState({ loading, error, count: items.length }) !== "failure" && <div className="mb-4"><ErrorBanner message={error} /></div>}
+      {loading && <PageLoadingSkeleton rows={3} label="Loading contractor log sheets" />}
 
-      {!loading && items.length === 0 && (
-        <div className="rounded-lg border border-gray-200 bg-white px-6 py-8 text-center text-sm text-orac-secondary dark:bg-transparent">
-          No contractor log sheets yet.
+      {listState({ loading, error, count: items.length }) === "empty" && (
+        <div className="rounded-lg border border-orac-border-default bg-orac-surface px-6 py-8 text-center text-ux-body text-orac-text-secondary">
+          <p>No contractor log sheets yet.</p>
         </div>
       )}
 

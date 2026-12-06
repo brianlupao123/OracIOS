@@ -180,48 +180,67 @@ const capitalise = (value) => (typeof value === "string" && value ? value.charAt
 // everything again (names, ID and phone formats, the trade and worker-type lists).
 function validateTechnicianDetails(form, option) {
   const registration = option.technician_registration;
-  if (!recipientFor(form, option)) return "Choose who this request is for.";
+  const found = [];
+  const add = (field, message) => found.push({ field, message });
+  if (!recipientFor(form, option)) add("recipient", "Choose who this request is for.");
   const details = form?.technician || {};
   const { name, nationalId, phone } = registration.limits;
   const first = cleanText(details.first_name);
   const last = cleanText(details.last_name);
-  if (!first) return "Enter the first name.";
-  if (first.length > name) return `The first name cannot be longer than ${name} characters.`;
-  if (!last) return "Enter the last name.";
-  if (last.length > name) return `The last name cannot be longer than ${name} characters.`;
+  if (!first) add("first_name", "Enter the first name.");
+  else if (first.length > name) add("first_name", `The first name cannot be longer than ${name} characters.`);
+  if (!last) add("last_name", "Enter the last name.");
+  else if (last.length > name) add("last_name", `The last name cannot be longer than ${name} characters.`);
   const id = cleanText(details.national_id);
-  if (!id) return "Enter the national ID.";
-  if (id.length > nationalId) return `The national ID cannot be longer than ${nationalId} characters.`;
-  if (!registration.trades.includes(details.trade)) return "Choose the trade from the list.";
-  if (!registration.worker_types.includes(details.worker_type)) return "Choose whether this is a permanent worker or a contractor.";
+  if (!id) add("national_id", "Enter the national ID.");
+  else if (id.length > nationalId) add("national_id", `The national ID cannot be longer than ${nationalId} characters.`);
+  if (!registration.trades.includes(details.trade)) add("trade", "Choose the trade from the list.");
+  if (!registration.worker_types.includes(details.worker_type)) add("worker_type", "Choose whether this is a permanent worker or a contractor.");
   const number = cleanText(details.phone_number);
-  if (!number) return "Enter a phone number.";
-  if (number.length > phone) return `The phone number cannot be longer than ${phone} characters.`;
-  return "";
+  if (!number) add("phone_number", "Enter a phone number.");
+  else if (number.length > phone) add("phone_number", `The phone number cannot be longer than ${phone} characters.`);
+  return found;
 }
 
-// Returns a message for the first problem, or "" when the form can be sent.
-export function validateInternalRequestForm(form, option, limits, requesterRole) {
-  if (!option) return "Choose a request type.";
+// Every problem found, in form order, as { field, message }. The field keys match
+// FIELD_IDS so the error summary can link to the control. The server checks again.
+export function validateInternalRequestFields(form, option, limits, requesterRole) {
+  if (!option) return [{ field: "request_type", message: "Choose a request type." }];
   if (option.technician_registration) return validateTechnicianDetails(form, option);
+  const found = [];
+  const add = (field, message) => found.push({ field, message });
   const subject = String(form?.subject ?? "").trim();
   const description = String(form?.description ?? "").trim();
-  if (!recipientFor(form, option)) return "Choose who this request is for.";
-  if (!subject) return "Enter a short subject.";
-  if (subject.length > limits.subject) return `The subject cannot be longer than ${limits.subject} characters.`;
-  if (!description) return "Describe what you need.";
-  if (description.length > limits.description) return `The description cannot be longer than ${limits.description} characters.`;
+  if (!recipientFor(form, option)) add("recipient", "Choose who this request is for.");
+  if (!subject) add("subject", "Enter a short subject.");
+  else if (subject.length > limits.subject) add("subject", `The subject cannot be longer than ${limits.subject} characters.`);
+  if (!description) add("description", "Describe what you need.");
+  else if (description.length > limits.description) add("description", `The description cannot be longer than ${limits.description} characters.`);
 
   const choices = relatedTypeChoices(option, requesterRole);
   const type = String(form?.related_entity_type ?? "");
   const id = String(form?.related_entity_id ?? "").trim();
-  if (type && !choices.some((item) => item.type === type)) return "Choose one of the listed related record types.";
-  if (type && !id) return "Enter the ID of the related record, or clear the record type.";
-  if (id && !type) return "Choose the type of the related record.";
-  if (id.length > limits.relatedId) return `The related record ID cannot be longer than ${limits.relatedId} characters.`;
-  if (option.related_required && choices.length === 0) return "A related record is needed for this request type, but none is available to you.";
-  if (option.related_required && !type) return "Choose the related record this request is about.";
-  return "";
+  if (type && !choices.some((item) => item.type === type)) add("related_type", "Choose one of the listed related record types.");
+  else if (type && !id) add("related_id", "Enter the ID of the related record, or clear the record type.");
+  else if (id && !type) add("related_type", "Choose the type of the related record.");
+  else if (id.length > limits.relatedId) add("related_id", `The related record ID cannot be longer than ${limits.relatedId} characters.`);
+  else if (option.related_required && choices.length === 0) add("related_type", "A related record is needed for this request type, but none is available to you.");
+  else if (option.related_required && !type) add("related_type", "Choose the related record this request is about.");
+  return found;
+}
+
+export const INTERNAL_REQUEST_FIELD_IDS = Object.freeze({
+  request_type: "iwr-type", recipient: "iwr-recipient", subject: "iwr-subject", description: "iwr-description",
+  related_type: "iwr-related-type", related_id: "iwr-related-id", first_name: "iwr-first-name", last_name: "iwr-last-name",
+  national_id: "iwr-national-id", trade: "iwr-trade", worker_type: "iwr-worker-type", phone_number: "iwr-phone"
+});
+
+// Drops the listed fields from a problem list once the person edits them.
+export const withoutProblems = (problems, ...fields) => problems.filter((item) => !fields.includes(item.field));
+
+// Returns a message for the first problem, or "" when the form can be sent.
+export function validateInternalRequestForm(form, option, limits, requesterRole) {
+  return validateInternalRequestFields(form, option, limits, requesterRole)[0]?.message || "";
 }
 
 // Builds the body from a fixed whitelist. Anything else on `form` (sender, role,

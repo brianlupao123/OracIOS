@@ -69,8 +69,9 @@ test("API client calls the payroll report and the Pastel export endpoints", () =
 });
 
 test("Admin user form captures national ID and employee code, blank as null", () => {
-  const admin = read("src/pages/AdminPage.jsx");
+  // The form lives in AdminUserFormModal; blank-to-null cleaning is in adminUserFormModel.
+  const admin = read("src/components/AdminUserFormModal.jsx");
   assert.match(admin, /name="national_id"/);
   assert.match(admin, /name="employee_code"/);
-  assert.match(admin, /\["national_id", "employee_code"\]/);
+  assert.match(read("src/adminUserFormModel.js"), /\["national_id", "employee_code"\]/);
 });

@@ -1,4 +1,5 @@
 import React, { useEffect, useId, useMemo, useRef, useState } from "react";
+import Button from "./ui/Button.jsx";
 
 // One reusable searchable dropdown for the whole app. Use this instead of
 // a plain <select> anywhere the option list is more than ~8 items or comes
@@ -14,6 +15,14 @@ export default function SearchableSelect({
   onChange,
   placeholder = "Search...",
   emptyLabel = "No matches",
+  // loading: list is being fetched (control is disabled and says so).
+  loading = false,
+  // footer: { label, onSelect } renders an action row under the list, for a permitted
+  // "Request a new <thing>" path. Choosing it closes the list, returns focus to the control, then calls onSelect.
+  footer,
+  // unavailableLabel: shown when the saved value is no longer in options (for example an inactive record),
+  // so an old record never silently appears empty.
+  unavailableLabel = "Saved value (no longer available)",
   disabled = false,
   id,
   ariaLabel = placeholder,
@@ -32,6 +41,7 @@ export default function SearchableSelect({
   const listboxId = `${controlId}-options`;
 
   const selected = options.find((o) => o.value === value);
+  const unavailable = !selected && value !== undefined && value !== null && value !== "" && !loading;
 
   const filtered = useMemo(() => {
     if (!query.trim()) return options;
@@ -82,7 +92,8 @@ export default function SearchableSelect({
         ref={triggerRef}
         id={controlId}
         type="button"
-        disabled={disabled}
+        disabled={disabled || loading}
+        aria-busy={loading || undefined}
         onClick={() => open ? close() : setOpen(true)}
         onKeyDown={(event) => {
           if (event.key === "ArrowDown" || event.key === "ArrowUp") {
@@ -99,8 +110,8 @@ export default function SearchableSelect({
         aria-controls={open ? listboxId : undefined}
         className="orac-control min-h-11 w-full flex items-center justify-between rounded border border-gray-300 px-3 py-2 text-base font-medium bg-white disabled:opacity-50 disabled:cursor-not-allowed"
       >
-        <span className={selected ? "text-orac-slate" : "text-orac-border-strong"}>
-          {selected ? selected.label : placeholder}
+        <span className={selected || unavailable ? "text-orac-slate" : "text-orac-border-strong"}>
+          {loading ? "Loading…" : selected ? selected.label : unavailable ? unavailableLabel : placeholder}
         </span>
         <span className="text-orac-border-strong text-xs">▾</span>
       </button>
@@ -169,6 +180,13 @@ export default function SearchableSelect({
               </button>
             ))}
           </div>
+          {footer && (
+            <div className="border-t-2 border-orac-border-default p-1">
+              <Button type="button" variant="link" onClick={() => { close(true); footer.onSelect?.(); }} className="min-h-11 w-full justify-start px-2 text-left font-semibold">
+                {footer.label}
+              </Button>
+            </div>
+          )}
         </div>
       )}
     </div>

@@ -3,12 +3,16 @@ import Modal from "./Modal.jsx";
 import Button from "./ui/Button.jsx";
 import Badge from "./ui/Badge.jsx";
 import Input from "./ui/Input.jsx";
+import Field from "./ui/Field.jsx";
+import Notice from "./ui/Notice.jsx";
+import ConfirmDialog from "./ui/ConfirmDialog.jsx";
 import { getTradeProfiles, saveTradeProfile, computeTradeHeadcounts, resetTradeProfilesToDefault } from "../tradeMaster.js";
 
 export default function TradesAndRatesModal({ isOpen, onClose, users = [] }) {
   const [profiles, setProfiles] = useState(() => getTradeProfiles());
   const [editingTrade, setEditingTrade] = useState(null);
   const [savedNotice, setSavedNotice] = useState("");
+  const [confirmReset, setConfirmReset] = useState(false); // Batch 4.3: in-page confirm replaces the browser box
 
   if (!isOpen) return null;
 
@@ -30,7 +34,7 @@ export default function TradesAndRatesModal({ isOpen, onClose, users = [] }) {
   }
 
   function handleReset() {
-    if (!confirm("Reset all trade pay rates to standard baseline?")) return;
+    setConfirmReset(false);
     const reset = resetTradeProfilesToDefault();
     setProfiles(reset);
     setEditingTrade(null);
@@ -47,10 +51,14 @@ export default function TradesAndRatesModal({ isOpen, onClose, users = [] }) {
             <p className="text-ux-caption text-orac-text-muted">Configure baseline hourly wage rates (USD), overtime scales, and track active deployed headcount per trade.</p>
           </div>
           <div className="flex items-center gap-2">
-            <Button variant="secondary" onClick={handleReset}>Reset Defaults</Button>
+            <Button variant="secondary" onClick={() => setConfirmReset(true)}>Reset Defaults</Button>
             <Button variant="primary" onClick={onClose}>Done</Button>
           </div>
         </div>
+
+        <Notice variant="warning" title="Saved on this device only">
+          These rates are kept in this browser, not in the company record. Another computer shows the standard rates. They only pre-fill the rate fields on the technician form.
+        </Notice>
 
         {savedNotice && (
           <div className="rounded-lg border border-orac-success-border bg-orac-success-bg px-4 py-2 text-ux-caption font-semibold text-orac-success-text">
@@ -66,8 +74,9 @@ export default function TradesAndRatesModal({ isOpen, onClose, users = [] }) {
             </div>
             <div className="grid gap-3 sm:grid-cols-3">
               <div>
-                <label className="mb-1 block text-ux-caption font-semibold text-orac-text-muted">Normal Rate ($/hr)</label>
+                <label htmlFor="trade-hourly-rate" className="mb-1 block text-ux-caption font-semibold text-orac-text-muted">Normal Rate ($/hr)</label>
                 <Input
+                  id="trade-hourly-rate"
                   type="number"
                   step="0.01"
                   value={editingTrade.hourly_rate}
@@ -84,8 +93,9 @@ export default function TradesAndRatesModal({ isOpen, onClose, users = [] }) {
                 />
               </div>
               <div>
-                <label className="mb-1 block text-ux-caption font-semibold text-orac-text-muted">Overtime 1.5 Rate ($/hr)</label>
+                <label htmlFor="trade-ot15-rate" className="mb-1 block text-ux-caption font-semibold text-orac-text-muted">Overtime 1.5 Rate ($/hr)</label>
                 <Input
+                  id="trade-ot15-rate"
                   type="number"
                   step="0.01"
                   value={editingTrade.ot_15_rate}
@@ -94,8 +104,9 @@ export default function TradesAndRatesModal({ isOpen, onClose, users = [] }) {
                 />
               </div>
               <div>
-                <label className="mb-1 block text-ux-caption font-semibold text-orac-text-muted">Overtime 2.0 Rate ($/hr)</label>
+                <label htmlFor="trade-ot20-rate" className="mb-1 block text-ux-caption font-semibold text-orac-text-muted">Overtime 2.0 Rate ($/hr)</label>
                 <Input
+                  id="trade-ot20-rate"
                   type="number"
                   step="0.01"
                   value={editingTrade.ot_20_rate}
@@ -105,8 +116,9 @@ export default function TradesAndRatesModal({ isOpen, onClose, users = [] }) {
               </div>
             </div>
             <div>
-              <label className="mb-1 block text-ux-caption font-semibold text-orac-text-muted">Job Scope & Technical Description</label>
+              <label htmlFor="trade-description" className="mb-1 block text-ux-caption font-semibold text-orac-text-muted">Job Scope & Technical Description</label>
               <Input
+                id="trade-description"
                 value={editingTrade.description}
                 onChange={(e) => setEditingTrade((p) => ({ ...p, description: e.target.value }))}
                 required
@@ -166,6 +178,9 @@ export default function TradesAndRatesModal({ isOpen, onClose, users = [] }) {
           </table>
         </div>
       </div>
+      <ConfirmDialog isOpen={confirmReset} title="Reset trade rates" tone="warning"
+        message="Reset all trade pay rates to standard baseline?" detail="This changes the rates kept in this browser only."
+        confirmText="Reset rates" onClose={() => setConfirmReset(false)} onConfirm={handleReset} />
     </Modal>
   );
 }

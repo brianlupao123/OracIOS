@@ -103,7 +103,8 @@ test("loading, empty, error, submitting and success states are all visible", () 
 });
 
 test("form controls are labelled and report validity", () => {
-  assert.match(page, /htmlFor=\{id\}/);
+  // Batch 3.4: labels come from the shared ui/Field (htmlFor={id} lives there now).
+  assert.match(page, /import Field from "\.\.\/components\/ui\/Field\.jsx";/);
   assert.match(page, /"aria-invalid"/);
   assert.match(page, /"aria-describedby"/);
   const inputs = (page.match(/<(?:input|select|textarea)\b/g) || []).length;

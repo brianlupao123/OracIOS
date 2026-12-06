@@ -5,7 +5,7 @@ import {
   COORDINATION_ONLY_NOTICE, EMPTY_INTERNAL_REQUEST_FORM, INTERNAL_REQUEST_STATUSES, PRESENTATION_RELATED_TYPE_NARROWING,
   actionButtonsFor, actionLabel, asRequestList, buildInternalRequestPayload, describeHistoryEntry, describeRelated,
   findOption, formatWhen, isForbidden, isStaleState, normaliseOptions, priorityTone, recipientFor, relatedTypeChoices,
-  statusTone, validateInternalRequestForm
+  statusTone, validateInternalRequestForm, validateInternalRequestFields, withoutProblems, INTERNAL_REQUEST_FIELD_IDS
 } from "../src/internalWorkRequestModel.js";
 
 // Test data shaped like the documented GET /internal-work-requests/options response.
@@ -287,4 +287,13 @@ test("the approval notice and result line say that a technician record was added
   assert.match(describeApproval({}), /added to the registry/);
   assert.match(describeApproval(null), /added to the registry/);
   assert.equal(Object.isFrozen(EMPTY_TECHNICIAN_DETAILS), true);
+});
+
+test("field validation lists every problem in form order with a field key that has a control id", () => {
+  const empty = validateInternalRequestFields({ ...EMPTY_INTERNAL_REQUEST_FORM, technician: {} }, regOption(), limits, "Supervisor");
+  assert.deepEqual(empty.map((item) => item.field), ["first_name", "last_name", "national_id", "trade", "worker_type", "phone_number"]);
+  for (const item of empty) assert.ok(INTERNAL_REQUEST_FIELD_IDS[item.field], `${item.field} has an id to link to`);
+  assert.equal(validateInternalRequestForm({ ...EMPTY_INTERNAL_REQUEST_FORM, technician: {} }, regOption(), limits, "Supervisor"), empty[0].message, "the single-message helper is the first problem");
+  assert.deepEqual(validateInternalRequestFields({ ...EMPTY_INTERNAL_REQUEST_FORM }, null, limits, "Sales").map((item) => item.field), ["request_type"]);
+  assert.deepEqual(withoutProblems(empty, "trade", "phone_number").map((item) => item.field), ["first_name", "last_name", "national_id", "worker_type"]);
 });

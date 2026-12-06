@@ -169,7 +169,7 @@ export function getTradeProfiles() {
 export function saveTradeProfile(updatedTrade) {
   const store = safeStorage();
   const current = getTradeProfiles();
-  const index = current.findIndex((t) => t.name.toLowerCase() === updatedTrade.name.toLowerCase() || t.id === updatedTrade.id);
+  const index = current.findIndex((t) => t.name.trim().toLowerCase() === String(updatedTrade.name).trim().toLowerCase() || t.id === updatedTrade.id);
   let next = [];
   if (index >= 0) {
     next = current.map((t, i) => (i === index ? { ...t, ...updatedTrade } : t));

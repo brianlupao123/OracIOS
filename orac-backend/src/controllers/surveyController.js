@@ -11,6 +11,17 @@ import {
 } from "../schemas.js";
 
 import {
+  enrichEquipmentTag,
+  enrichMineSite,
+  findClient,
+  findEquipmentTag,
+  findMineSite,
+  isRecordActive,
+  validateEquipmentTagForClient
+} from "../services/entityHierarchy.js";
+import { scopeOperationalData } from "./coreController.js";
+
+import {
   provisionDailyRoom,
   generateMeetingToken,
   meetingEndMs,
@@ -66,10 +77,108 @@ export function checkSpecialistConflict(surveys = [], specialistId, startsAtMs, 
 }
 
 
+const BOOKING_ROLES = ["Admin", "Management", "Operations", "Supervisor", "Sales", "Client Viewer"];
+
+function scopedBookingClients(db, actor) {
+  return scopeOperationalData(db.clients || [], "clients", actor, db)
+    .filter((client) => actor.role !== "Client Viewer" || client.id === actor.client_id);
+}
+
+/**
+ * Minimum-data lookup for the survey booking form: names and parent links only (no contacts, rates or
+ * locations). Scoped like the other client data: a Client Viewer sees only their own client, Sales only
+ * clients in their portfolio. Inactive clients, sites and equipment are not offered for a new booking.
+ */
+export const getSurveyBookingOptions = (req, res) => {
+  try {
+    const actor = resolveActor(req);
+    checkPermission(actor, BOOKING_ROLES);
+    const db = req.db;
+    const scoped = scopedBookingClients(db, actor).filter(isRecordActive);
+    const clientIds = new Set(scoped.map((client) => client.id));
+    const sites = (db.mine_sites || [])
+      .filter((site) => clientIds.has(site.client_id))
+      .map((site) => enrichMineSite(db, site))
+      .filter((site) => site.is_active && site.client_is_active);
+    const siteIds = new Set(sites.map((site) => site.id));
+    const equipment = (db.equipment_tags || [])
+      .map((tag) => enrichEquipmentTag(db, tag))
+      .map((tag) => ({ tag, site: tag.hierarchy_path.find((node) => node.type === "mine_site") }))
+      .filter(({ tag, site }) => tag.is_active && tag.plant_is_active && tag.plant_section_is_active && site && siteIds.has(site.id))
+      .map(({ tag, site }) => ({
+        id: tag.id,
+        site_id: site.id,
+        client_id: (db.mine_sites || []).find((candidate) => candidate.id === site.id)?.client_id,
+        tag_code: tag.tag_code,
+        name: tag.equipment_name,
+        area: [tag.plant_name, tag.plant_section_name].filter(Boolean).join(" / ")
+      }));
+    return res.json({
+      success: true,
+      data: {
+        clients: scoped.map((client) => ({ id: client.id, name: client.name })),
+        sites: sites.map((site) => ({ id: site.id, client_id: site.client_id, name: site.name })),
+        equipment
+      }
+    });
+  } catch (err) {
+    return res.status(err.statusCode || 500).json({ success: false, message: err.message });
+  }
+};
+
+function checkSurveyRelations(db, actor, val) {
+  const derived = {};
+  const directory = val.booking_source === "directory" || Boolean(val.mine_site_id);
+  const client = findClient(db, val.client_id);
+  if (actor.role === "Sales" && !scopedBookingClients(db, actor).some(({ id }) => id === val.client_id)) {
+    return { ok: false, status: 403, code: "CLIENT_NOT_ELIGIBLE", message: "Choose a client from your sales portfolio." };
+  }
+  if (directory && !client) {
+    return { ok: false, code: "CLIENT_NOT_ELIGIBLE", message: "Choose an active client." };
+  }
+  if (client) {
+    if (!isRecordActive(client)) {
+      return { ok: false, code: "CLIENT_INACTIVE", message: "That client is no longer active. Choose another client." };
+    }
+    derived.client_name = client.name || val.client_name;
+  }
+  let site = null;
+  if (directory && !val.mine_site_id) {
+    return { ok: false, code: "SITE_REQUIRED", message: "Choose a site for the selected client." };
+  }
+  if (val.mine_site_id) {
+    site = findMineSite(db, val.mine_site_id);
+    if (!site || site.client_id !== val.client_id) {
+      return { ok: false, code: "SITE_CLIENT_MISMATCH", message: "Choose a site that belongs to the selected client." };
+    }
+    if (!isRecordActive(site)) {
+      return { ok: false, code: "SITE_INACTIVE", message: "That site is no longer active. Choose another site." };
+    }
+    derived.mine_site = site.name || val.mine_site;
+  }
+  const tag = val.equipment_tag_id ? findEquipmentTag(db, val.equipment_tag_id) : null;
+  if (directory && !tag) {
+    return { ok: false, code: "EQUIPMENT_NOT_ELIGIBLE", message: "Choose active equipment at the selected site." };
+  }
+  if (tag) {
+    const check = validateEquipmentTagForClient(db, { tagId: tag.id, clientId: val.client_id });
+    if (!check.ok) {
+      return { ok: false, code: "EQUIPMENT_NOT_ELIGIBLE", message: "Choose equipment that belongs to the selected client and is active." };
+    }
+    const tagSite = enrichEquipmentTag(db, tag).hierarchy_path.find((node) => node.type === "mine_site");
+    if (site && tagSite?.id !== site.id) {
+      return { ok: false, code: "EQUIPMENT_SITE_MISMATCH", message: "Choose equipment that is at the selected site." };
+    }
+    derived.equipment_tag_name = tag.equipment_name || val.equipment_tag_name;
+    if (!site && tagSite?.name) derived.mine_site = tagSite.name;
+  }
+  return { ok: true, derived };
+}
+
 export const bookSurvey = async (req, res) => {
   try {
     const actor = resolveActor(req);
-    checkPermission(actor, ["Admin", "Management", "Operations", "Supervisor", "Sales", "Client Viewer"]);
+    checkPermission(actor, BOOKING_ROLES);
 
     const parseResult = BookVirtualSurveySchema.safeParse(req.body);
     if (!parseResult.success) {
@@ -88,6 +197,13 @@ export const bookSurvey = async (req, res) => {
     }
     const scheduledAt = new Date(startsAt).toISOString();
     req.db.virtual_technical_surveys = req.db.virtual_technical_surveys || [];
+
+    // Older portal builds send typed names and omit the directory source and site ID.
+    const relation = checkSurveyRelations(req.db, actor, val);
+    if (!relation.ok) {
+      return res.status(relation.status || 400).json({ success: false, code: relation.code, message: relation.message });
+    }
+    Object.assign(val, relation.derived);
 
     const conflict = checkSpecialistConflict(req.db.virtual_technical_surveys, val.host_specialist_id, startsAt, val.duration_minutes);
     if (conflict) {
@@ -113,6 +229,7 @@ export const bookSurvey = async (req, res) => {
       equipment_tag_id: val.equipment_tag_id,
       equipment_tag_name: val.equipment_tag_name,
       mine_site: val.mine_site,
+      mine_site_id: val.mine_site_id || null,
       scheduled_at: scheduledAt,
       duration_minutes: val.duration_minutes,
       meeting_room_name: room.room_name,

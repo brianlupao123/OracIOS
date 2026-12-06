@@ -1,5 +1,6 @@
 import React, { useState } from "react";
 import { timesheetWorkflow as api } from "../api/client.js";
+import SharedField from "../components/ui/Field.jsx";
 
 // One workspace for the Timesheet workflow packet. Each section renders only for the roles the
 // server allows (display convenience; the server decides every action):
@@ -17,9 +18,11 @@ function Message({ error, notice }) {
     {notice && <p role="status" className="text-sm text-emerald-700">{notice}</p>}
   </>);
 }
+// Batch 3.4: the local Field copy now renders through the shared ui/Field (label, hint, error wiring);
+// ids, props and the input class are unchanged so every test hook still matches.
 function Field({ id, label, value, onChange, type = "text", placeholder }) {
-  return (<div><label htmlFor={id} className="mb-1 block text-xs font-medium text-orac-slate">{label}</label>
-    <input id={id} type={type} value={value} onChange={(e) => onChange(e.target.value)} placeholder={placeholder} className={input} /></div>);
+  return (<SharedField id={id} label={label}>
+    <input id={id} type={type} value={value} onChange={(e) => onChange(e.target.value)} placeholder={placeholder} className={input} /></SharedField>);
 }
 const useForm = (initial) => { const [v, setV] = useState(initial); return [v, (k) => (val) => setV((p) => ({ ...p, [k]: val })), setV]; };
 async function run(setMsg, fn, ok) {

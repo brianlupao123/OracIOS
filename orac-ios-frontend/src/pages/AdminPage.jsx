@@ -21,8 +21,12 @@ import Badge from "../components/ui/Badge.jsx";
 import Select from "../components/ui/Select.jsx";
 import Input from "../components/ui/Input.jsx";
 import ConfirmDialog from "../components/ui/ConfirmDialog.jsx";
+import Field from "../components/ui/Field.jsx";
+import ErrorSummary from "../components/ui/ErrorSummary.jsx";
+import { CLIENT_FORM_FIELDS, fieldForServerMessage, validateClientFields, withoutProblems } from "../adminEntityFormModel.js";
 import TradesAndRatesModal from "../components/TradesAndRatesModal.jsx";
 import RecordOfWorkDossier from "../components/RecordOfWorkDossier.jsx";
+import AdminUserFormModal from "../components/AdminUserFormModal.jsx";
 import { getRatesForTrade } from "../tradeMaster.js";
 
 function SearchField({ label, value, onChange, placeholder }) {
@@ -77,6 +81,10 @@ export default function AdminPage({ user }) {
   const [dossierModal, setDossierModal] = useState({ open: false, client: null, site: null });
   const [confirmAction, setConfirmAction] = useState(null);
   const [confirmBusy, setConfirmBusy] = useState(false);
+  const [confirmError, setConfirmError] = useState("");
+  const [clientProblems, setClientProblems] = useState([]); // Batch 3.2: linked summary inside the client dialog
+  const [clientServerError, setClientServerError] = useState("");
+  useEffect(() => { if (clientModal.open) { setClientProblems([]); setClientServerError(""); } }, [clientModal.open]);
   const [showInactiveUsers, setShowInactiveUsers] = useState(false);
   const [showInactiveClients, setShowInactiveClients] = useState(false);
 
@@ -171,41 +179,14 @@ export default function AdminPage({ user }) {
     }
   }
 
-  async function handleUserSave(e) {
-    e.preventDefault();
-    const form = new FormData(e.target);
-    const payload = Object.fromEntries(form.entries());
-    payload.is_active = payload.is_active === "true";
-    if (!payload.password) delete payload.password;
-    // Payroll identifiers: blank means "not on file", never an empty string.
-    for (const key of ["national_id", "employee_code"]) payload[key] = String(payload[key] || "").trim() || null;
-    for (const key of ["phone_number", "ecocash_number", "payment_method", "bank_name", "bank_account", "bank_branch", "assigned_site"]) {
-      if (payload[key] !== undefined) payload[key] = String(payload[key] || "").trim() || null;
-    }
-    for (const key of ["hourly_rate", "ot_15_rate", "ot_20_rate"]) {
-      if (payload[key] !== undefined && payload[key] !== "") {
-        const num = parseFloat(payload[key]);
-        payload[key] = Number.isFinite(num) ? num : null;
-      }
-    }
-
-    try {
-      if (userModal.data?.id) {
-        await admin.updateUser(userModal.data.id, payload);
-      } else {
-        await admin.createUser(payload);
-      }
-      setUserModal({ open: false, data: null });
-      load();
-    } catch (err) {
-      alert("Error saving user: " + err.message);
-    }
-  }
-
   async function handleClientSave(e) {
     e.preventDefault();
     const form = new FormData(e.target);
     const payload = Object.fromEntries(form.entries());
+    setClientServerError("");
+    const found = validateClientFields(payload);
+    setClientProblems(found);
+    if (found.length) return;
 
     try {
       if (clientModal.data?.id) {
@@ -216,7 +197,10 @@ export default function AdminPage({ user }) {
       setClientModal({ open: false, data: null });
       load();
     } catch (err) {
-      alert("Error saving client: " + err.message);
+      // The dialog stays open with every typed value; the reason is shown in its summary.
+      const field = fieldForServerMessage("clients", err.message);
+      if (field) setClientProblems([{ field, message: err.message }]);
+      else setClientServerError(`The client could not be saved. ${err.message}`);
     }
   }
 
@@ -488,14 +472,16 @@ export default function AdminPage({ user }) {
                   { key: "email", label: "Contact Email", type: "email" },
                 ].map((field) => (
                   <div key={field.key}>
-                    <label className="mb-1 block text-ux-label font-semibold text-orac-text-primary">{field.label}</label>
+                    <label htmlFor={`company-${field.key}`} className="mb-1 block text-ux-label font-semibold text-orac-text-primary">{field.label}</label>
                     <input
+                      id={`company-${field.key}`}
+                      aria-describedby={field.help ? `company-${field.key}-hint` : undefined}
                       type={field.type || "text"}
                       value={profile[field.key] || ""}
                       onChange={(e) => setProfile({ ...profile, [field.key]: e.target.value })}
                       className="w-full min-h-[44px] rounded-lg border border-orac-border-strong bg-orac-canvas px-3.5 py-2 text-ux-body text-orac-text-primary focus:border-orac-accent focus:outline-none focus:ring-2 focus:ring-orac-focus-ring/30 transition-all"
                     />
-                    {field.help && <p className="mt-1 text-ux-caption text-orac-text-muted">{field.help}</p>}
+                    {field.help && <p id={`company-${field.key}-hint`} className="mt-1 text-ux-caption text-orac-text-muted">{field.help}</p>}
                   </div>
                 ))}
                 <section className="space-y-4 rounded-xl border border-orac-warning-border bg-orac-warning-surface p-4" aria-labelledby="quotation-tax-heading">
@@ -617,155 +603,32 @@ export default function AdminPage({ user }) {
         )}
       </div>
 
-      <Modal title={userModal.data ? "Edit User" : "Create New User"} isOpen={userModal.open} onClose={() => setUserModal({ open: false, data: null })}>
-        <form onSubmit={handleUserSave} className="space-y-4">
-          <div>
-            <label className="mb-1 block text-ux-label font-semibold text-orac-text-primary">Full Name</label>
-            <input name="name" defaultValue={userModal.data?.name || ""} required className="w-full min-h-[44px] rounded-lg border border-orac-border-strong bg-orac-canvas px-3.5 py-2 text-ux-body text-orac-text-primary focus:border-orac-accent focus:ring-2 focus:ring-orac-focus-ring/30" />
-          </div>
-          <div>
-            <label className="mb-1 block text-ux-label font-semibold text-orac-text-primary">Email Address</label>
-            <input name="email" type="email" defaultValue={userModal.data?.email || ""} required className="w-full min-h-[44px] rounded-lg border border-orac-border-strong bg-orac-canvas px-3.5 py-2 text-ux-body text-orac-text-primary focus:border-orac-accent focus:ring-2 focus:ring-orac-focus-ring/30" />
-          </div>
-          <div>
-            <label className="mb-1 block text-ux-label font-semibold text-orac-text-primary">{userModal.data ? "New Password (optional)" : "Temporary Password"}</label>
-            <input name="password" type="password" minLength="10" required={!userModal.data} autoComplete="new-password" placeholder={userModal.data ? "Leave blank to keep the existing password" : "At least 10 characters"} className="w-full min-h-[44px] rounded-lg border border-orac-border-strong bg-orac-canvas px-3.5 py-2 text-ux-body text-orac-text-primary focus:border-orac-accent focus:ring-2 focus:ring-orac-focus-ring/30" />
-            <p className="mt-1 text-ux-caption text-orac-text-muted">Share a temporary password securely; the user can change it through the reset flow.</p>
-          </div>
-          <div>
-            <label className="mb-1 block text-ux-label font-semibold text-orac-text-primary">System Role</label>
-            <select name="role" defaultValue={userModal.data?.role || "Technician"} className="w-full min-h-[44px] rounded-lg border border-orac-border-strong bg-orac-canvas px-3.5 py-2 text-ux-body text-orac-text-primary focus:border-orac-accent focus:ring-2 focus:ring-orac-focus-ring/30">
-              <option value="Admin">Admin</option>
-              <option value="Management">Management</option>
-              <option value="Sales">Sales</option>
-              <option value="Finance">Finance</option>
-              <option value="Operations">Operations</option>
-              <option value="Supervisor">Supervisor</option>
-              <option value="Technician">Technician</option>
-              <option value="Client Viewer">Client Viewer</option>
-            </select>
-          </div>
-          <div>
-            <label className="mb-1 block text-ux-label font-semibold text-orac-text-primary">Client ID (For Client Viewers)</label>
-            <input name="client_id" defaultValue={userModal.data?.client_id || ""} placeholder="e.g. c_zimplats" className="w-full min-h-[44px] rounded-lg border border-orac-border-strong bg-orac-canvas px-3.5 py-2 text-ux-body text-orac-text-primary focus:border-orac-accent focus:ring-2 focus:ring-orac-focus-ring/30" />
-            <p className="mt-1 text-ux-caption text-orac-text-muted">Only required if role is Client Viewer.</p>
-          </div>
-          <div>
-            <label className="mb-1 block text-ux-label font-semibold text-orac-text-primary">Trade / Specialty</label>
-            <select name="trade" defaultValue={userModal.data?.trade || ""} onChange={(e) => {
-              const rates = getRatesForTrade(e.target.value);
-              const form = e.target.closest("form");
-              if (form) {
-                const hrField = form.querySelector('[name="hourly_rate"]');
-                const ot15Field = form.querySelector('[name="ot_15_rate"]');
-                const ot20Field = form.querySelector('[name="ot_20_rate"]');
-                if (hrField) hrField.value = rates.hourly_rate;
-                if (ot15Field) ot15Field.value = rates.ot_15_rate;
-                if (ot20Field) ot20Field.value = rates.ot_20_rate;
-              }
-            }} className="w-full min-h-[44px] rounded-lg border border-orac-border-strong bg-orac-canvas px-3.5 py-2 text-ux-body text-orac-text-primary focus:border-orac-accent focus:ring-2 focus:ring-orac-focus-ring/30">
-              <option value="">Not assigned</option>
-              {TECHNICIAN_TRADES.map((trade) => <option key={trade} value={trade}>{trade}</option>)}
-            </select>
-            <p className="mt-1 text-ux-caption text-orac-text-muted">Assign only to Technician accounts. Selecting a trade auto-fills baseline pay rates from the Trades &amp; Rates master catalog.</p>
-          </div>
-          <div className="grid gap-3 sm:grid-cols-2">
-            <div>
-              <label className="mb-1 block text-ux-label font-semibold text-orac-text-primary">National ID Number</label>
-              <input name="national_id" maxLength={32} defaultValue={userModal.data?.national_id || ""} placeholder="Technician accounts only" className="w-full min-h-[44px] rounded-lg border border-orac-border-strong bg-orac-canvas px-3.5 py-2 text-ux-body text-orac-text-primary focus:border-orac-accent focus:ring-2 focus:ring-orac-focus-ring/30" />
-            </div>
-            <div>
-              <label className="mb-1 block text-ux-label font-semibold text-orac-text-primary">Pastel Supplier / Employee Code</label>
-              <input name="employee_code" maxLength={32} defaultValue={userModal.data?.employee_code || ""} placeholder="e.g. $TBS50, AC24" className="w-full min-h-[44px] rounded-lg border border-orac-border-strong bg-orac-canvas px-3.5 py-2 text-ux-body text-orac-text-primary focus:border-orac-accent focus:ring-2 focus:ring-orac-focus-ring/30" />
-            </div>
-            <p className="text-ux-caption text-orac-text-muted sm:col-span-2">Matches the Sage Pastel Supplier/Payroll code for automated finance reconciliation.</p>
-          </div>
+      <AdminUserFormModal
+        isOpen={userModal.open}
+        data={userModal.data}
+        clients={clients}
+        onClose={() => setUserModal({ open: false, data: null })}
+        onSaved={() => { setUserModal({ open: false, data: null }); load(); }}
+      />
 
-          <div className="rounded-lg border border-orac-border-default bg-orac-surface p-3.5 space-y-3">
-            <div className="flex items-center justify-between">
-              <span className="text-ux-label font-semibold text-orac-text-primary">Finance Settlement Details (EcoCash / Bank)</span>
-              <Badge tone="info">Technicians</Badge>
-            </div>
-            <div className="grid gap-3 sm:grid-cols-2">
-              <div>
-                <label className="mb-1 block text-ux-label font-semibold text-orac-text-primary">EcoCash / Phone Number</label>
-                <Input name="phone_number" maxLength={32} defaultValue={userModal.data?.phone_number || userModal.data?.ecocash_number || ""} placeholder="e.g. 0788662513 or 0777922096" />
-              </div>
-              <div>
-                <label className="mb-1 block text-ux-label font-semibold text-orac-text-primary">Bank Name (If not EcoCash)</label>
-                <Select name="bank_name" defaultValue={userModal.data?.bank_name || ""}>
-                  <option value="">None / EcoCash Preferred</option>
-                  {ZIM_BANKS.map((b) => <option key={b} value={b}>{b}</option>)}
-                </Select>
-              </div>
-              <div>
-                <label className="mb-1 block text-ux-label font-semibold text-orac-text-primary">Bank Account Number</label>
-                <Input name="bank_account" maxLength={32} defaultValue={userModal.data?.bank_account || ""} placeholder="e.g. 09085503102001" />
-              </div>
-              <div>
-                <label className="mb-1 block text-ux-label font-semibold text-orac-text-primary">Bank Branch Code</label>
-                <Input name="bank_branch" maxLength={16} defaultValue={userModal.data?.bank_branch || ""} placeholder="e.g. 11101, 18508" />
-              </div>
-            </div>
-
-            <div className="pt-2 border-t border-orac-border-default/60">
-              <span className="mb-2 block text-ux-label font-semibold text-orac-text-primary">Site Assignment & Hourly Pay Rates (USD)</span>
-              <div className="grid gap-3 sm:grid-cols-4">
-                <div className="sm:col-span-1">
-                  <label className="mb-1 block text-ux-caption font-semibold text-orac-text-muted">Assigned Site / Project</label>
-                  <Input name="assigned_site" defaultValue={userModal.data?.assigned_site || ""} placeholder="e.g. Cairns, Eureka" />
-                </div>
-                <div>
-                  <label className="mb-1 block text-ux-caption font-semibold text-orac-text-muted">Normal ($/hr)</label>
-                  <Input name="hourly_rate" type="number" step="0.01" defaultValue={userModal.data?.hourly_rate ?? ""} placeholder="0.00" />
-                </div>
-                <div>
-                  <label className="mb-1 block text-ux-caption font-semibold text-orac-text-muted">OT 1.5 ($/hr)</label>
-                  <Input name="ot_15_rate" type="number" step="0.01" defaultValue={userModal.data?.ot_15_rate ?? ""} placeholder="0.00" />
-                </div>
-                <div>
-                  <label className="mb-1 block text-ux-caption font-semibold text-orac-text-muted">OT 2.0 ($/hr)</label>
-                  <Input name="ot_20_rate" type="number" step="0.01" defaultValue={userModal.data?.ot_20_rate ?? ""} placeholder="0.00" />
-                </div>
-              </div>
-            </div>
-          </div>
-
-          <div>
-            <label className="mb-1 block text-ux-label font-semibold text-orac-text-primary">Account Status</label>
-            <select name="is_active" defaultValue={userModal.data ? String(userModal.data.is_active) : "true"} className="w-full min-h-[44px] rounded-lg border border-orac-border-strong bg-orac-canvas px-3.5 py-2 text-ux-body text-orac-text-primary focus:border-orac-accent focus:ring-2 focus:ring-orac-focus-ring/30">
-              <option value="true">Active</option>
-              <option value="false">Inactive / Suspended</option>
-            </select>
-          </div>
-          <div className="pt-4 flex justify-end gap-3">
-            <Button variant="secondary" onClick={() => setUserModal({ open: false, data: null })}>Cancel</Button>
-            <Button type="submit" variant="primary">Save User</Button>
-          </div>
-        </form>
-      </Modal>
-
-      <Modal title={clientModal.data ? "Edit Client" : "Register Client"} isOpen={clientModal.open} onClose={() => setClientModal({ open: false, data: null })}>
-        <form onSubmit={handleClientSave} className="space-y-4">
-          <div>
-            <label className="mb-1 block text-ux-label font-semibold text-orac-text-primary">Client Name</label>
-            <input name="name" defaultValue={clientModal.data?.name || ""} required className="w-full min-h-[44px] rounded-lg border border-orac-border-strong bg-orac-canvas px-3.5 py-2 text-ux-body text-orac-text-primary focus:border-orac-accent focus:ring-2 focus:ring-orac-focus-ring/30" />
-          </div>
-          <div>
-            <label className="mb-1 block text-ux-label font-semibold text-orac-text-primary">Client Type</label>
-            <select name="client_type" defaultValue={clientModal.data?.client_type || "permanent"} className="w-full min-h-[44px] rounded-lg border border-orac-border-strong bg-orac-canvas px-3.5 py-2 text-ux-body text-orac-text-primary focus:border-orac-accent focus:ring-2 focus:ring-orac-focus-ring/30">
+      <Modal title={clientModal.data ? "Edit Client" : "Register Client"} isOpen={clientModal.open} onClose={() => { setClientModal({ open: false, data: null }); setClientProblems([]); setClientServerError(""); }}>
+        <form noValidate onSubmit={handleClientSave} className="space-y-4">
+          <ErrorSummary problems={clientProblems} serverError={clientServerError}
+            fieldIds={{ name: "client-name", contact_person: "client-contact_person", email: "client-email" }} />
+          <Field id="client-name" label="Client Name" required summary error={clientProblems.find((p) => p.field === "name")?.message}>
+            <Input id="client-name" name="name" defaultValue={clientModal.data?.name || ""} onInput={() => setClientProblems((p) => withoutProblems(p, "name"))} />
+          </Field>
+          <Field id="client-type" label="Client Type">
+            <select id="client-type" name="client_type" defaultValue={clientModal.data?.client_type || "permanent"} className="w-full min-h-[44px] rounded-lg border border-orac-border-strong bg-orac-canvas px-3.5 py-2 text-ux-body text-orac-text-primary focus:border-orac-accent focus:ring-2 focus:ring-orac-focus-ring/30">
               <option value="permanent">Permanent Account</option>
               <option value="walk_in">Walk-In / Once-off</option>
             </select>
-          </div>
-          <div>
-            <label className="mb-1 block text-ux-label font-semibold text-orac-text-primary">Contact Person</label>
-            <input name="contact_person" defaultValue={clientModal.data?.contact_person || ""} className="w-full min-h-[44px] rounded-lg border border-orac-border-strong bg-orac-canvas px-3.5 py-2 text-ux-body text-orac-text-primary focus:border-orac-accent focus:ring-2 focus:ring-orac-focus-ring/30" />
-          </div>
-          <div>
-            <label className="mb-1 block text-ux-label font-semibold text-orac-text-primary">Contact Email</label>
-            <input name="email" type="email" defaultValue={clientModal.data?.email || ""} className="w-full min-h-[44px] rounded-lg border border-orac-border-strong bg-orac-canvas px-3.5 py-2 text-ux-body text-orac-text-primary focus:border-orac-accent focus:ring-2 focus:ring-orac-focus-ring/30" />
-          </div>
+          </Field>
+          {CLIENT_FORM_FIELDS.filter((f) => f.name !== "name").map((f) => (
+            <Field key={f.name} id={`client-${f.name}`} label={f.label} summary error={clientProblems.find((p) => p.field === f.name)?.message}>
+              <Input id={`client-${f.name}`} name={f.name} type={f.type || "text"} defaultValue={clientModal.data?.[f.name] || ""} onInput={() => setClientProblems((p) => withoutProblems(p, f.name))} />
+            </Field>
+          ))}
           <div className="pt-4 flex justify-end gap-3">
             <Button variant="secondary" onClick={() => setClientModal({ open: false, data: null })}>Cancel</Button>
             <Button type="submit" variant="primary">Save Client</Button>
@@ -907,7 +770,8 @@ export default function AdminPage({ user }) {
 
       <ConfirmDialog
         isOpen={!!confirmAction}
-        onClose={() => setConfirmAction(null)}
+        error={confirmError}
+        onClose={() => { setConfirmAction(null); setConfirmError(""); }}
         onConfirm={async () => {
           if (!confirmAction) return;
           setConfirmBusy(true);
@@ -919,9 +783,10 @@ export default function AdminPage({ user }) {
               await admin.reactivateEntity(collection, confirmAction.entity.id);
             }
             setConfirmAction(null);
+            setConfirmError("");
             load();
           } catch (err) {
-            alert(err.message);
+            setConfirmError(err.message); // shown inside the dialog; retry or cancel
           } finally {
             setConfirmBusy(false);
           }

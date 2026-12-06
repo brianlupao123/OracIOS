@@ -211,7 +211,7 @@ export function applyStockChange({
       return {
         ok: false,
         status: 409,
-        message: `Insufficient stock. On hand: ${quantityBefore} ${stockItem.unit_of_measure}. Pass override_negative:true with Admin or Operations role to force.`
+        message: `Not enough stock. On hand: ${quantityBefore} ${stockItem.unit_of_measure}. An Admin or Operations account can tick \"Allow this movement to take stock below zero\" to record it anyway.`
       };
     }
     if (![roles.ADMIN, roles.OPERATIONS].includes(actor.role)) {

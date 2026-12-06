@@ -12,7 +12,9 @@ export default function ConfirmDialog({
   confirmText = "Confirm",
   cancelText = "Cancel",
   tone = "warning",
-  busy = false
+  busy = false,
+  // Batch 3.2/5.1: a failed action is explained inside the dialog (no browser alert); the user can retry or cancel.
+  error = ""
 }) {
   if (!isOpen) return null;
 
@@ -53,6 +55,12 @@ export default function ConfirmDialog({
             )}
           </div>
         </div>
+
+        {error && (
+          <p role="alert" className="rounded-lg border border-orac-danger-border bg-orac-danger-bg p-2.5 text-ux-secondary font-semibold text-orac-danger-text">
+            {error}
+          </p>
+        )}
 
         <div className="flex items-center justify-end gap-3 pt-4 border-t border-orac-border-default">
           <Button variant="secondary" onClick={onClose} disabled={busy}>

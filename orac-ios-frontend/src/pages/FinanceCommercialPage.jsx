@@ -7,6 +7,7 @@ import StatusBadge from "../components/StatusBadge.jsx";
 import { ICONS } from "../components/icons.jsx";
 import { ErrorBanner, PageEmptyState, PageLoadingSkeleton } from "../components/PageStates.jsx";
 import RecordAnalysisModal from "../components/RecordAnalysisModal.jsx";
+import ReasonDialog from "../components/ui/ReasonDialog.jsx";
 import { formatAmount } from "../quoteModel.js";
 import V5BillingReadinessPanel from "../components/V5BillingReadinessPanel.jsx";
 import V5InvoiceWriterPanel from "../components/V5InvoiceWriterPanel.jsx";
@@ -73,6 +74,7 @@ export default function FinanceCommercialPage({ user }) {
   const [amendForm, setAmendForm] = useState({ ...EMPTY_AMENDMENT_FORM });
   const [formError, setFormError] = useState("");
   const [analysis, setAnalysis] = useState(null);
+  const [rejectingPo, setRejectingPo] = useState(null); // Batch 5.1: in-page reason step for PO rejection
   const [analysisError, setAnalysisError] = useState("");
   const [analysisBusyId, setAnalysisBusyId] = useState("");
   const analysisVisible = recordAnalysisVisible();
@@ -165,9 +167,8 @@ export default function FinanceCommercialPage({ user }) {
     }, `PO ${verifyForm.po_reference.trim()} verified for ${quoteLabel(po.quotation_id)}.`);
   }
 
-  function submitReject(po) {
-    const reason = window.prompt(`Enter rejection reason for PO ${po.po_reference || po.id}:`);
-    if (!reason || !reason.trim()) return;
+  function submitReject(po, reason) {
+    setRejectingPo(null);
     return runAction(po.id, () => quotesApi.rejectPo(po.quotation_id, reason.trim()), `PO ${po.po_reference || po.id} rejected.`);
   }
 
@@ -238,7 +239,7 @@ export default function FinanceCommercialPage({ user }) {
                             <p className="text-xs text-gray-500">Confirm these against the client's actual purchase order document before verifying.</p>
                             <div className="flex gap-2">
                               <button type="submit" disabled={busy} className={`${buttonClass} border-orac-blue bg-orac-blue text-white`}>{busy ? "Verifying..." : "Verify PO"}</button>
-                              <button type="button" disabled={busy} onClick={() => submitReject(po)} className={`${buttonClass} border-red-300 text-red-600 hover:bg-red-50`}>Reject PO</button>
+                              <button type="button" disabled={busy} onClick={() => setRejectingPo(po)} className={`${buttonClass} border-red-300 text-red-600 hover:bg-red-50`}>Reject PO</button>
                               <button type="button" onClick={closeForm} className={`${buttonClass} border-gray-300 text-orac-slate`}>Cancel</button>
                             </div>
                           </form>
@@ -332,6 +333,8 @@ export default function FinanceCommercialPage({ user }) {
         </>
       )}
       <RecordAnalysisModal title="Purchase order evidence analysis" analysis={analysis} onClose={() => setAnalysis(null)} />
+      <ReasonDialog isOpen={Boolean(rejectingPo)} title="Reject purchase order" label={`Rejection reason for PO ${rejectingPo?.po_reference || rejectingPo?.id || ""}`.trim()}
+        confirmText="Reject PO" tone="danger" onCancel={() => setRejectingPo(null)} onConfirm={(reason) => submitReject(rejectingPo, reason)} />
     </div>
   );
 }

@@ -186,8 +186,8 @@ export default function PaperEntryModal({ isOpen, onClose, user, dispatches, wor
           <div>
             <span className={labelCls}>Attach Scanned Copy / Photo</span>
             <div className="flex flex-wrap items-center gap-3">
-              <input ref={fileRef} id="pe-scan" type="file" accept="image/*" onChange={onScan} className="sr-only" />
-              <input ref={cameraRef} id="pe-camera" type="file" accept="image/*" capture="environment" onChange={onScan} className="sr-only" />
+              <input ref={fileRef} id="pe-scan" type="file" accept="image/*" onChange={onScan} className="sr-only" tabIndex={-1} aria-label="Scanned copy or photo file" />
+              <input ref={cameraRef} id="pe-camera" type="file" accept="image/*" capture="environment" onChange={onScan} className="sr-only" tabIndex={-1} aria-label="Photo of the paper copy" />
               <button type="button" onClick={() => fileRef.current?.click()} className="min-h-[44px] rounded-lg border border-gray-300 bg-white px-4 text-sm font-semibold text-gray-700 dark:bg-transparent dark:text-slate-200">Choose file</button>
               <button type="button" onClick={() => cameraRef.current?.click()} className="min-h-[44px] rounded-lg border border-gray-300 bg-white px-4 text-sm font-semibold text-gray-700 dark:bg-transparent dark:text-slate-200">Take photo</button>
               {scanBusy && <span role="status" className="text-xs text-gray-500">Preparing image...</span>}
