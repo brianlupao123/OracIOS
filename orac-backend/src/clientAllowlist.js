@@ -164,6 +164,14 @@ export function shapeInvoiceForClient(doc) {
       id: d.id,
       delivery_number: d.delivery_number || d.id,
       proof_of_delivery_ref: d.proof_of_delivery_ref || d.pod_id || null,
+      proof_attachment: d.proof_attachment ? {
+        id: d.proof_attachment.id,
+        filename: d.proof_attachment.filename,
+        mime_type: d.proof_attachment.mime_type,
+        size_bytes: d.proof_attachment.size_bytes,
+        sha256: d.proof_attachment.sha256,
+        download_path: d.proof_attachment.download_path
+      } : null,
       verified_at: d.verified_at || null
     })) : [],
     company_profile: company_profile ? {

@@ -6,6 +6,7 @@ import { isEligibleForDb } from "../timesheetEligibility.js";
 import { generateControlledPdf, humanizeTimestamp, formatCurrency, formatMoneyCurrency } from "../pdfGenerator.js";
 import { shapeDocumentForClient } from "../clientAllowlist.js";
 import { findWorksheetRegisterCoverageSummary } from "../wave2Documents.js";
+import { findDeliveryAttachmentMeta } from "../customerDeliveries.js";
 import {
   evaluateInvoiceDocumentEvidence,
   formatDeliveryRefsSummary,
@@ -282,6 +283,9 @@ function findInvoiceDoc(db, id) {
     if (!matchesOrder || !isVerifiedCustomerDelivery(dn, null)) return false;
     seenDel.add(dn.id);
     return true;
+  }).map((dn) => {
+    const proofAttachment = findDeliveryAttachmentMeta(db, dn);
+    return proofAttachment ? { ...dn, proof_attachment: proofAttachment } : dn;
   });
 
   return {
@@ -951,6 +955,7 @@ export const getInvoicePdf = (req, res) => {
           { label: "Quote Ref", ...refValue(doc.quote ? `${doc.quote.quote_number} (rev ${doc.quote.revision_number ?? 0})` : null, "Not linked") },
           ...(delSummary.deliveryNumbersText ? [{ label: "Delivery Note Ref", value: delSummary.deliveryNumbersText }] : []),
           ...(delSummary.podRefsText ? [{ label: "Verified POD Ref", value: delSummary.podRefsText }] : []),
+          ...(delSummary.podAttachmentsText ? [{ label: "Attached POD Proof", value: delSummary.podAttachmentsText }] : []),
           { label: "Supplier Tax ID", ...refValue(supplierTax, "Tax ID incomplete") },
           { label: "Client Tax ID", ...refValue(clientTax, "Not recorded") }
         ]

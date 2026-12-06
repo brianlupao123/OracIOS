@@ -262,7 +262,7 @@ export const DEFAULT_COMPANY_PROFILE = Object.freeze({
 export const SCHEMA_COLLECTIONS = [
   "users", "clients", "mine_sites", "plants", "plant_sections", "equipment_tags",
   "catalog_items", "rate_book_versions", "leads", "idempotency_keys", "import_jobs", "quotes", "quote_lines",
-  "purchase_orders", "po_amendments", "dispatch_cards", "customer_deliveries", "field_worksheets",
+  "purchase_orders", "po_amendments", "dispatch_cards", "customer_deliveries", "customer_delivery_attachments", "field_worksheets",
   "timesheets", "daily_timesheets", "contractor_log_sheets", "worksheet_registers",
   "timesheet_authorities", "timesheet_paper_custody", "timesheet_variance_overrides",
   "po_scope_evidence", "v5_client_supervisor_contacts", "v5_paper_signatures",

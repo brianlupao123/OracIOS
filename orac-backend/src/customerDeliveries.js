@@ -1,5 +1,8 @@
 import { createHash } from "node:crypto";
 import { hasPermission, roles } from "./permissions.js";
+import { sanitiseFilename, validateMimeType } from "./services/fileUploadService.js";
+
+const MAX_POD_ATTACHMENT_BYTES = 5 * 1024 * 1024; // 5 MB durable DB-safe cap
 
 const MICRO = 1_000_000;
 const BLOCKED_OR_INACTIVE = new Set([
@@ -163,16 +166,123 @@ function validateDeliveryLines(db, quote, rawLines, excludeDeliveryId = null) {
   return normalizedLines;
 }
 
+export function resolvePodAttachmentMeta(att, deliveryId, db) {
+  if (!att) return null;
+  return {
+    id: att.id,
+    delivery_id: att.delivery_id,
+    filename: att.sanitised_name,
+    original_name: att.original_name,
+    mime_type: att.mime_type,
+    size_bytes: att.size_bytes,
+    sha256: att.sha256,
+    uploaded_by: att.uploaded_by,
+    uploaded_by_role: att.uploaded_by_role,
+    uploaded_by_user: userDisplay(db, att.uploaded_by),
+    uploaded_at: att.uploaded_at,
+    download_path: `/api/customer-deliveries/${encodeURIComponent(deliveryId)}/attachments/${encodeURIComponent(att.id)}`
+  };
+}
+
+function findDeliveryAttachmentRecord(db, delivery) {
+  if (!delivery?.id) return null;
+  const list = db.customer_delivery_attachments || [];
+  if (delivery.proof_attachment_id) {
+    const byId = list.find((a) => a.id === delivery.proof_attachment_id && a.delivery_id === delivery.id);
+    if (byId) return byId;
+  }
+  return list
+    .filter((a) => a.delivery_id === delivery.id)
+    .sort((a, b) => String(b.uploaded_at || "").localeCompare(String(a.uploaded_at || "")))[0] || null;
+}
+
+export function findDeliveryAttachmentMeta(db, delivery) {
+  const att = findDeliveryAttachmentRecord(db, delivery);
+  return resolvePodAttachmentMeta(att, delivery?.id, db);
+}
+
+function validateAndPreparePodAttachment(rawPayload) {
+  if (!rawPayload || typeof rawPayload !== "object") {
+    throw fail(400, "POD_ATTACHMENT_INVALID", "Proof attachment payload is required.");
+  }
+  const originalName = clean(rawPayload.original_name || rawPayload.filename || rawPayload.name);
+  const { safe: sanitisedName, error: nameError } = sanitiseFilename(originalName);
+  if (nameError || !sanitisedName) {
+    throw fail(400, "POD_ATTACHMENT_FILENAME_INVALID", nameError || "Invalid attachment filename.");
+  }
+
+  let rawContent = clean(rawPayload.content_base64 || rawPayload.content);
+  let inferredMime = "";
+  const dataUriMatch = /^data:([^;,]+);base64,(.+)$/is.exec(rawContent);
+  if (dataUriMatch) {
+    inferredMime = clean(dataUriMatch[1]).toLowerCase();
+    rawContent = dataUriMatch[2].replace(/\s+/g, "");
+  } else {
+    rawContent = rawContent.replace(/\s+/g, "");
+  }
+
+  const mimeType = clean(rawPayload.mime_type || rawPayload.mimeType || inferredMime).toLowerCase();
+  const mimeCheck = validateMimeType(mimeType, "quality_evidence");
+  if (!mimeCheck.valid) {
+    throw fail(400, "POD_ATTACHMENT_MIME_INVALID", mimeCheck.error);
+  }
+
+  if (!rawContent || !/^[A-Za-z0-9+/=]+$/.test(rawContent)) {
+    throw fail(400, "POD_ATTACHMENT_CONTENT_INVALID", "Proof attachment content must be valid base64 data.");
+  }
+
+  const buffer = Buffer.from(rawContent, "base64");
+  if (!buffer.length) {
+    throw fail(400, "POD_ATTACHMENT_EMPTY", "Proof attachment file cannot be empty.");
+  }
+  if (buffer.length > MAX_POD_ATTACHMENT_BYTES) {
+    throw fail(400, "POD_ATTACHMENT_TOO_LARGE", `Proof attachment exceeds the ${MAX_POD_ATTACHMENT_BYTES / (1024 * 1024)} MB maximum size.`);
+  }
+
+  return {
+    original_name: originalName,
+    sanitised_name: sanitisedName,
+    mime_type: mimeType,
+    size_bytes: buffer.length,
+    sha256: createHash("sha256").update(buffer).digest("hex"),
+    content_base64: buffer.toString("base64")
+  };
+}
+
+function persistPodAttachment(db, store, actor, delivery, prepared) {
+  const now = new Date().toISOString();
+  const att = {
+    id: store.id("cdatt"),
+    delivery_id: delivery.id,
+    quotation_id: delivery.quotation_id,
+    client_id: delivery.client_id,
+    original_name: prepared.original_name,
+    sanitised_name: prepared.sanitised_name,
+    mime_type: prepared.mime_type,
+    size_bytes: prepared.size_bytes,
+    sha256: prepared.sha256,
+    content_base64: prepared.content_base64,
+    uploaded_by: actor.id,
+    uploaded_by_role: actor.role,
+    uploaded_at: now
+  };
+  (db.customer_delivery_attachments ||= []).push(att);
+  delivery.proof_attachment_id = att.id;
+  return att;
+}
+
 export function publicCustomerDelivery(record, db, actor) {
   const { idempotency_key, idempotency_fingerprint, ...safe } = JSON.parse(JSON.stringify(record));
   const client = (db.clients || []).find((c) => c.id === record.client_id);
   const quote = (db.quotes || []).find((q) => q.id === record.quotation_id);
   const po = (db.purchase_orders || []).find((p) => p.id === record.purchase_order_id);
+  const att = findDeliveryAttachmentRecord(db, record);
   const out = {
     ...safe,
     client_name: client?.name || null,
     quote_number: quote?.quote_number || quote?.id || null,
     po_reference: po?.po_reference || po?.id || null,
+    proof_attachment: resolvePodAttachmentMeta(att, record.id, db),
     created_by_user: userDisplay(db, record.created_by),
     verified_by_user: record.verified_by ? userDisplay(db, record.verified_by) : null,
     voided_by_user: record.voided_by ? userDisplay(db, record.voided_by) : null
@@ -240,6 +350,7 @@ export function createCustomerDelivery(db, store, actor, payload) {
     status: "recorded_unverified",
     proof_of_delivery_verified: false,
     proof_of_delivery_ref: null,
+    proof_attachment_id: null,
     receiver_name: null,
     verified_by: null,
     verified_by_role: null,
@@ -286,6 +397,10 @@ export function verifyCustomerDelivery(db, store, actor, deliveryId, payload) {
     throw fail(400, "DELIVERY_POD_PROOF_REQUIRED", "Both proof_of_delivery_ref and receiver_name are required to verify Proof of Delivery.");
   }
 
+  const preparedAttachment = payload?.proof_attachment
+    ? validateAndPreparePodAttachment(payload.proof_attachment)
+    : null;
+
   const before = JSON.parse(JSON.stringify(record));
   const now = clean(payload?.verified_at) || new Date().toISOString();
   record.status = "verified";
@@ -301,9 +416,53 @@ export function verifyCustomerDelivery(db, store, actor, deliveryId, payload) {
     dl.proof_of_delivery_ref = podRef;
     dl.verified_at = now;
   }
+  if (preparedAttachment) {
+    persistPodAttachment(db, store, actor, record, preparedAttachment);
+  }
 
   store.audit(db, actor, "customer_delivery", record.id, "CUSTOMER_DELIVERY_POD_VERIFIED", before, publicCustomerDelivery(record, db, actor));
   return publicCustomerDelivery(record, db, actor);
+}
+
+export function attachCustomerDeliveryProof(db, store, actor, deliveryId, payload) {
+  const record = (db.customer_deliveries || []).find((d) => d.id === deliveryId);
+  if (!record) throw fail(404, "CUSTOMER_DELIVERY_NOT_FOUND", "Customer delivery record not found.");
+  if (actor.role === roles.CLIENT_VIEWER && (!actor.client_id || record.client_id !== actor.client_id)) {
+    throw fail(403, "CUSTOMER_DELIVERY_CLIENT_FORBIDDEN", "Client Viewer may attach POD files belonging only to their own client.");
+  }
+  const st = String(record.status || "").toLowerCase();
+  if (BLOCKED_OR_INACTIVE.has(st)) {
+    throw fail(409, "DELIVERY_NOT_ATTACHABLE", `Cannot attach POD evidence to delivery '${record.delivery_number}' in '${record.status}' status.`);
+  }
+  const prepared = validateAndPreparePodAttachment(payload?.proof_attachment || payload);
+  const before = JSON.parse(JSON.stringify(record));
+  persistPodAttachment(db, store, actor, record, prepared);
+  store.audit(db, actor, "customer_delivery", record.id, "CUSTOMER_DELIVERY_POD_ATTACHED", before, publicCustomerDelivery(record, db, actor));
+  return publicCustomerDelivery(record, db, actor);
+}
+
+export function getCustomerDeliveryAttachment(db, actor, deliveryId, attachmentId) {
+  if (!hasPermission(actor, "viewCustomerDeliveries")) {
+    throw fail(403, "CUSTOMER_DELIVERIES_FORBIDDEN", `Role ${actor?.role || "Unknown"} cannot view customer delivery evidence.`);
+  }
+  const record = (db.customer_deliveries || []).find((d) => d.id === deliveryId);
+  if (!record) throw fail(404, "CUSTOMER_DELIVERY_NOT_FOUND", "Customer delivery record not found.");
+  if (actor.role === roles.CLIENT_VIEWER) {
+    if (!actor.client_id || record.client_id !== actor.client_id) {
+      throw fail(403, "CUSTOMER_DELIVERY_CLIENT_FORBIDDEN", "Client Viewer cannot access another client's POD attachment.");
+    }
+    if (BLOCKED_OR_INACTIVE.has(String(record.status || "").toLowerCase())) {
+      throw fail(409, "DELIVERY_ATTACHMENT_UNAVAILABLE", "This delivery record is voided or superseded.");
+    }
+  }
+  const att = (db.customer_delivery_attachments || []).find((a) => a.delivery_id === record.id && a.id === attachmentId);
+  if (!att) {
+    throw fail(404, "POD_ATTACHMENT_NOT_FOUND", "POD attachment not found for this delivery.");
+  }
+  return {
+    metadata: resolvePodAttachmentMeta(att, record.id, db),
+    buffer: Buffer.from(att.content_base64, "base64")
+  };
 }
 
 export function correctCustomerDelivery(db, store, actor, deliveryId, payload) {
@@ -338,6 +497,7 @@ export function correctCustomerDelivery(db, store, actor, deliveryId, payload) {
     status: "recorded_unverified",
     proof_of_delivery_verified: false,
     proof_of_delivery_ref: null,
+    proof_attachment_id: null,
     receiver_name: null,
     verified_by: null,
     verified_by_role: null,

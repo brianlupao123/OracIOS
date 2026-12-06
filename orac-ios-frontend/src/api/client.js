@@ -815,6 +815,15 @@ export const customerDeliveries = {
   verify(id, payload) {
     return request(`/customer-deliveries/${encodeURIComponent(id)}/verify`, { method: "POST", body: JSON.stringify(payload) });
   },
+  attachProof(id, payload) {
+    return request(`/customer-deliveries/${encodeURIComponent(id)}/attachments`, { method: "POST", body: JSON.stringify(payload) });
+  },
+  openAttachment(deliveryId, attachmentId, filename) {
+    return downloadFile(
+      `/customer-deliveries/${encodeURIComponent(deliveryId)}/attachments/${encodeURIComponent(attachmentId)}`,
+      filename || `pod-evidence-${attachmentId}`
+    );
+  },
   correct(id, payload) {
     return request(`/customer-deliveries/${encodeURIComponent(id)}/correct`, { method: "POST", body: JSON.stringify(payload) });
   },

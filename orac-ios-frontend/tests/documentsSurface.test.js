@@ -20,6 +20,8 @@ test("document workspace exposes all protected quote-to-invoice PDF endpoints", 
     assert.match(client, new RegExp(path.replace(/[/.]/g, "\\$&")));
   }
   assert.match(read("src/pages/DocumentsPage.jsx"), /data-evidence="documents-ready"/);
+  assert.match(read("src/pages/DocumentsPage.jsx"), /data-evidence="specialist-documents-scope"/);
+  assert.match(read("src/pages/DocumentsPage.jsx"), /canViewDeliveryNote\s*=\s*\[[^\]]*"Client Viewer"/);
   assert.match(read("src/components/FinanceOpenOrdersPanel.jsx"), /data-evidence="open-order-document-actions"/);
 });
 

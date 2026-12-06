@@ -77,6 +77,8 @@ import {
   getCustomerDeliveries,
   postCustomerDelivery,
   postVerifyCustomerDelivery,
+  postAttachCustomerDeliveryProof,
+  getCustomerDeliveryAttachmentDownload,
   postCorrectCustomerDelivery,
   postVoidCustomerDelivery
 } from "../../controllers/customerDeliveriesController.js";
@@ -184,6 +186,8 @@ commercialRouter.post("/dispatch-card-grants/:id/revoke", revokeGrant);
 commercialRouter.get("/customer-deliveries", getCustomerDeliveries);
 commercialRouter.post("/customer-deliveries", postCustomerDelivery);
 commercialRouter.post("/customer-deliveries/:id/verify", postVerifyCustomerDelivery);
+commercialRouter.post("/customer-deliveries/:id/attachments", postAttachCustomerDeliveryProof);
+commercialRouter.get("/customer-deliveries/:id/attachments/:attachmentId", getCustomerDeliveryAttachmentDownload);
 commercialRouter.post("/customer-deliveries/:id/correct", postCorrectCustomerDelivery);
 commercialRouter.post("/customer-deliveries/:id/void", postVoidCustomerDelivery);
 

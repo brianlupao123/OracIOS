@@ -485,8 +485,10 @@ export function evaluateInvoiceDocumentEvidence(db, doc) {
 export function formatDeliveryRefsSummary(deliveries = [], invoiceLines = []) {
   const dnRefs = [];
   const podRefs = [];
+  const podAttRefs = [];
   const seenDn = new Set();
   const seenPod = new Set();
+  const seenAtt = new Set();
 
   for (const dn of deliveries || []) {
     const num = dn.delivery_number || dn.id;
@@ -498,6 +500,15 @@ export function formatDeliveryRefsSummary(deliveries = [], invoiceLines = []) {
     if (pod && !seenPod.has(pod)) {
       seenPod.add(pod);
       podRefs.push(pod);
+    }
+    if (dn.proof_attachment?.filename) {
+      const label = dn.proof_attachment.sha256
+        ? `${dn.proof_attachment.filename} (${String(dn.proof_attachment.sha256).slice(0, 12)})`
+        : dn.proof_attachment.filename;
+      if (!seenAtt.has(label)) {
+        seenAtt.add(label);
+        podAttRefs.push(label);
+      }
     }
   }
   for (const il of invoiceLines || []) {
@@ -514,6 +525,7 @@ export function formatDeliveryRefsSummary(deliveries = [], invoiceLines = []) {
   return {
     deliveryNumbersText: dnRefs.length ? dnRefs.join(", ") : null,
     podRefsText: podRefs.length ? podRefs.join(", ") : null,
+    podAttachmentsText: podAttRefs.length ? podAttRefs.join(", ") : null,
     verifiedDateText: deliveries?.[0]?.verified_at ? (formatBusinessDate(deliveries[0].verified_at) || null) : null
   };
 }

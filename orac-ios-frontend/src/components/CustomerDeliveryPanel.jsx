@@ -13,6 +13,25 @@ const STATUS_TONE = {
   superseded: "neutral"
 };
 
+const MAX_POD_FILE_BYTES = 5 * 1024 * 1024;
+
+function readFileAsPodAttachment(file) {
+  return new Promise((resolve, reject) => {
+    if (!file) return resolve(null);
+    if (file.size > MAX_POD_FILE_BYTES) {
+      return reject(new Error(`Selected POD file '${file.name}' exceeds the 5 MB limit.`));
+    }
+    const reader = new FileReader();
+    reader.onload = () => resolve({
+      original_name: file.name,
+      mime_type: file.type || "application/octet-stream",
+      content_base64: String(reader.result || "")
+    });
+    reader.onerror = () => reject(new Error(`Unable to read selected file '${file.name}'.`));
+    reader.readAsDataURL(file);
+  });
+}
+
 export default function CustomerDeliveryPanel({ order, user, onChanged }) {
   const [deliveries, setDeliveries] = useState([]);
   const [loading, setLoading] = useState(false);
@@ -87,15 +106,56 @@ export default function CustomerDeliveryPanel({ order, user, onChanged }) {
     setError("");
     setNotice("");
     try {
-      const updated = await customerDeliveries.verify(delivery.id, {
+      const payload = {
         proof_of_delivery_ref: pf.proof_of_delivery_ref || "",
         receiver_name: pf.receiver_name || ""
-      });
-      setNotice(`Verified POD ${updated.proof_of_delivery_ref} on ${updated.delivery_number}. Billing readiness now counts verified delivered quantities.`);
+      };
+      if (pf.proof_file) {
+        payload.proof_attachment = await readFileAsPodAttachment(pf.proof_file);
+      }
+      const updated = await customerDeliveries.verify(delivery.id, payload);
+      setNotice(`Verified POD ${updated.proof_of_delivery_ref} on ${updated.delivery_number}${updated.proof_attachment ? ` with attached file ${updated.proof_attachment.filename}` : ""}. Billing readiness now counts verified delivered quantities.`);
       await load();
       if (onChanged) await onChanged();
     } catch (err) {
       setError(err.message || "POD verification failed.");
+    } finally {
+      setBusy("");
+    }
+  }
+
+  async function handleAttachProof(delivery) {
+    if (!canVerify || busy) return;
+    const pf = podForms[delivery.id] || {};
+    if (!pf.proof_file) {
+      setError("Choose a PDF or image scan before uploading POD evidence.");
+      return;
+    }
+    setBusy(`attach:${delivery.id}`);
+    setError("");
+    setNotice("");
+    try {
+      const proofAttachment = await readFileAsPodAttachment(pf.proof_file);
+      const updated = await customerDeliveries.attachProof(delivery.id, { proof_attachment: proofAttachment });
+      setNotice(`Attached POD evidence '${updated.proof_attachment?.filename}' to ${updated.delivery_number}.`);
+      setPodForms((prev) => ({ ...prev, [delivery.id]: { ...(prev[delivery.id] || {}), proof_file: null } }));
+      await load();
+      if (onChanged) await onChanged();
+    } catch (err) {
+      setError(err.message || "Failed to attach POD evidence file.");
+    } finally {
+      setBusy("");
+    }
+  }
+
+  async function handleOpenAttachment(delivery) {
+    if (!delivery?.proof_attachment || busy) return;
+    setBusy(`open-att:${delivery.id}`);
+    setError("");
+    try {
+      await customerDeliveries.openAttachment(delivery.id, delivery.proof_attachment.id, delivery.proof_attachment.filename);
+    } catch (err) {
+      setError(err.message || "Unable to open POD attachment.");
     } finally {
       setBusy("");
     }
@@ -198,28 +258,67 @@ export default function CustomerDeliveryPanel({ order, user, onChanged }) {
                       {(dlv.lines || []).map((l) => `${l.description}: ${l.delivered_quantity}/${l.ordered_quantity}`).join(" · ")}
                     </span>
                   </div>
-                  <Button
-                    size="sm"
-                    variant="outline"
-                    onClick={() => documents.download("delivery_notes", dlv.id)}
-                  >
-                    Download Delivery Note PDF
-                  </Button>
+                  <div className="flex flex-wrap items-center gap-2">
+                    {dlv.proof_attachment && (
+                      <Button
+                        size="sm"
+                        variant="secondary"
+                        disabled={busy === `open-att:${dlv.id}`}
+                        onClick={() => handleOpenAttachment(dlv)}
+                      >
+                        {busy === `open-att:${dlv.id}` ? "Opening POD..." : `Open POD Proof (${dlv.proof_attachment.filename})`}
+                      </Button>
+                    )}
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      onClick={() => documents.download("delivery_notes", dlv.id)}
+                    >
+                      Download Delivery Note PDF
+                    </Button>
+                  </div>
                 </div>
 
                 {dlv.proof_of_delivery_verified && (
                   <div className="text-ux-caption text-orac-success-text">
                     POD Ref: {dlv.proof_of_delivery_ref} · Received by: {dlv.receiver_name} · Verified at: {dlv.verified_at}
+                    {dlv.proof_attachment ? ` · Attached file: ${dlv.proof_attachment.filename}` : ""}
+                  </div>
+                )}
+
+                {dlv.status === "verified" && canVerify && (
+                  <div className="grid gap-2 border-t border-orac-border pt-2 sm:grid-cols-3">
+                    <Field id={`pod-attach-${dlv.id}`} label={dlv.proof_attachment ? "Replace POD Proof File (PDF / Image)" : "Attach POD Proof File (PDF / Image)"}>
+                      <Input
+                        id={`pod-attach-${dlv.id}`}
+                        type="file"
+                        accept=".pdf,.png,.jpg,.jpeg,.webp,application/pdf,image/png,image/jpeg,image/webp"
+                        onChange={(e) => updatePf({ proof_file: e.target.files?.[0] || null })}
+                      />
+                    </Field>
+                    <div className="flex items-end">
+                      <Button size="sm" variant="secondary" disabled={busy === `attach:${dlv.id}`} onClick={() => handleAttachProof(dlv)}>
+                        {busy === `attach:${dlv.id}` ? "Uploading POD..." : (dlv.proof_attachment ? "Update POD File" : "Upload POD File")}
+                      </Button>
+                    </div>
                   </div>
                 )}
 
                 {dlv.status === "recorded_unverified" && canVerify && (
-                  <div className="grid gap-2 border-t border-orac-border pt-2 sm:grid-cols-3">
+                  <div className="grid gap-2 border-t border-orac-border pt-2 sm:grid-cols-2">
                     <Field id={`pod-ref-${dlv.id}`} label="POD Proof Ref" required>
                       <Input id={`pod-ref-${dlv.id}`} placeholder="e.g. POD-SCAN-001" value={pf.proof_of_delivery_ref || ""} onChange={(e) => updatePf({ proof_of_delivery_ref: e.target.value })} />
                     </Field>
                     <Field id={`pod-rec-${dlv.id}`} label="Customer Receiver" required>
                       <Input id={`pod-rec-${dlv.id}`} placeholder="Receiver name" value={pf.receiver_name || ""} onChange={(e) => updatePf({ receiver_name: e.target.value })} />
+                    </Field>
+                    <Field id={`pod-file-${dlv.id}`} label="POD Evidence File (PDF / Image, optional)">
+                      <Input
+                        id={`pod-file-${dlv.id}`}
+                        type="file"
+                        accept=".pdf,.png,.jpg,.jpeg,.webp,application/pdf,image/png,image/jpeg,image/webp"
+                        onChange={(e) => updatePf({ proof_file: e.target.files?.[0] || null })}
+                      />
                     </Field>
                     <div className="flex items-end gap-2">
                       <Button size="sm" variant="primary" disabled={busy === `verify:${dlv.id}`} onClick={() => handleVerify(dlv)}>

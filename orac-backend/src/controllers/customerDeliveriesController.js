@@ -4,6 +4,8 @@ import {
   listCustomerDeliveries,
   createCustomerDelivery,
   verifyCustomerDelivery,
+  attachCustomerDeliveryProof,
+  getCustomerDeliveryAttachment,
   correctCustomerDelivery,
   voidCustomerDelivery
 } from "../customerDeliveries.js";
@@ -75,6 +77,34 @@ export function postVoidCustomerDelivery(req, res) {
   try {
     const updated = voidCustomerDelivery(req.db, req.store, actor, req.params.id, req.body);
     return res.json({ success: true, data: updated });
+  } catch (err) {
+    return handleError(res, err);
+  }
+}
+
+export function postAttachCustomerDeliveryProof(req, res) {
+  const actor = getActor(req);
+  requirePermission(actor, "verifyCustomerDelivery");
+  try {
+    const updated = attachCustomerDeliveryProof(req.db, req.store, actor, req.params.id, req.body);
+    return res.status(201).json({ success: true, data: updated });
+  } catch (err) {
+    return handleError(res, err);
+  }
+}
+
+export function getCustomerDeliveryAttachmentDownload(req, res) {
+  const actor = getActor(req);
+  requirePermission(actor, "viewCustomerDeliveries");
+  try {
+    const file = getCustomerDeliveryAttachment(req.db, actor, req.params.id, req.params.attachmentId);
+    const setHdr = typeof res.header === "function" ? res.header.bind(res) : (typeof res.setHeader === "function" ? res.setHeader.bind(res) : null);
+    if (setHdr) {
+      setHdr("X-Content-Type-Options", "nosniff");
+      setHdr("Cache-Control", "no-store");
+      setHdr("Content-Disposition", `inline; filename="${file.metadata.filename}"`);
+    }
+    return res.type(file.metadata.mime_type).send(file.buffer);
   } catch (err) {
     return handleError(res, err);
   }

@@ -8,9 +8,12 @@ import {
   getCustomerDeliveries,
   postCustomerDelivery,
   postVerifyCustomerDelivery,
+  postAttachCustomerDeliveryProof,
+  getCustomerDeliveryAttachmentDownload,
   postCorrectCustomerDelivery,
   postVoidCustomerDelivery
 } from "../src/controllers/customerDeliveriesController.js";
+import { getInvoiceDocument, getInvoicePdf } from "../src/controllers/documentController.js";
 
 function makeStore() {
   let seq = 0;
@@ -297,4 +300,136 @@ test("Correction & Void handle capacity release, re-verification gate, and invoi
   const client2List = call(getCustomerDeliveries, db, store, "u_client_2");
   assert.ok(client1List.body.data.some((d) => d.delivery_number === "DN-FULL-5"));
   assert.equal(client2List.body.data.length, 0);
+});
+
+test("Durable POD attachment storage: validation, audience RBAC, client isolation, void lock, Delivery Note & Invoice linkage", () => {
+  assert.ok(SCHEMA_COLLECTIONS.includes("customer_delivery_attachments"));
+  const db = makeFixtureDb();
+  const store = makeStore();
+
+  const created = call(postCustomerDelivery, db, store, "u_ops_1", {
+    body: {
+      quotation_id: "q_sup",
+      purchase_order_id: "po_sup",
+      dispatch_card_id: "dc_sup",
+      delivery_number: "DN-ATT-001",
+      lines: [{ quote_line_id: "ql_sup_5", delivered_quantity: 5 }]
+    }
+  });
+  const delId = created.body.data.id;
+
+  // Reject unsafe MIME or executable filename without verifying delivery
+  const badMime = call(postVerifyCustomerDelivery, db, store, "u_ops_2", {
+    params: { id: delId },
+    body: {
+      proof_of_delivery_ref: "POD-ATT-BAD",
+      receiver_name: "Kwekwe Receiver",
+      proof_attachment: {
+        original_name: "evil.html",
+        mime_type: "text/html",
+        content_base64: Buffer.from("<script>alert(1)</script>").toString("base64")
+      }
+    }
+  });
+  assert.equal(badMime.statusCode, 400);
+  assert.equal(badMime.body.code, "POD_ATTACHMENT_MIME_INVALID");
+  assert.equal(db.customer_deliveries[0].status, "recorded_unverified");
+
+  // Verify POD with durable PDF attachment
+  const samplePdf = Buffer.from("%PDF-1.4\n1 0 obj\n<<>>\nendobj\ntrailer\n<<>>\n%%EOF", "utf8");
+  const verified = call(postVerifyCustomerDelivery, db, store, "u_ops_2", {
+    params: { id: delId },
+    body: {
+      proof_of_delivery_ref: "POD-ATT-771",
+      receiver_name: "Kwekwe Receiver",
+      proof_attachment: {
+        original_name: "../scans/signed-pod-771.pdf",
+        mime_type: "application/pdf",
+        content_base64: samplePdf.toString("base64")
+      }
+    }
+  });
+  assert.equal(verified.statusCode, 200);
+  const att = verified.body.data.proof_attachment;
+  assert.ok(att?.id);
+  assert.equal(att.filename, "signed-pod-771.pdf");
+  assert.equal(att.mime_type, "application/pdf");
+  assert.equal(att.size_bytes, samplePdf.length);
+  assert.equal(att.download_path, `/api/customer-deliveries/${delId}/attachments/${att.id}`);
+
+  // Finance, Operations, Sales, and own Client Viewer can open attachment with safe headers
+  for (const uid of ["u_fin", "u_ops_1", "u_sales", "u_client_1"]) {
+    const dl = call(getCustomerDeliveryAttachmentDownload, db, store, uid, {
+      params: { id: delId, attachmentId: att.id }
+    });
+    assert.equal(dl.statusCode, 200, `${uid} should open POD attachment`);
+    assert.equal(dl.headers["content-type"], "application/pdf");
+    assert.equal(dl.headers["x-content-type-options"], "nosniff");
+    assert.equal(Buffer.from(dl.body).toString("utf8"), samplePdf.toString("utf8"));
+  }
+
+  // Cross-client Client Viewer refused (403); Technician & HR refused (cannot viewCustomerDeliveries)
+  const crossClient = call(getCustomerDeliveryAttachmentDownload, db, store, "u_client_2", {
+    params: { id: delId, attachmentId: att.id }
+  });
+  assert.equal(crossClient.statusCode, 403);
+  assert.equal(crossClient.body.code, "CUSTOMER_DELIVERY_CLIENT_FORBIDDEN");
+  assert.throws(() => call(getCustomerDeliveryAttachmentDownload, db, store, "u_tech", { params: { id: delId, attachmentId: att.id } }), /cannot perform viewCustomerDeliveries/);
+  assert.throws(() => call(getCustomerDeliveryAttachmentDownload, db, store, "u_hr", { params: { id: delId, attachmentId: att.id } }), /cannot perform viewCustomerDeliveries/);
+
+  // Delivery Note JSON & PDF include attached POD evidence metadata
+  const dnDoc = call(getDeliveryNoteDocument, db, store, "u_client_1", { params: { id: "q_sup" } });
+  assert.equal(dnDoc.statusCode, 200);
+  assert.equal(dnDoc.body.data.proof_attachment?.filename, "signed-pod-771.pdf");
+  const dnPdf = call(getDeliveryNotePdf, db, store, "u_fin", { params: { id: "q_sup" } });
+  assert.match(pdfText(dnPdf.body), /signed-pod-771\.pdf/);
+
+  // Replace/upload PNG scan via separate endpoint & confirm Issued Supply Invoice reflects it
+  const samplePng = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 1, 2, 3, 4]);
+  const replaced = call(postAttachCustomerDeliveryProof, db, store, "u_client_1", {
+    params: { id: delId },
+    body: {
+      original_name: "signed-pod-photo.png",
+      mime_type: "image/png",
+      content_base64: samplePng.toString("base64")
+    }
+  });
+  assert.equal(replaced.statusCode, 201);
+  const att2Id = replaced.body.data.proof_attachment.id;
+  assert.equal(replaced.body.data.proof_attachment.filename, "signed-pod-photo.png");
+
+  db.invoices.push({ id: "inv_att_1", quotation_id: "q_sup", purchase_order_id: "po_sup", client_id: "c_1", invoice_number: "INV-ATT-01", status: "issued", total_amount: 500 });
+  db.invoice_lines.push({ id: "il_att_1", invoice_id: "inv_att_1", quote_line_id: "ql_sup_5", delivery_id: delId, delivery_number: "DN-ATT-001", proof_of_delivery_ref: "POD-ATT-771", description: "Wear Liner Kit", quantity: 5, unit_price: 100, line_total: 500 });
+
+  const invJson = call(getInvoiceDocument, db, store, "u_client_1", { params: { id: "inv_att_1" } });
+  assert.equal(invJson.statusCode, 200);
+  assert.equal(invJson.body.data.verified_deliveries?.[0]?.proof_attachment?.id, att2Id);
+  assert.equal(invJson.body.data.verified_deliveries?.[0]?.proof_attachment?.filename, "signed-pod-photo.png");
+
+  const invPdf = call(getInvoicePdf, db, store, "u_fin", { params: { id: "inv_att_1" } });
+  assert.equal(invPdf.statusCode, 200);
+  assert.match(pdfText(invPdf.body), /signed-pod-photo\.png/);
+
+  // Voided delivery refuses new attachments and blocks Client Viewer from opening old attachments
+  const del2 = call(postCustomerDelivery, db, store, "u_ops_1", {
+    body: { quotation_id: "q_other", purchase_order_id: "po_other", delivery_number: "DN-ATT-VOID", lines: [{ quote_line_id: "ql_other_2", delivered_quantity: 1 }] }
+  });
+  const del2Id = del2.body.data.id;
+  const attOnVoid = call(postAttachCustomerDeliveryProof, db, store, "u_ops_1", {
+    params: { id: del2Id },
+    body: { original_name: "temp.pdf", mime_type: "application/pdf", content_base64: samplePdf.toString("base64") }
+  });
+  assert.equal(attOnVoid.statusCode, 201);
+  const voidAttId = attOnVoid.body.data.proof_attachment.id;
+  call(postVoidCustomerDelivery, db, store, "u_ops_1", { params: { id: del2Id }, body: { reason: "Void test" } });
+
+  const attachAfterVoid = call(postAttachCustomerDeliveryProof, db, store, "u_ops_1", {
+    params: { id: del2Id },
+    body: { original_name: "late.pdf", mime_type: "application/pdf", content_base64: samplePdf.toString("base64") }
+  });
+  assert.equal(attachAfterVoid.statusCode, 409);
+  const clientVoidOpen = call(getCustomerDeliveryAttachmentDownload, db, store, "u_client_2", {
+    params: { id: del2Id, attachmentId: voidAttId }
+  });
+  assert.equal(clientVoidOpen.statusCode, 409);
 });
