@@ -51,6 +51,7 @@ test("verified worker receives only the exact issued PDF and ambiguous attempts 
     const email = createPayslipEmailHandlers({
       ready: () => enabled, now: () => clock, allowed: (email) => email === worker.email,
       transmit: async (message) => {
+        assert.equal(message.purpose, "protected-payslip");
         // A live side effect is allowed only after the reservation reached the store.
         const persisted = JSON.parse(await readFile(dbFile, "utf8"));
         if (message.attachments?.length) {

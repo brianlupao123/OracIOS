@@ -355,7 +355,7 @@ function sendSmtpSocket({ host, port, secure, user, pass, from, to, mimePayload,
  * Sends an email using the configured transport.
  * Enforces recipient allowlist and dry-run boundaries.
  */
-export async function sendEmail({ to, toName = "", subject, body, html = null, attachments = [], messageId: requestedMessageId }) {
+export async function sendEmail({ to, toName = "", subject, body, html = null, attachments = [], messageId: requestedMessageId, purpose = "general" }) {
   if (!to) {
     throw Object.assign(new Error("Recipient email is required"), { status: 400 });
   }
@@ -403,9 +403,11 @@ export async function sendEmail({ to, toName = "", subject, body, html = null, a
   }
 
   const config = getTransportConfig();
+  const payslipOnlyLive = purpose === "protected-payslip" && process.env.ORAC_PAYSLIP_EMAIL_ENABLED === "true";
 
-  // 2. Safe dry-run mode
-  if (config.dryRun) {
+  // 2. Keep shared mail in dry-run. Only the explicitly tagged protected-payslip
+  // path may use its own opt-in while the global communications switch stays on.
+  if (config.dryRun && !payslipOnlyLive) {
     const dryId = `dry_${crypto.randomBytes(8).toString("hex")}`;
     return {
       success: true,

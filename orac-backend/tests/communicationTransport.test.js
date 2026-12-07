@@ -170,6 +170,34 @@ describe("Communication Transport Service (Batch 3 - Controlled Pilot)", () => {
     assert.equal(result.recipient, "lupaob1@gmail.com");
   });
 
+  it("protected payslip opt-in bypasses only shared dry-run and only when its own flag is enabled", async () => {
+    process.env.COMMUNICATIONS_DRY_RUN = "true";
+    process.env.ORAC_PAYSLIP_EMAIL_ENABLED = "true";
+    process.env.SMTP_HOST = "127.0.0.1";
+    process.env.SMTP_PORT = "1";
+    process.env.SMTP_SECURE = "false";
+    process.env.SMTP_USER = "pilot_user";
+    process.env.SMTP_PASS = "pilot_pass";
+    process.env.SMTP_FROM = "pilot@orac.test";
+
+    const ordinary = await sendEmail({
+      to: "lupaob1@gmail.com", subject: "Ordinary message", body: "Must stay dry-run"
+    });
+    assert.equal(ordinary.mode, "dry-run");
+
+    await assert.rejects(sendEmail({
+      to: "lupaob1@gmail.com", subject: "Payslip test", body: "Protected payslip",
+      purpose: "protected-payslip"
+    }), /ECONNREFUSED|connect/i, "payslip path must reach SMTP instead of silently returning dry-run");
+
+    process.env.ORAC_PAYSLIP_EMAIL_ENABLED = "false";
+    const disabled = await sendEmail({
+      to: "lupaob1@gmail.com", subject: "Payslip test", body: "Protected payslip",
+      purpose: "protected-payslip"
+    });
+    assert.equal(disabled.mode, "dry-run");
+  });
+
   it("sendEmail in live mode throws 503 if SMTP credentials are missing", async () => {
     process.env.COMMUNICATIONS_DRY_RUN = "false";
     delete process.env.SMTP_HOST;

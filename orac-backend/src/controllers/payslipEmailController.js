@@ -13,7 +13,7 @@ const VERIFIED_TTL = 30 * DAY;
 
 function isConfigured() {
   const config = getTransportConfig();
-  return process.env.ORAC_PAYSLIP_EMAIL_ENABLED === "true" && config.isConfigured && !config.dryRun;
+  return process.env.ORAC_PAYSLIP_EMAIL_ENABLED === "true" && config.isConfigured;
 }
 
 function actorFor(req, res) {
@@ -110,7 +110,8 @@ export function createPayslipEmailHandlers({
           !ready() || !allowed(email)) return unavailable(res);
       const result = await transmit({
         to: email, subject: "ORAC payslip email verification",
-        body: "Your ORAC verification code is " + code + ". Enter it in your signed-in Documents page within 10 minutes."
+        body: "Your ORAC verification code is " + code + ". Enter it in your signed-in Documents page within 10 minutes.",
+        purpose: "protected-payslip"
       });
       if (!acceptedByProvider(result)) return unavailable(res);
     } catch {
@@ -198,6 +199,7 @@ export function createPayslipEmailHandlers({
           subject: "Your protected ORAC payslip",
           messageId: intent.message_id,
           body: "Your password-protected payslip is attached. Sign in to ORAC and open Documents to reveal its password.",
+          purpose: "protected-payslip",
           attachments: [{ filename: issued.reference + ".pdf", contentType: "application/pdf", content: bytes }]
         });
         saved.status = acceptedByProvider(result) && result.messageId === intent.message_id ? "provider_accepted" : "held";
