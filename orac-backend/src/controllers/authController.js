@@ -107,7 +107,7 @@ function handlePasswordResetRequest(req, res, deliver) {
   }
 
   const page = process.env.ORAC_PASSWORD_RESET_EMAIL_ENABLED === "true" ? resetPageUrl() : null;
-  const transport = page && getTransportConfig();
+  const transport = page && getTransportConfig("password-reset");
   if (page && transport.isConfigured && !transport.dryRun && isRecipientPermitted(user.email)
     && typeof req.checkpointWrite === "function") {
     const now = Date.now();
@@ -125,9 +125,14 @@ function handlePasswordResetRequest(req, res, deliver) {
       if (res.statusCode !== 200) return;
       void Promise.resolve().then(() => deliver({
         to: recipient,
+        purpose: "password-reset",
         subject: "ORAC password reset",
         body: `Open this link to reset your ORAC password. It expires in 30 minutes and can be used once.\n\n${page.href}\n\nIf you did not request this, you can ignore this email.`
-      })).catch(() => {
+      })).then((result) => {
+        if (result?.success && result.mode === "live-smtp") {
+          console.info("ORAC account recovery accepted by SMTP.");
+        }
+      }).catch(() => {
         // Provider errors may contain message data. Do not log them or retry an uncertain send.
         console.warn("ORAC account recovery mail attempt did not complete.");
       });

@@ -4,7 +4,7 @@ import Input from "../components/ui/Input.jsx";
 import Select from "../components/ui/Select.jsx";
 import ErrorSummary from "../components/ui/ErrorSummary.jsx";
 import { FLEET_FIELD_IDS, validateDispatchFields, validateFuelFields, validateVehicleFields, withoutProblems } from "../fleetFormModel.js";
-import { fleet } from "../api/client.js";
+import { fleet, documents } from "../api/client.js";
 import RegisterTable from "../components/RegisterTable.jsx";
 import Modal from "../components/Modal.jsx";
 import PageHeaderBanner from "../components/PageHeaderBanner.jsx";
@@ -41,6 +41,19 @@ export default function FleetManagementPage({ user }) {
   const [returnModalOpen, setReturnModalOpen] = useState(false);
   const [fuelModalOpen, setFuelModalOpen] = useState(false);
   const [submitting, setSubmitting] = useState(false);
+  const [downloadingDoc, setDownloadingDoc] = useState("");
+
+  async function handleDownloadCompliancePdf() {
+    setDownloadingDoc("fleet_compliance_report");
+    setError("");
+    try {
+      await documents.fleetCompliancePdf();
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setDownloadingDoc("");
+    }
+  }
 
   // Batch 4.1: problems per dialog, shown in a linked summary inside that dialog (the page banner sits
   // behind an open dialog, so a refusal there was never seen). Keys: vehicle, dispatch, fuel.
@@ -242,6 +255,7 @@ export default function FleetManagementPage({ user }) {
                 <Button onClick={() => { resetFleet("vehicle"); setVehicleModalOpen(true); }}>+ Register New Vehicle</Button>
                 <Button variant="secondary" onClick={() => { resetFleet("dispatch"); setDispatchModalOpen(true); }}>+ Dispatch Vehicle for Job</Button>
                 <Button variant="secondary" onClick={() => { resetFleet("fuel"); setFuelModalOpen(true); }}>+ Log Fuel Voucher</Button>
+                <Button variant="secondary" loading={downloadingDoc === "fleet_compliance_report"} onClick={handleDownloadCompliancePdf}>Fleet Compliance Report PDF</Button>
               </div>
             </div>
           </div>
@@ -252,7 +266,10 @@ export default function FleetManagementPage({ user }) {
           <div className="space-y-4">
             <div className="flex justify-between items-center">
               <SectionTitle title="Vehicle Fleet Registry" />
-              <Button onClick={() => { resetFleet("vehicle"); setVehicleModalOpen(true); }}>+ Register Vehicle</Button>
+              <div className="flex flex-wrap gap-2">
+                <Button variant="secondary" size="sm" loading={downloadingDoc === "fleet_compliance_report"} onClick={handleDownloadCompliancePdf}>Compliance Report PDF</Button>
+                <Button onClick={() => { resetFleet("vehicle"); setVehicleModalOpen(true); }}>+ Register Vehicle</Button>
+              </div>
             </div>
 
             <RegisterTable renderFromRow

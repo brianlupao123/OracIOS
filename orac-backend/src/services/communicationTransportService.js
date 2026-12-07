@@ -53,14 +53,20 @@ export function isRecipientPermitted(email) {
 /**
  * Resolves current email transport runtime configuration without logging secrets.
  */
-export function getTransportConfig() {
+export function getTransportConfig(purpose = "general") {
   const host = process.env.SMTP_HOST || "";
   const port = Number(process.env.SMTP_PORT || (process.env.SMTP_SECURE === "true" ? 465 : 587));
   const secure = process.env.SMTP_SECURE === "true" || port === 465;
   const user = process.env.SMTP_USER || "";
   const pass = process.env.SMTP_PASS || "";
   const from = process.env.SMTP_FROM || process.env.EMAIL_FROM || user;
-  const dryRun = process.env.COMMUNICATIONS_DRY_RUN !== "false";
+  const globalDryRun = process.env.COMMUNICATIONS_DRY_RUN !== "false";
+  const payslipEnabled = process.env.ORAC_PAYSLIP_EMAIL_ENABLED === "true";
+  const resetEnabled = process.env.ORAC_PASSWORD_RESET_EMAIL_ENABLED === "true";
+  const resetOverride = process.env.ORAC_PASSWORD_RESET_DRY_RUN_OVERRIDE === "true";
+  let dryRun = globalDryRun;
+  if (purpose === "protected-payslip" && payslipEnabled) dryRun = false;
+  if (purpose === "password-reset") dryRun = !resetEnabled || (globalDryRun && !resetOverride);
   const isConfigured = Boolean(host && user && pass);
 
   return {
@@ -402,12 +408,10 @@ export async function sendEmail({ to, toName = "", subject, body, html = null, a
     throw error;
   }
 
-  const config = getTransportConfig();
-  const payslipOnlyLive = purpose === "protected-payslip" && process.env.ORAC_PAYSLIP_EMAIL_ENABLED === "true";
+  const config = getTransportConfig(purpose);
 
-  // 2. Keep shared mail in dry-run. Only the explicitly tagged protected-payslip
-  // path may use its own opt-in while the global communications switch stays on.
-  if (config.dryRun && !payslipOnlyLive) {
+  // 2. Apply the delivery policy for this internally assigned purpose.
+  if (config.dryRun) {
     const dryId = `dry_${crypto.randomBytes(8).toString("hex")}`;
     return {
       success: true,
@@ -417,7 +421,7 @@ export async function sendEmail({ to, toName = "", subject, body, html = null, a
       subject,
       attachments_count: attachments.length,
       timestamp: new Date().toISOString(),
-      notes: "COMMUNICATIONS_DRY_RUN is active. Message logged truthfully without external network transmission."
+      notes: "Dry-run policy is active for this message. No external network transmission occurred."
     };
   }
 

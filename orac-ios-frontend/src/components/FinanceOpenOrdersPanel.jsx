@@ -419,6 +419,16 @@ export default function FinanceOpenOrdersPanel({ user, refreshKey = 0 }) {
                 >
                   Delivery Note PDF
                 </Button>
+                {selectedOrder.client_id && (
+                  <Button
+                    variant="secondary"
+                    size="sm"
+                    loading={downloadingDoc === `stmt:${selectedOrder.client_id}`}
+                    onClick={() => handleDownloadDoc(`stmt:${selectedOrder.client_id}`, () => documents.download("client_statements", selectedOrder.client_id), `Client Statement (${selectedOrder.client_name})`)}
+                  >
+                    Client Statement PDF
+                  </Button>
+                )}
               </div>
 
               <CustomerDeliveryPanel order={selectedOrder} user={user} onChanged={loadSchedule} />

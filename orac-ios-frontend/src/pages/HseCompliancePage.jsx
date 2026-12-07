@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from "react";
-import { hse } from "../api/client.js";
+import { hse, documents } from "../api/client.js";
 import RegisterTable from "../components/RegisterTable.jsx";
 import Modal from "../components/Modal.jsx";
 import PageHeaderBanner from "../components/PageHeaderBanner.jsx";
@@ -43,6 +43,19 @@ export default function HseCompliancePage({ user }) {
   const [toolboxModalOpen, setToolboxModalOpen] = useState(false);
   const [incidentModalOpen, setIncidentModalOpen] = useState(false);
   const [submitting, setSubmitting] = useState(false);
+  const [downloadingDoc, setDownloadingDoc] = useState("");
+
+  async function handleDownloadDoc(type, id) {
+    setDownloadingDoc(`${type}:${id}`);
+    setError("");
+    try {
+      await documents.download(type, id);
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setDownloadingDoc("");
+    }
+  }
 
   // Forms
   const [ppeForm, setPpeForm] = useState({
@@ -278,6 +291,15 @@ export default function HseCompliancePage({ user }) {
                     {val}
                   </Badge>
                 )
+              },
+              {
+                key: "document",
+                label: "Document",
+                render: (_val, row) => (
+                  <Button size="sm" variant="secondary" loading={downloadingDoc === `ppe_checklists:${row.id}`} onClick={() => handleDownloadDoc("ppe_checklists", row.id)}>
+                    PDF
+                  </Button>
+                )
               }
             ]}
           />
@@ -306,6 +328,15 @@ export default function HseCompliancePage({ user }) {
                 key: "attendees",
                 label: "Attendees",
                 render: (val) => Array.isArray(val) ? `${val.length} crew members` : "-"
+              },
+              {
+                key: "document",
+                label: "Document",
+                render: (_val, row) => (
+                  <Button size="sm" variant="secondary" loading={downloadingDoc === `toolbox_talks:${row.id}`} onClick={() => handleDownloadDoc("toolbox_talks", row.id)}>
+                    PDF
+                  </Button>
+                )
               }
             ]}
           />
@@ -339,7 +370,16 @@ export default function HseCompliancePage({ user }) {
               },
               { key: "description", label: "Incident Details" },
               { key: "status", label: "Status" },
-              { key: "reported_by_name", label: "Reported By" }
+              { key: "reported_by_name", label: "Reported By" },
+              {
+                key: "document",
+                label: "Document",
+                render: (_val, row) => (
+                  <Button size="sm" variant="secondary" loading={downloadingDoc === `hse_incidents:${row.id}`} onClick={() => handleDownloadDoc("hse_incidents", row.id)}>
+                    PDF
+                  </Button>
+                )
+              }
             ]}
           />
         </div>

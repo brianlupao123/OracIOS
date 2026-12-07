@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from "react";
-import { procurement, inventory } from "../api/client.js";
+import { procurement, inventory, documents } from "../api/client.js";
 import RegisterTable from "../components/RegisterTable.jsx";
 import Modal from "../components/Modal.jsx";
 import PageHeaderBanner from "../components/PageHeaderBanner.jsx";
@@ -41,6 +41,19 @@ export default function ProcurementPage({ user }) {
   const [successMsg, setSuccessMsg] = useState("");
   // Batch 5.1: in-page comment step. Cancel now cancels (the old prompt fell through to the action with empty comments).
   const [prDecision, setPrDecision] = useState(null);
+  const [downloadingDoc, setDownloadingDoc] = useState("");
+
+  async function handleDownloadDoc(type, id) {
+    setDownloadingDoc(`${type}:${id}`);
+    setError("");
+    try {
+      await documents.download(type, id);
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setDownloadingDoc("");
+    }
+  }
 
   // Data sets
   const [summary, setSummary] = useState(null);
@@ -376,12 +389,15 @@ export default function ProcurementPage({ user }) {
                 { key: "requested_by_name", title: "Requester" },
                 { key: "required_by_date", title: "Required By" },
                 { key: "actions", title: "Actions", render: (r) => (
-                  r.status === "PENDING_APPROVAL" && canApprove ? (
-                    <div className="flex gap-2">
-                      <Button size="sm" variant="ghost" onClick={() => setPrDecision({ id: r.id, action: "APPROVE" })}>Approve</Button>
-                      <Button size="sm" variant="ghost" onClick={() => setPrDecision({ id: r.id, action: "REJECT" })}>Reject</Button>
-                    </div>
-                  ) : <span className="text-xs text-gray-400">Locked</span>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <Button size="sm" variant="secondary" loading={downloadingDoc === `procurement_requisitions:${r.id}`} onClick={() => handleDownloadDoc("procurement_requisitions", r.id)}>PDF</Button>
+                    {r.status === "PENDING_APPROVAL" && canApprove ? (
+                      <>
+                        <Button size="sm" variant="ghost" onClick={() => setPrDecision({ id: r.id, action: "APPROVE" })}>Approve</Button>
+                        <Button size="sm" variant="ghost" onClick={() => setPrDecision({ id: r.id, action: "REJECT" })}>Reject</Button>
+                      </>
+                    ) : null}
+                  </div>
                 )}
               ]}
             />
@@ -407,11 +423,14 @@ export default function ProcurementPage({ user }) {
                 { key: "total_amount", title: "Total Amount", render: (r) => formatCurrency(r.total_amount) },
                 { key: "expected_delivery_date", title: "Expected Delivery" },
                 { key: "actions", title: "Actions", render: (r) => (
-                  canReceiveSupplierOrder(user?.role, r) ? (
-                    grnsAvailable
-                      ? <Button size="sm" onClick={() => openGrnModalForPo(r.id)}>Receive goods</Button>
-                      : <span>Receipt history unavailable. Refresh before receiving goods.</span>
-                  ) : r.status === "RECEIVED" ? <span className="text-xs text-emerald-600 font-medium">Fulfilled</span> : null
+                  <div className="flex flex-wrap items-center gap-2">
+                    <Button size="sm" variant="secondary" loading={downloadingDoc === `supplier_pos:${r.id}`} onClick={() => handleDownloadDoc("supplier_pos", r.id)}>PDF</Button>
+                    {canReceiveSupplierOrder(user?.role, r) ? (
+                      grnsAvailable
+                        ? <Button size="sm" onClick={() => openGrnModalForPo(r.id)}>Receive goods</Button>
+                        : <span>Receipt history unavailable. Refresh before receiving goods.</span>
+                    ) : r.status === "RECEIVED" ? <span className="text-xs text-emerald-600 font-medium">Fulfilled</span> : null}
+                  </div>
                 )}
               ]}
             />
@@ -432,7 +451,10 @@ export default function ProcurementPage({ user }) {
                 { key: "delivery_note_ref", title: "Delivery Ref" },
                 { key: "received_date", title: "Received Date" },
                 { key: "received_by_name", title: "Inspected By" },
-                { key: "items_count", title: "Line Items", render: (r) => `${r.items?.length || 0} lines` }
+                { key: "items_count", title: "Line Items", render: (r) => `${r.items?.length || 0} lines` },
+                { key: "document", title: "Document", render: (r) => (
+                  <Button size="sm" variant="secondary" loading={downloadingDoc === `goods_received_notes:${r.id}`} onClick={() => handleDownloadDoc("goods_received_notes", r.id)}>PDF</Button>
+                )}
               ]}
             />
           </div>
@@ -459,6 +481,9 @@ export default function ProcurementPage({ user }) {
                   <span className="text-xs text-gray-700">
                     {r.items?.map((it) => `${it.item_code} (${it.quantity_issued})`).join(", ")}
                   </span>
+                )},
+                { key: "document", title: "Document", render: (r) => (
+                  <Button size="sm" variant="secondary" loading={downloadingDoc === `store_issue_vouchers:${r.id}`} onClick={() => handleDownloadDoc("store_issue_vouchers", r.id)}>PDF</Button>
                 )}
               ]}
             />

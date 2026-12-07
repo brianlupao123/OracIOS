@@ -198,6 +198,26 @@ describe("Communication Transport Service (Batch 3 - Controlled Pilot)", () => {
     assert.equal(disabled.mode, "dry-run");
   });
 
+  it("only lets allowlisted password resets leave global dry-run when both reset flags are enabled", async () => {
+    process.env.COMMUNICATIONS_DRY_RUN = "true";
+    process.env.ORAC_PASSWORD_RESET_EMAIL_ENABLED = "true";
+    process.env.CONTROLLED_RECIPIENT_ALLOWLIST = "admin@example.test";
+    delete process.env.SMTP_HOST;
+
+    const message = { to: "admin@example.test", subject: "Test", body: "Fictional reset" };
+    const reset = { ...message, purpose: "password-reset" };
+    process.env.ORAC_PASSWORD_RESET_DRY_RUN_OVERRIDE = "false";
+    assert.equal((await sendEmail(reset)).mode, "dry-run");
+
+    process.env.ORAC_PASSWORD_RESET_DRY_RUN_OVERRIDE = "true";
+    await assert.rejects(sendEmail({ ...reset, to: "blocked@example.test" }), { code: "RECIPIENT_NOT_ALLOWED" });
+    assert.equal((await sendEmail(message)).mode, "dry-run");
+    await assert.rejects(sendEmail(reset), { code: "SMTP_UNCONFIGURED" });
+
+    process.env.ORAC_PASSWORD_RESET_EMAIL_ENABLED = "false";
+    assert.equal((await sendEmail(reset)).mode, "dry-run");
+  });
+
   it("sendEmail in live mode throws 503 if SMTP credentials are missing", async () => {
     process.env.COMMUNICATIONS_DRY_RUN = "false";
     delete process.env.SMTP_HOST;

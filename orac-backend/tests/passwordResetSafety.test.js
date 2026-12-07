@@ -66,7 +66,8 @@ test("live reset schedules one allowlisted link after response, while keeping th
     ORAC_PASSWORD_RESET_EMAIL_ENABLED: "true",
     ORAC_PASSWORD_RESET_REISSUE_COOLDOWN_SECONDS: "300",
     FRONTEND_BASE_URL: "https://portal.example.test",
-    COMMUNICATIONS_DRY_RUN: "false",
+    COMMUNICATIONS_DRY_RUN: "true",
+    ORAC_PASSWORD_RESET_DRY_RUN_OVERRIDE: "true",
     CONTROLLED_RECIPIENT_ALLOWLIST: "person@example.test",
     SMTP_HOST: "smtp.example.test",
     SMTP_USER: "sender@example.test",
@@ -88,6 +89,15 @@ test("live reset schedules one allowlisted link after response, while keeping th
     requestReset(context.req, res);
     return res;
   }
+  process.env.ORAC_PASSWORD_RESET_DRY_RUN_OVERRIDE = "false";
+  const disabled = requestFor("person@example.test");
+  const disabledResponse = submit(disabled);
+  disabledResponse.emit("finish");
+  await new Promise(setImmediate);
+  assert.equal(disabled.db.users[0].reset_token, undefined);
+  assert.equal(sent.length, 0);
+
+  process.env.ORAC_PASSWORD_RESET_DRY_RUN_OVERRIDE = "true";
   const known = requestFor("person@example.test");
   const first = submit(known);
   const duplicate = submit(known);
@@ -104,6 +114,7 @@ test("live reset schedules one allowlisted link after response, while keeping th
   await new Promise(setImmediate);
   assert.equal(sent.length, 1);
   assert.equal(sent[0].to, "person@example.test");
+  assert.equal(sent[0].purpose, "password-reset");
   const link = new URL(sent[0].body.match(/https:\/\/[^\s]+/)[0]);
   assert.equal(link.origin, "https://portal.example.test");
   assert.equal(link.pathname, "/reset-password");

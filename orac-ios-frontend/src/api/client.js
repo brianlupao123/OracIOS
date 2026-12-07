@@ -946,11 +946,48 @@ export const documents = {
       invoice_readiness_pack: `/documents/invoice-readiness-pack/${id}.pdf`,
       invoice_previews: `/documents/invoice-previews/${id}.pdf`,
       order_acknowledgments: `/documents/order-acknowledgments/${id}.pdf`,
-      delivery_notes: `/documents/delivery-notes/${id}.pdf`
+      delivery_notes: `/documents/delivery-notes/${id}.pdf`,
+      client_statements: `/documents/client-statements/${id}.pdf`,
+      payment_receipts: `/documents/payment-receipts/${id}.pdf`,
+      credit_notes: `/documents/credit-notes/${id}.pdf`,
+      procurement_requisitions: `/documents/procurement-requisitions/${id}.pdf`,
+      supplier_pos: `/documents/supplier-pos/${id}.pdf`,
+      goods_received_notes: `/documents/goods-received-notes/${id}.pdf`,
+      store_issue_vouchers: `/documents/store-issue-vouchers/${id}.pdf`,
+      vehicle_dispatches: `/documents/vehicle-dispatches/${id}.pdf`,
+      maintenance_requests: `/documents/maintenance-requests/${id}.pdf`,
+      ppe_checklists: `/documents/ppe-checklists/${id}.pdf`,
+      toolbox_talks: `/documents/toolbox-talks/${id}.pdf`,
+      jsa_records: `/documents/jsa-records/${id}.pdf`,
+      quality_inspections: `/documents/quality-inspections/${id}.pdf`,
+      hse_incidents: `/documents/hse-incidents/${id}.pdf`,
+      artisan_compliance: `/documents/artisan-compliance/${id}.pdf`,
+      leave_requests: `/documents/leave-requests/${id}.pdf`
     };
     if (!paths[type]) throw new Error("Unsupported document type.");
-    const url = password ? `${paths[type]}?password=${encodeURIComponent(password)}` : paths[type];
-    return downloadFile(url, `${type}-${id}${password ? "-protected" : ""}.pdf`);
+    const specialistTypes = new Set([
+      "procurement_requisitions",
+      "supplier_pos",
+      "goods_received_notes",
+      "store_issue_vouchers",
+      "vehicle_dispatches",
+      "maintenance_requests",
+      "ppe_checklists",
+      "toolbox_talks",
+      "jsa_records",
+      "quality_inspections",
+      "hse_incidents",
+      "artisan_compliance",
+      "leave_requests"
+    ]);
+    const usePassword = password && !specialistTypes.has(type);
+    const url = usePassword ? `${paths[type]}?password=${encodeURIComponent(password)}` : paths[type];
+    return downloadFile(url, `${type}-${id}${usePassword ? "-protected" : ""}.pdf`);
+  },
+  fleetCompliancePdf(params = {}) {
+    const entries = Object.entries(params).filter(([, v]) => v !== undefined && v !== null && v !== "" && v !== "all");
+    const q = new URLSearchParams(entries).toString();
+    return downloadFile(`/documents/fleet-compliance-report.pdf${q ? `?${q}` : ""}`, "fleet-compliance-report.pdf");
   },
   financeSchedulePdf(params = {}) {
     const entries = Object.entries(params).filter(([, v]) => v !== undefined && v !== null && v !== "" && v !== "all" && v !== false);

@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from "react";
-import { artisans, technicianProfiles } from "../api/client.js";
+import { artisans, technicianProfiles, documents } from "../api/client.js";
 import TechnicianChooser from "../components/TechnicianChooser.jsx";
 import { chooserStateFromResult } from "../lib/technicianChooserModel.js";
 import RegisterTable from "../components/RegisterTable.jsx";
@@ -41,6 +41,20 @@ export default function ArtisanVaultPage({ user }) {
   const [qualModalOpen, setQualModalOpen] = useState(false);
   const [indModalOpen, setIndModalOpen] = useState(false);
   const [submitting, setSubmitting] = useState(false);
+  const [downloadingDoc, setDownloadingDoc] = useState("");
+
+  async function handleDownloadDossier(technicianId) {
+    if (!technicianId) return;
+    setDownloadingDoc(`artisan_compliance:${technicianId}`);
+    setError("");
+    try {
+      await documents.download("artisan_compliance", technicianId);
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setDownloadingDoc("");
+    }
+  }
 
   // Forms
   const [qualForm, setQualForm] = useState({
@@ -262,6 +276,15 @@ export default function ArtisanVaultPage({ user }) {
                     {val}
                   </Badge>
                 )
+              },
+              {
+                key: "document",
+                label: "Document",
+                render: (_val, row) => (
+                  <Button size="sm" variant="secondary" loading={downloadingDoc === `artisan_compliance:${row.technician_id}`} onClick={() => handleDownloadDossier(row.technician_id)}>
+                    Dossier PDF
+                  </Button>
+                )
               }
             ]}
           />
@@ -302,6 +325,15 @@ export default function ArtisanVaultPage({ user }) {
                   <Badge variant={val === "VALID" ? "success" : "danger"}>
                     {val}
                   </Badge>
+                )
+              },
+              {
+                key: "document",
+                label: "Document",
+                render: (_val, row) => (
+                  <Button size="sm" variant="secondary" loading={downloadingDoc === `artisan_compliance:${row.technician_id}`} onClick={() => handleDownloadDossier(row.technician_id)}>
+                    Dossier PDF
+                  </Button>
                 )
               }
             ]}
