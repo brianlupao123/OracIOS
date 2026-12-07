@@ -11,6 +11,7 @@ import { ensureTableExists, ensureRateLimitTableExists, pool, rateLimitPool, clo
 import { store } from "./src/configuredStore.js";
 
 import { persistenceMiddleware } from "./src/persistenceMiddleware.js";
+import { selectScopedJsonParser, DEFAULT_JSON_BODY_LIMIT, POD_UPLOAD_JSON_BODY_LIMIT } from "./src/middleware/jsonBodyLimit.js";
 import { securityHeaders } from "./src/middleware/securityHeaders.js";
 import { createPublicEndpointLimits } from "./src/middleware/rateLimit.js";
 import { createCors } from "./src/middleware/cors.js";
@@ -40,7 +41,10 @@ const trustProxyHops = Number(process.env.TRUST_PROXY_HOPS);
 if (Number.isInteger(trustProxyHops) && trustProxyHops > 0) app.set("trust proxy", trustProxyHops);
 
 app.use(securityHeaders({ isProduction: config.isProduction }));
-app.use(express.json({ limit: "1mb" }));
+app.use(selectScopedJsonParser({
+  defaultParser: express.json({ limit: DEFAULT_JSON_BODY_LIMIT }),
+  podParser: express.json({ limit: POD_UPLOAD_JSON_BODY_LIMIT })
+}));
 
 // Render probes this endpoint without an application session. Keeping it
 // outside the API router means a healthy service is not marked unavailable

@@ -22,6 +22,8 @@ test("CustomerDeliveryPanel uses shared UI components and enforces verified POD 
   assert.match(panel, /customerDeliveries\.attachProof/);
   assert.match(panel, /customerDeliveries\.openAttachment/);
   assert.match(panel, /customerDeliveries\.voidDelivery/);
+  assert.match(panel, /max 5 MiB/);
+  assert.match(panel, /exceeds the 5 MiB limit/);
   assert.match(panel, /Only verified POD deliveries count/);
   assert.match(read("src/components/FinanceOpenOrdersPanel.jsx"), /CustomerDeliveryPanel/);
 });

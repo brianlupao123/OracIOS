@@ -23,6 +23,14 @@ export function errorHandler(err, req, res, _next) {
     });
   }
 
+  if (err?.type === "entity.too.large" || err?.status === 413 || err?.statusCode === 413) {
+    return res.status(413).json({
+      success: false,
+      code: "PAYLOAD_TOO_LARGE",
+      message: "Request payload exceeds the maximum allowed size."
+    });
+  }
+
   // Legacy `err.status` pattern used by some controllers (e.g. requirePermission)
   const status = err.status || err.statusCode || 500;
   if (status >= 500) console.error(err);

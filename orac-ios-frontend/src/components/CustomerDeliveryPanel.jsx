@@ -19,7 +19,7 @@ function readFileAsPodAttachment(file) {
   return new Promise((resolve, reject) => {
     if (!file) return resolve(null);
     if (file.size > MAX_POD_FILE_BYTES) {
-      return reject(new Error(`Selected POD file '${file.name}' exceeds the 5 MB limit.`));
+      return reject(new Error(`Selected POD file '${file.name}' exceeds the 5 MiB limit.`));
     }
     const reader = new FileReader();
     reader.onload = () => resolve({
@@ -146,6 +146,17 @@ export default function CustomerDeliveryPanel({ order, user, onChanged }) {
     } finally {
       setBusy("");
     }
+  }
+
+  function handlePodFileSelect(dlvId, e) {
+    const file = e.target.files?.[0] || null;
+    if (file && file.size > MAX_POD_FILE_BYTES) {
+      setError(`Selected POD file '${file.name}' exceeds the 5 MiB limit.`);
+      setPodForms((prev) => ({ ...prev, [dlvId]: { ...(prev[dlvId] || {}), proof_file: null } }));
+      return;
+    }
+    setError("");
+    setPodForms((prev) => ({ ...prev, [dlvId]: { ...(prev[dlvId] || {}), proof_file: file } }));
   }
 
   async function handleOpenAttachment(delivery) {
@@ -288,12 +299,12 @@ export default function CustomerDeliveryPanel({ order, user, onChanged }) {
 
                 {dlv.status === "verified" && canVerify && (
                   <div className="grid gap-2 border-t border-orac-border pt-2 sm:grid-cols-3">
-                    <Field id={`pod-attach-${dlv.id}`} label={dlv.proof_attachment ? "Replace POD Proof File (PDF / Image)" : "Attach POD Proof File (PDF / Image)"}>
+                    <Field id={`pod-attach-${dlv.id}`} label={dlv.proof_attachment ? "Replace POD Proof File (PDF / Image, max 5 MiB)" : "Attach POD Proof File (PDF / Image, max 5 MiB)"}>
                       <Input
                         id={`pod-attach-${dlv.id}`}
                         type="file"
                         accept=".pdf,.png,.jpg,.jpeg,.webp,application/pdf,image/png,image/jpeg,image/webp"
-                        onChange={(e) => updatePf({ proof_file: e.target.files?.[0] || null })}
+                        onChange={(e) => handlePodFileSelect(dlv.id, e)}
                       />
                     </Field>
                     <div className="flex items-end">
@@ -312,12 +323,12 @@ export default function CustomerDeliveryPanel({ order, user, onChanged }) {
                     <Field id={`pod-rec-${dlv.id}`} label="Customer Receiver" required>
                       <Input id={`pod-rec-${dlv.id}`} placeholder="Receiver name" value={pf.receiver_name || ""} onChange={(e) => updatePf({ receiver_name: e.target.value })} />
                     </Field>
-                    <Field id={`pod-file-${dlv.id}`} label="POD Evidence File (PDF / Image, optional)">
+                    <Field id={`pod-file-${dlv.id}`} label="POD Evidence File (PDF / Image, max 5 MiB, optional)">
                       <Input
                         id={`pod-file-${dlv.id}`}
                         type="file"
                         accept=".pdf,.png,.jpg,.jpeg,.webp,application/pdf,image/png,image/jpeg,image/webp"
-                        onChange={(e) => updatePf({ proof_file: e.target.files?.[0] || null })}
+                        onChange={(e) => handlePodFileSelect(dlv.id, e)}
                       />
                     </Field>
                     <div className="flex items-end gap-2">

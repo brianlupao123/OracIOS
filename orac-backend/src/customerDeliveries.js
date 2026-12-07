@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { hasPermission, roles } from "./permissions.js";
 import { sanitiseFilename, validateMimeType } from "./services/fileUploadService.js";
 
-const MAX_POD_ATTACHMENT_BYTES = 5 * 1024 * 1024; // 5 MB durable DB-safe cap
+export const MAX_POD_ATTACHMENT_BYTES = 5 * 1024 * 1024; // 5 MiB durable DB-safe cap
 
 const MICRO = 1_000_000;
 const BLOCKED_OR_INACTIVE = new Set([
@@ -236,7 +236,7 @@ function validateAndPreparePodAttachment(rawPayload) {
     throw fail(400, "POD_ATTACHMENT_EMPTY", "Proof attachment file cannot be empty.");
   }
   if (buffer.length > MAX_POD_ATTACHMENT_BYTES) {
-    throw fail(400, "POD_ATTACHMENT_TOO_LARGE", `Proof attachment exceeds the ${MAX_POD_ATTACHMENT_BYTES / (1024 * 1024)} MB maximum size.`);
+    throw fail(400, "POD_ATTACHMENT_TOO_LARGE", `Proof attachment exceeds the ${MAX_POD_ATTACHMENT_BYTES / (1024 * 1024)} MiB maximum size.`);
   }
 
   return {
