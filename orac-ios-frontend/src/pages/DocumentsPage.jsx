@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from "react";
 import { collections, documents } from "../api/client.js";
 import DataTable from "../components/DataTable.jsx";
+import OwnPayslipsPanel from "../components/OwnPayslipsPanel.jsx";
 import PageHeaderBanner from "../components/PageHeaderBanner.jsx";
 import Button from "../components/ui/Button.jsx";
 import { ErrorBanner } from "../components/PageStates.jsx";
@@ -65,6 +66,7 @@ export default function DocumentsPage({ user }) {
 
   return <div data-evidence="documents-ready" className="space-y-6">
     <PageHeaderBanner eyebrow="Controlled records" title="Documents" subtitle="Download authorised PDF records across the quote-to-invoice workflow." iconPath={ICONS.document} />
+    {user.role === "Technician" && <OwnPayslipsPanel key={user.id} />}
     {error && <ErrorBanner message={error} />}
     {["Admin", "Finance"].includes(user.role) && (
       <div className="flex flex-wrap justify-end gap-2">

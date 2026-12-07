@@ -6,15 +6,16 @@ import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import os from "node:os";
 import path from "node:path";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { build } from "esbuild";
 
 // Node cannot import .jsx directly: bundle each component once (react stays external) into a temp folder.
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "orac-b0-"));
 async function load(rel, name) {
   const out = path.join(tmp, `${name}.mjs`);
-  await build({ entryPoints: [new URL(rel, import.meta.url).pathname], outfile: out, bundle: true, format: "esm", platform: "node", jsx: "automatic", external: ["react", "react/jsx-runtime"], logLevel: "silent", absWorkingDir: process.cwd() });
+  await build({ entryPoints: [fileURLToPath(new URL(rel, import.meta.url))], outfile: out, bundle: true, format: "esm", platform: "node", jsx: "automatic", external: ["react", "react/jsx-runtime"], logLevel: "silent", absWorkingDir: process.cwd() });
   const copy = path.join(process.cwd(), `.b0-${name}.mjs`); fs.copyFileSync(out, copy);
-  try { return (await import(copy + "?t=" + Date.now())).default; } finally { fs.rmSync(copy, { force: true }); }
+  try { return (await import(pathToFileURL(copy).href + "?t=" + Date.now())).default; } finally { fs.rmSync(copy, { force: true }); }
 }
 const SearchableSelect = await load("../src/components/SearchableSelect.jsx", "ss");
 const Field = await load("../src/components/ui/Field.jsx", "field");

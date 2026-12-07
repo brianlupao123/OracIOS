@@ -272,6 +272,11 @@ describe("ORAC Operational Parallel Pilot (PILOT-20261120) - Real PostgreSQL Sui
     serverInstance = await startServer(node.app);
     baseUrl = serverInstance.baseUrl;
 
+    const origAllowlist = process.env.CONTROLLED_RECIPIENT_ALLOWLIST;
+    const origDryRun = process.env.COMMUNICATIONS_DRY_RUN;
+    process.env.CONTROLLED_RECIPIENT_ALLOWLIST = "lupaob1@gmail.com";
+    process.env.COMMUNICATIONS_DRY_RUN = "true";
+
     try {
       // ═════════════════════════════════════════════════════════════════
       // STEP 1: Quote Creation (Sales creates Quote with lines)
@@ -334,8 +339,31 @@ describe("ORAC Operational Parallel Pilot (PILOT-20261120) - Real PostgreSQL Sui
       const sentQuote = sendRes.body.data.quote || sendRes.body.data;
       assert.equal(sentQuote.status, "Sent");
 
-      // Queue formal communication email with template
-      const queueRes = await request(baseUrl, "/communications/queue", salesActor, {
+      // Sales holds preview permission on own portfolio, while /communications/queue remains Admin-only
+      const salesQueueDenyRes = await request(baseUrl, "/communications/queue", salesActor, {
+        method: "POST",
+        body: {
+          template_name: "quote_sent",
+          subject: "Unauthorized Sales queue attempt",
+          body: "Should be refused for non-Admin role.",
+          recipient_email: "lupaob1@gmail.com"
+        }
+      });
+      assert.equal(salesQueueDenyRes.status, 403, "Sales must stay blocked (403) from Admin-only /communications/queue");
+      assert.match(salesQueueDenyRes.body.message, /Admin access required for the communication queue/);
+
+      const salesPreviewRes = await request(baseUrl, "/communications/preview", salesActor, {
+        method: "POST",
+        body: {
+          template_name: "quote_sent",
+          entity_type: "quote",
+          entity_id: quoteId
+        }
+      });
+      assert.equal(salesPreviewRes.status, 200, `Sales quote preview failed: ${JSON.stringify(salesPreviewRes.body)}`);
+
+      // Admin queues and dispatches formal communication email in controlled dry-run mode
+      const queueRes = await request(baseUrl, "/communications/queue", adminActor, {
         method: "POST",
         body: {
           template_name: "quote_sent",
@@ -354,7 +382,7 @@ describe("ORAC Operational Parallel Pilot (PILOT-20261120) - Real PostgreSQL Sui
       assert.equal(queueRes.body.message.recipient_email, "lupaob1@gmail.com");
 
       // Dispatch queued message (controlled safe dry-run)
-      const dispatchMsgRes = await request(baseUrl, `/communications/queue/${messageId}/dispatch`, salesActor, {
+      const dispatchMsgRes = await request(baseUrl, `/communications/queue/${messageId}/dispatch`, adminActor, {
         method: "POST"
       });
       assert.equal(dispatchMsgRes.status, 200, `Dispatch message failed: ${JSON.stringify(dispatchMsgRes.body)}`);
@@ -362,7 +390,7 @@ describe("ORAC Operational Parallel Pilot (PILOT-20261120) - Real PostgreSQL Sui
       assert.equal(dispatchMsgRes.body.message.dry_run, true);
 
       // Verify Safety Gate: Attempt to queue message for unpermitted recipient is blocked
-      const blockedQueueRes = await request(baseUrl, "/communications/queue", salesActor, {
+      const blockedQueueRes = await request(baseUrl, "/communications/queue", adminActor, {
         method: "POST",
         body: {
           subject: "Leak attempt",
@@ -373,7 +401,7 @@ describe("ORAC Operational Parallel Pilot (PILOT-20261120) - Real PostgreSQL Sui
       });
       assert.equal(blockedQueueRes.status, 201);
       const blockedId = blockedQueueRes.body.message.id;
-      const blockedDispatchRes = await request(baseUrl, `/communications/queue/${blockedId}/dispatch`, salesActor, {
+      const blockedDispatchRes = await request(baseUrl, `/communications/queue/${blockedId}/dispatch`, adminActor, {
         method: "POST"
       });
       assert.equal(blockedDispatchRes.status, 403, "Unpermitted recipient must be rejected with 403");
@@ -714,6 +742,10 @@ describe("ORAC Operational Parallel Pilot (PILOT-20261120) - Real PostgreSQL Sui
 
       await freshPool.end();
     } finally {
+      if (origAllowlist !== undefined) process.env.CONTROLLED_RECIPIENT_ALLOWLIST = origAllowlist;
+      else delete process.env.CONTROLLED_RECIPIENT_ALLOWLIST;
+      if (origDryRun !== undefined) process.env.COMMUNICATIONS_DRY_RUN = origDryRun;
+      else delete process.env.COMMUNICATIONS_DRY_RUN;
       if (serverInstance) await serverInstance.close();
       if (pool && !pool.ended) await pool.end();
     }

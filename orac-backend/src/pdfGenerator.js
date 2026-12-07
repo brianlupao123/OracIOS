@@ -1,4 +1,5 @@
 import { protectPdf } from "./pdfEncryption.js";
+import { officialLogo } from "./pdfLogo.js";
 
 // Controlled-document PDF rendering.
 //
@@ -268,6 +269,13 @@ const COLOR = {
   infoFill: [0.92, 0.93, 0.98]
 };
 
+// ORAC navy (#004088), sampled from the official logo: headings, key references, rules.
+const ORAC_NAVY = [0, 0.251, 0.533];
+// Letterhead logo box: the official PNG is square, so width = height keeps its
+// original proportions. Drawn at the left of the identity row on page 1.
+const LOGO_SIZE = 46;
+const LOGO_GAP = 10;
+
 function hexToRgb(hex, fallback) {
   if (typeof hex !== "string") return fallback;
   const match = hex.trim().match(/^#?([0-9a-fA-F]{6})$/);
@@ -316,10 +324,11 @@ function toneColors(tone) {
  * knows what document they are looking at without repeating the full block.
  */
 function drawHeader(page, model, isFirstPage) {
-  const brand = hexToRgb(model.company?.brandPrimary, [0.43, 0.76, 0.89]);
+  const brand = hexToRgb(model.company?.brandPrimary, ORAC_NAVY);
+  const logo = model.company?.logo === false ? null : officialLogo();
 
   if (!isFirstPage) {
-    rect(page, MARGIN_X, TOP_Y - 4, CONTENT_WIDTH, 2, brand);
+    rect(page, MARGIN_X, TOP_Y - 4, CONTENT_WIDTH, 1, brand);
     const companyName = sanitizeForPdfText(model.company?.name) || "Company";
     const docNumber = sanitizeForPdfText(model.documentNumber);
     const label = `${companyName} - ${model.documentTypeLabel || model.documentType} ${docNumber} (continued)`;
@@ -337,14 +346,21 @@ function drawHeader(page, model, isFirstPage) {
   const RULE_Y = TOP_Y - 64; // brand rule, 2pt tall
   const META_START_Y = TOP_Y - 80; // first meta-row label baseline
 
-  text(page, MARGIN_X, ROW1_Y, sanitizeForPdfText(model.company?.name) || "Company", STYLE.brandName);
+  let identityX = MARGIN_X;
+  if (logo) {
+    const logoH = LOGO_SIZE;
+    const logoW = LOGO_SIZE * (logo.width / logo.height);
+    page.ops.push({ type: "image", name: "Logo", x: MARGIN_X, y: ROW1_Y + 12 - logoH, w: logoW, h: logoH });
+    identityX = MARGIN_X + logoW + LOGO_GAP;
+  }
+  text(page, identityX, ROW1_Y, sanitizeForPdfText(model.company?.name) || "Company", STYLE.brandName, brand);
   if (model.company?.legalName) {
-    text(page, MARGIN_X, ROW2_Y, sanitizeForPdfText(model.company.legalName), STYLE.brandLegal, COLOR.slate);
+    text(page, identityX, ROW2_Y, sanitizeForPdfText(model.company.legalName), STYLE.brandLegal, COLOR.slate);
   }
 
   const docTypeLabel = (model.documentTypeLabel || model.documentType || "Document").toUpperCase();
   const docTypeWidth = estimateTextWidth(docTypeLabel, STYLE.docType.size);
-  text(page, MARGIN_X + CONTENT_WIDTH - docTypeWidth, ROW1_Y, docTypeLabel, STYLE.docType);
+  text(page, MARGIN_X + CONTENT_WIDTH - docTypeWidth, ROW1_Y, docTypeLabel, STYLE.docType, brand);
 
   const numberLine = model.documentNumber ? sanitizeForPdfText(model.documentNumber) : "Not yet assigned";
   const numberWidth = estimateTextWidth(numberLine, STYLE.docNumber.size);
@@ -359,15 +375,19 @@ function drawHeader(page, model, isFirstPage) {
 
   // Status pill, right-aligned, sitting in its own band above the rule.
   if (model.status) {
-    const pillText = String(model.status).toUpperCase();
+    const pillText = `STATUS: ${String(model.status).toUpperCase()}`;
     const pillTextWidth = estimateTextWidth(pillText, STYLE.statusPill.size);
     const pillW = pillTextWidth + 14;
     const pillX = MARGIN_X + CONTENT_WIDTH - pillW;
-    rect(page, pillX, PILL_TOP_Y - PILL_H, pillW, PILL_H, COLOR.headerFill);
-    text(page, pillX + 7, PILL_TOP_Y - PILL_H + 5, pillText, STYLE.statusPill, COLOR.slate);
+    const pillY = PILL_TOP_Y - PILL_H;
+    line(page, pillX, pillY, pillX + pillW, pillY, COLOR.black, 0.9);
+    line(page, pillX, pillY + PILL_H, pillX + pillW, pillY + PILL_H, COLOR.black, 0.9);
+    line(page, pillX, pillY, pillX, pillY + PILL_H, COLOR.black, 0.9);
+    line(page, pillX + pillW, pillY, pillX + pillW, pillY + PILL_H, COLOR.black, 0.9);
+    text(page, pillX + 7, pillY + 5, pillText, STYLE.statusPill, COLOR.black);
   }
 
-  rect(page, MARGIN_X, RULE_Y, CONTENT_WIDTH, 2, brand);
+  rect(page, MARGIN_X, RULE_Y, CONTENT_WIDTH, 1, brand);
 
   let metaY = META_START_Y;
   const metaItems = model.headerMeta || [];
@@ -531,7 +551,9 @@ export function layoutControlledDocument(model) {
       lines.forEach((ln, li) => {
         const lnWidth = estimateTextWidth(ln, style.size);
         const tx = col.align === "right" ? col.x + col.w - lnWidth - 4 : col.x + 4;
-        text(page, tx, cursorY - li * style.lineHeight, ln, style, COLOR.black);
+        // Baseline sits inside the row (top padding + font size), so the rule
+        // under the previous row can never cross this row's glyphs.
+        text(page, tx, cursorY - style.size - 1 - li * style.lineHeight, ln, style, COLOR.black);
       });
     });
     cursorY -= rowHeight;
@@ -680,6 +702,11 @@ function contentStreamFor(page) {
       const [r, g, b] = op.color || COLOR.headerFill;
       cmds.push(`${r.toFixed(3)} ${g.toFixed(3)} ${b.toFixed(3)} rg`);
       cmds.push(`${op.x.toFixed(2)} ${op.y.toFixed(2)} ${op.w.toFixed(2)} ${op.h.toFixed(2)} re f`);
+    } else if (op.type === "image") {
+      cmds.push("q");
+      cmds.push(`${op.w.toFixed(2)} 0 0 ${op.h.toFixed(2)} ${op.x.toFixed(2)} ${op.y.toFixed(2)} cm`);
+      cmds.push(`/${op.name} Do`);
+      cmds.push("Q");
     } else if (op.type === "line") {
       const [r, g, b] = op.color || COLOR.black;
       cmds.push(`${r.toFixed(3)} ${g.toFixed(3)} ${b.toFixed(3)} RG`);
@@ -712,7 +739,20 @@ export function renderPdfFromLayout(layout) {
   const fontBoldId = addObject("<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold /Encoding /WinAnsiEncoding >>");
   const fontItalicId = addObject("<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Oblique /Encoding /WinAnsiEncoding >>");
 
-  const resourcesDict = `<< /Font << /F1 ${fontRegularId} 0 R /F2 ${fontBoldId} 0 R /F3 ${fontItalicId} 0 R >> >>`;
+  const usesLogo = pages.some((page) => page.ops.some((op) => op.type === "image" && op.name === "Logo"));
+  const logo = usesLogo ? officialLogo() : null;
+  let xobjects = "";
+  if (logo) {
+    const binary = (buf) => buf.toString("latin1");
+    let smask = "";
+    if (logo.alphaStream) {
+      const maskId = addObject(`<< /Type /XObject /Subtype /Image /Width ${logo.width} /Height ${logo.height} /ColorSpace /DeviceGray /BitsPerComponent 8 /Filter /FlateDecode /Length ${logo.alphaStream.length} >>\nstream\n${binary(logo.alphaStream)}\nendstream`);
+      smask = ` /SMask ${maskId} 0 R`;
+    }
+    const logoId = addObject(`<< /Type /XObject /Subtype /Image /Width ${logo.width} /Height ${logo.height} /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /FlateDecode${smask} /Length ${logo.rgbStream.length} >>\nstream\n${binary(logo.rgbStream)}\nendstream`);
+    xobjects = ` /XObject << /Logo ${logoId} 0 R >>`;
+  }
+  const resourcesDict = `<< /Font << /F1 ${fontRegularId} 0 R /F2 ${fontBoldId} 0 R /F3 ${fontItalicId} 0 R >>${xobjects} >>`;
 
   const pageIds = pages.map((page) => {
     const stream = contentStreamFor(page);

@@ -6,6 +6,8 @@ import { ErrorBanner } from "./PageStates.jsx";
 import Button from "./ui/Button.jsx";
 import { defaultPayrollMonth, isPayrollMonth, pastelExportState, formatHours } from "../payrollModel.js";
 import ContractorStatementModal from "./ContractorStatementModal.jsx";
+import PayslipImportPreview from "./PayslipImportPreview.jsx";
+import PayslipDeliveryReconciliation from "./PayslipDeliveryReconciliation.jsx";
 
 // Technician Payroll Summary: certified Worksheet hours per technician for a month,
 // with a one-click payroll review export. Non-posting review file: it never changes a Worksheet.
@@ -64,6 +66,10 @@ export default function TechnicianPayrollPanel({ user }) {
         {!loading && !exportState.enabled && <p role="note" data-evidence="pastel-export-reason" className="text-sm text-gray-600">{exportState.reason}</p>}
       </section>
 
+      {user.role === "Finance" && <>
+        <PayslipImportPreview />
+        <PayslipDeliveryReconciliation />
+      </>}
       {error && <ErrorBanner message={error} />}
       {exportError && <ErrorBanner message={exportError} />}
 

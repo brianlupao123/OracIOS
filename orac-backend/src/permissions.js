@@ -98,6 +98,11 @@ export const permissions = {
   // Technician payroll summary: certified hours only (no rates or amounts). Export to
   // Pastel stays behind exportPastel (Admin, Finance); Management is read-only.
   viewTechnicianPayroll: [roles.ADMIN, roles.MANAGEMENT, roles.FINANCE],
+  previewPayslipImport: [roles.FINANCE],
+  stagePayslipImport: [roles.FINANCE],
+  approvePayslipImport: [roles.FINANCE],
+  viewOwnPayslips: [roles.TECHNICIAN],
+  reconcilePayslipDelivery: [roles.FINANCE],
   viewAudit: [roles.ADMIN, roles.MANAGEMENT, roles.FINANCE],
   manageUsers: [roles.ADMIN],
   // Who may open the access-request inbox and be notified of new requests.

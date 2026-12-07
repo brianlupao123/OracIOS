@@ -80,7 +80,7 @@ export function getTransportConfig() {
  * Builds an RFC 5322 compliant email message buffer.
  * Supports multipart/mixed for scoped PDF attachments.
  */
-export function buildMimeMessage({ from, to, toName, subject, body, html, attachments = [] }) {
+export function buildMimeMessage({ from, to, toName, subject, body, html, attachments = [], messageId: requestedMessageId }) {
   for (const [field, value] of Object.entries({ from, to, toName, subject })) {
     if (typeof value !== "string" || /[\r\n\0]/.test(value)) {
       throw Object.assign(new Error(`Invalid ${field} mail header`), { status: 400 });
@@ -92,7 +92,11 @@ export function buildMimeMessage({ from, to, toName, subject, body, html, attach
   if (!/^[^\s<>@]+@[^\s<>@]+\.[^\s<>@]+$/.test(from)) {
     throw Object.assign(new Error("SMTP_FROM must be a single bare email address"), { status: 400 });
   }
-  const messageId = `<${crypto.randomUUID()}@orac.system>`;
+  if (requestedMessageId !== undefined &&
+      (typeof requestedMessageId !== "string" || !/^<[0-9a-f-]{36}@orac\.system>$/.test(requestedMessageId))) {
+    throw Object.assign(new Error("Invalid mail message ID"), { status: 400 });
+  }
+  const messageId = requestedMessageId || `<${crypto.randomUUID()}@orac.system>`;
   const dateStr = new Date().toUTCString();
   const toHeader = toName ? `"${toName.replace(/"/g, "")}" <${to}>` : `<${to}>`;
   const fromHeader = `<${from}>`;
@@ -351,7 +355,7 @@ function sendSmtpSocket({ host, port, secure, user, pass, from, to, mimePayload,
  * Sends an email using the configured transport.
  * Enforces recipient allowlist and dry-run boundaries.
  */
-export async function sendEmail({ to, toName = "", subject, body, html = null, attachments = [] }) {
+export async function sendEmail({ to, toName = "", subject, body, html = null, attachments = [], messageId: requestedMessageId }) {
   if (!to) {
     throw Object.assign(new Error("Recipient email is required"), { status: 400 });
   }
@@ -433,7 +437,8 @@ export async function sendEmail({ to, toName = "", subject, body, html = null, a
     subject,
     body,
     html,
-    attachments
+    attachments,
+    messageId: requestedMessageId
   });
 
   // 5. Transmit via native SMTP

@@ -21,6 +21,16 @@ import {
   getFinanceSchedulePdf
 } from "../../controllers/wave2DocumentsController.js";
 
+import {
+  approvePayslipImport, getPayslipImport, listPayslipImports, previewPayslipImport, savePayslipImport
+} from "../../controllers/payslipImportController.js";
+
+import { getOwnPayslipPassword, getOwnPayslipPdf, issueOwnPayslip, listOwnPayslips } from "../../controllers/ownPayslipsController.js";
+
+import { payslipEmail } from "../../controllers/payslipEmailController.js";
+
+import { listPayslipDeliveries, reconcilePayslipDelivery } from "../../controllers/payslipEmailReconciliationController.js";
+
 const documentsRouter = Router();
 
 // Document Data endpoints
@@ -62,5 +72,22 @@ documentsRouter.get("/reports/invoice-ready", getInvoiceReadyReport);
 documentsRouter.get("/reports/variance", getVarianceReport);
 documentsRouter.get("/reports/technician-payroll", getTechnicianPayrollReport);
 documentsRouter.get("/exports/pastel-payroll.csv", exportTechnicianPayrollPastel);
+
+documentsRouter.get("/imports/payslips", listPayslipImports);
+documentsRouter.post("/imports/payslips/preview", previewPayslipImport);
+documentsRouter.post("/imports/payslips", savePayslipImport);
+documentsRouter.get("/imports/payslips/:id", getPayslipImport);
+documentsRouter.post("/imports/payslips/:id/approve", approvePayslipImport);
+
+documentsRouter.get("/payroll/my-payslips", listOwnPayslips);
+documentsRouter.get("/payroll/my-payslips/email", payslipEmail.status);
+documentsRouter.get("/payroll/payslip-deliveries", listPayslipDeliveries);
+documentsRouter.post("/payroll/payslip-deliveries/:id/reconcile", reconcilePayslipDelivery);
+documentsRouter.post("/payroll/my-payslips/email/request", payslipEmail.requestCode);
+documentsRouter.post("/payroll/my-payslips/email/verify", payslipEmail.verifyCode);
+documentsRouter.post("/payroll/my-payslips/:id/email", payslipEmail.send);
+documentsRouter.post("/payroll/my-payslips/:id/issue", issueOwnPayslip);
+documentsRouter.get("/payroll/my-payslips/:id/password", getOwnPayslipPassword);
+documentsRouter.get("/documents/payslips/:id.pdf", getOwnPayslipPdf);
 
 export default documentsRouter;

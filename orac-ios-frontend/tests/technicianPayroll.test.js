@@ -4,6 +4,7 @@ import { readFileSync } from "node:fs";
 import {
   defaultPayrollMonth, isPayrollMonth, canViewPayroll, canExportPayroll, pastelExportState, formatHours
 } from "../src/payrollModel.js";
+import { buildUserPayload } from "../src/adminUserFormModel.js";
 
 const read = (file) => readFileSync(new URL(`../${file}`, import.meta.url), "utf8");
 
@@ -69,9 +70,21 @@ test("API client calls the payroll report and the Pastel export endpoints", () =
 });
 
 test("Admin user form captures national ID and employee code, blank as null", () => {
-  // The form lives in AdminUserFormModal; blank-to-null cleaning is in adminUserFormModel.
+  // The form lives in AdminUserFormModal; blank-to-null cleaning lives in src/lib/adminUserForm.js via adminUserFormModel.
   const admin = read("src/components/AdminUserFormModal.jsx");
   assert.match(admin, /name="national_id"/);
   assert.match(admin, /name="employee_code"/);
-  assert.match(read("src/adminUserFormModel.js"), /\["national_id", "employee_code"\]/);
+  assert.match(read("src/lib/adminUserForm.js"), /"national_id",\s*"employee_code"/);
+
+  const blankTech = buildUserPayload({ name: "Tech A", email: "tech@orac.invalid", national_id: "   ", employee_code: "" }, { role: "Technician" });
+  assert.equal(blankTech.national_id, null);
+  assert.equal(blankTech.employee_code, null);
+
+  const filledTech = buildUserPayload({ name: "Tech A", email: "tech@orac.invalid", national_id: " 63-123456A ", employee_code: " EMP-009 " }, { role: "Technician" });
+  assert.equal(filledTech.national_id, "63-123456A");
+  assert.equal(filledTech.employee_code, "EMP-009");
+
+  const nonTech = buildUserPayload({ name: "Sales A", email: "sales@orac.invalid", national_id: "63-123456A", employee_code: "EMP-009" }, { role: "Sales" });
+  assert.equal("national_id" in nonTech, false);
+  assert.equal("employee_code" in nonTech, false);
 });

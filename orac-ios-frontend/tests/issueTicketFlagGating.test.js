@@ -6,7 +6,7 @@ import { resolve } from "node:path";
 const adminSrc = readFileSync(
   resolve(import.meta.dirname, "..", "src", "pages", "AdminPage.jsx"),
   "utf8"
-);
+).replace(/\r\n/g, "\n");
 
 describe("AdminPage Issue-ticket flag gating", () => {
   it("imports totpEnrollmentUiEnabled from totpFlags", () => {
@@ -18,10 +18,9 @@ describe("AdminPage Issue-ticket flag gating", () => {
   });
 
   it("Issue ticket button is gated by totpEnrollmentUiEnabled()", () => {
-    // The "Issue ticket" button text on its own line, with </Button> on a subsequent line
-    const idx = adminSrc.indexOf(">\n                            Issue ticket\n");
-    assert.ok(idx !== -1, '"Issue ticket" button text must exist in AdminPage.jsx');
-    const before = adminSrc.slice(Math.max(0, idx - 500), idx);
+    const match = />\s*Issue ticket\s*<\/Button>/.exec(adminSrc);
+    assert.ok(match, '"Issue ticket" button text must exist in AdminPage.jsx');
+    const before = adminSrc.slice(Math.max(0, match.index - 500), match.index);
     assert.match(
       before,
       /totpEnrollmentUiEnabled\(\)/,

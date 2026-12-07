@@ -143,6 +143,7 @@ async function request(path, options = {}) {
     const error = new Error(message);
     error.status = res.status;
     if (body.code) error.code = body.code; // machine-readable server code (e.g. STALE_HASH)
+    if (Array.isArray(body.issues)) error.issues = body.issues;
     throw error;
   }
   // Every backend response is { success: true, data: ... } â€” always unwrap.
@@ -654,6 +655,25 @@ export const reports = {
   technicianPayroll(month) {
     return request(`/reports/technician-payroll?month=${encodeURIComponent(month)}`);
   },
+  previewPayslipImport(batch) {
+    return request("/imports/payslips/preview", { method: "POST", body: JSON.stringify(batch) });
+  },
+  savePayslipImport(batch, previewHash) {
+    return request("/imports/payslips", {
+      method: "POST", body: JSON.stringify({ batch, preview_hash: previewHash })
+    });
+  },
+  listPayslipImports() {
+    return request("/imports/payslips");
+  },
+  getPayslipImport(id) {
+    return request("/imports/payslips/" + encodeURIComponent(id));
+  },
+  approvePayslipImport(id, reviewedHash) {
+    return request("/imports/payslips/" + encodeURIComponent(id) + "/approve", {
+      method: "POST", body: JSON.stringify({ reviewed_hash: reviewedHash })
+    });
+  },
   // Sage Pastel Payroll batch CSV (EmployeeCode/ID,Date,PayCode,Hours,ProjectCode).
   downloadPastelPayroll(month) {
     return downloadCsv(`/exports/pastel-payroll.csv?month=${encodeURIComponent(month)}`);
@@ -882,6 +902,40 @@ export const pastelBatches = {
 };
 
 export const documents = {
+  listPayslipDeliveries() {
+    return request("/payroll/payslip-deliveries");
+  },
+  reconcilePayslipDelivery(id, outcome, providerReference) {
+    return request("/payroll/payslip-deliveries/" + encodeURIComponent(id) + "/reconcile", {
+      method: "POST", body: JSON.stringify({ outcome, provider_reference: providerReference })
+    });
+  },
+  payslipEmailStatus() {
+    return request("/payroll/my-payslips/email");
+  },
+  requestPayslipEmailCode() {
+    return request("/payroll/my-payslips/email/request", { method: "POST", body: "{}" });
+  },
+  verifyPayslipEmailCode(code) {
+    return request("/payroll/my-payslips/email/verify", { method: "POST", body: JSON.stringify({ code }) });
+  },
+  sendOwnPayslipEmail(id) {
+    return request("/payroll/my-payslips/" + encodeURIComponent(id) + "/email", { method: "POST", body: "{}" });
+  },
+  listOwnPayslips() {
+    return request("/payroll/my-payslips");
+  },
+  issueOwnPayslip(id) {
+    return request("/payroll/my-payslips/" + encodeURIComponent(id) + "/issue", {
+      method: "POST", body: "{}"
+    });
+  },
+  getOwnPayslipPassword(id) {
+    return request("/payroll/my-payslips/" + encodeURIComponent(id) + "/password");
+  },
+  downloadOwnPayslip(id) {
+    return downloadFile("/documents/payslips/" + encodeURIComponent(id) + ".pdf", "payslip.pdf");
+  },
   download(type, id, { password } = {}) {
     const paths = {
       quotes: `/documents/quotes/${id}.pdf`,

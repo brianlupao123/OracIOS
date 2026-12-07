@@ -20,6 +20,7 @@ export function persistenceMiddleware(store) {
     const isReadOnly = (["GET", "HEAD", "OPTIONS"].includes(req.method) && !isAuditedRead(req))
       || (req.method === "POST" && ((req.path === "/auth/login" && !process.env.ORAC_TOTP_PROTECTED_ROLES)
         || req.path === "/worksheet_registers/preview"
+        || req.path === "/imports/payslips/preview"
         || req.path === "/public/google-profile"));
 
     const safeRelease = async () => {

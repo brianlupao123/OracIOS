@@ -162,6 +162,21 @@ async function ensureRateLimitTable(pool) {
   `);
 }
 
+async function initRateLimitTable(connectionString) {
+  // Mirror server startup: run DDL setup on an unbounded setup pool rather than
+  // the 500ms runtime rateLimitPool so cold-cluster table creation cannot flap.
+  const setupPool = new pg.Pool({
+    connectionString,
+    connectionTimeoutMillis: 10_000,
+    statement_timeout: 10_000
+  });
+  try {
+    await ensureRateLimitTable(setupPool);
+  } finally {
+    await setupPool.end();
+  }
+}
+
 // Corrective revision (2 December 2026): acquires the lock on one (budget_group, limiter_key,
 // window_start) row via an open, uncommitted transaction on a dedicated client, and does NOT return to
 // its caller until that lock is independently, demonstrably confirmed held -- never merely after
@@ -236,13 +251,13 @@ test("SEC-RL-01 corrective revision: a blocked limiter query is cancelled by Pos
   let pgServer, pool;
   t.before(async () => {
     pgServer = await startEphemeralPostgres();
+    await initRateLimitTable(pgServer.connectionString);
     pool = new pg.Pool({
       connectionString: pgServer.connectionString,
       max: RATE_LIMIT_POOL_MAX_CONNECTIONS,
       statement_timeout: RATE_LIMIT_QUERY_TIMEOUT_MS,
       lock_timeout: RATE_LIMIT_QUERY_TIMEOUT_MS
     });
-    await ensureRateLimitTable(pool);
   });
   t.after(async () => {
     try { if (pool) await pool.end(); } catch {}
@@ -298,6 +313,7 @@ test("SEC-RL-01 corrective revision: a limiter burst cannot starve an unrelated 
   let pgServer, mainPool, dedicatedPool;
   t.before(async () => {
     pgServer = await startEphemeralPostgres();
+    await initRateLimitTable(pgServer.connectionString);
     // Stands in for the application's main `pool` (JSON-blob store, everything else) -- deliberately NOT
     // the pool the rate-limit burst below uses, exactly the separation the corrective revision introduces.
     mainPool = new pg.Pool({ connectionString: pgServer.connectionString, max: 5 });
@@ -307,7 +323,6 @@ test("SEC-RL-01 corrective revision: a limiter burst cannot starve an unrelated 
       statement_timeout: RATE_LIMIT_QUERY_TIMEOUT_MS,
       lock_timeout: RATE_LIMIT_QUERY_TIMEOUT_MS
     });
-    await ensureRateLimitTable(dedicatedPool);
   });
   t.after(async () => {
     try { if (mainPool) await mainPool.end(); } catch {}
@@ -408,16 +423,7 @@ test("SEC-RL-01: two independent pools (simulating two Fly machines) share one a
     };
     // Match server startup: create the table on a separate connection before
     // exercising the dedicated pools' short runtime statement limits.
-    const setupPool = new pg.Pool({
-      connectionString: pgServer.connectionString,
-      connectionTimeoutMillis: 10_000,
-      statement_timeout: 10_000
-    });
-    try {
-      await ensureRateLimitTable(setupPool);
-    } finally {
-      await setupPool.end();
-    }
+    await initRateLimitTable(pgServer.connectionString);
     poolA = new pg.Pool({ ...poolOptions, min: 1 });
     poolB = new pg.Pool({ ...poolOptions, min: 1 });
   });
