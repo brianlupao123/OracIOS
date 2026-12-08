@@ -55,6 +55,15 @@ export function toPublicUser(user) {
   return Object.fromEntries(PUBLIC_USER_FIELDS.filter((key) => Object.hasOwn(user, key)).map((key) => [key, user[key]]));
 }
 
+// Payroll employee codes are not part of the general browser user shape.
+// This projection is only for Admin-only user-management routes, which are
+// guarded by the manageUsers permission.
+export function toAdminManagedUser(user) {
+  const result = toPublicUser(user);
+  if (user.role === "Technician") result.employee_code = user.employee_code ?? null;
+  return result;
+}
+
 export function resetPageUrl() {
   try {
     const origin = new URL(process.env.FRONTEND_BASE_URL);

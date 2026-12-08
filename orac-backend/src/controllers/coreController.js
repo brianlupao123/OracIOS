@@ -1,6 +1,6 @@
 import { exportInvoicesCsv } from "../exporter.js";
 import { formatBusinessDate, hashCsv } from "../businessTimezone.js";
-import { toPublicUser } from "../accountTokens.js";
+import { toAdminManagedUser, toPublicUser } from "../accountTokens.js";
 import { revokeSessions } from "../middleware/auth.js";
 import { hasPermission, requirePermission, permissions } from "../permissions.js";
 import { roles } from "../permissions.js";
@@ -160,7 +160,7 @@ const hierarchyEnrichers = {
 function collectionResponseData(collectionName, data, db, actor) {
   let result = data;
   if (collectionName === "audit_logs") result = redactSensitiveFields(result, auditOnlyRedactedKeys);
-  else if (collectionName === "users") result = result.map(toPublicUser);
+  else if (collectionName === "users") result = result.map(toAdminManagedUser);
   else if (collectionName === "stock_movements") {
     result = result.map((movement) => decorateMovementForDisplay(db, movement));
   } else {

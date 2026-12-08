@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { issueResetToken, verifyResetToken, clearResetToken, hashToken, toPublicUser, RESET_TOKEN_TTL_MS } from "../src/accountTokens.js";
+import { issueResetToken, verifyResetToken, clearResetToken, hashToken, toAdminManagedUser, toPublicUser, RESET_TOKEN_TTL_MS } from "../src/accountTokens.js";
 import { verifySetupToken } from "../src/setupTokens.js";
 
 test("issued token is stored only as a sha256 digest; raw token verifies", () => {
@@ -44,9 +44,14 @@ test("a stored password-reset hash cannot be replayed as a setup or reset token"
   assert.equal(verifySetupToken(user, user.reset_token, 2_000), false);
   assert.equal(verifyResetToken(user, user.reset_token, 2_000), false);
 });
-test("toPublicUser strips every secret and keeps the rest; does not mutate input", () => {
-  const u = { id: "1", email: "a@b.co", role: "Admin", password_hash: "h", password: "p", reset_token: "t", reset_token_expires_at: 1, totp: { secret: "encrypted-seed", recovery_hashes: ["hash"] }, future_auth_secret: "must-never-leak", client_id: "c" };
+test("toPublicUser strips secrets and payroll codes; Admin-managed projection exposes only Technician employee code", () => {
+  const u = { id: "1", email: "a@b.co", role: "Technician", employee_code: "FIXTURE-01", national_id: "PRIVATE-ID", password_hash: "h", password: "p", reset_token: "t", reset_token_expires_at: 1, totp: { secret: "encrypted-seed", recovery_hashes: ["hash"] }, future_auth_secret: "must-never-leak", client_id: "c" };
   const pub = toPublicUser(u);
   assert.deepEqual(Object.keys(pub).sort(), ["client_id", "email", "id", "role"]);
+  assert.equal(pub.employee_code, undefined);
+  const adminView = toAdminManagedUser(u);
+  assert.equal(adminView.employee_code, "FIXTURE-01");
+  assert.equal(adminView.national_id, undefined);
+  assert.equal(adminView.password_hash, undefined);
   assert.equal(u.password_hash, "h");
 });

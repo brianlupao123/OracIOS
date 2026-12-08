@@ -3,7 +3,7 @@ import { requirePermission, roles } from "../permissions.js";
 import { createClientRecord, createCatalogItemRecord, MasterDataRuleError } from "../services/masterDataService.js";
 import { AssignCommercialOwnershipSchema } from "../schemas.js";
 import bcrypt from "bcrypt";
-import { toPublicUser } from "../accountTokens.js";
+import { toAdminManagedUser, toPublicUser } from "../accountTokens.js";
 import { revokeSessions } from "../middleware/auth.js";
 import {
   validateParentAssignment,
@@ -92,7 +92,7 @@ export const createUser = (req, res) => {
   req.db.users.push(user);
   req.store.audit(req.db, actor, "user", user.id, "ADMIN_USER_CREATED", null, safeUser(user));
   if (pay.fields.length) req.store.audit(req.db, actor, "user", user.id, "ADMIN_USER_PAYMENT_DETAILS_CHANGED", null, { fields_changed: pay.fields });
-  res.json({ success: true, data: safeUser(user) });
+  res.json({ success: true, data: toAdminManagedUser(user) });
 };
 
 export const updateUser = (req, res) => {
@@ -144,7 +144,7 @@ export const updateUser = (req, res) => {
   }
   req.store.audit(req.db, actor, "user", target.id, "ADMIN_USER_UPDATED", before, safeUser(target));
   if (pay.fields.length) req.store.audit(req.db, actor, "user", target.id, "ADMIN_USER_PAYMENT_DETAILS_CHANGED", null, { fields_changed: pay.fields });
-  res.json({ success: true, data: safeUser(target) });
+  res.json({ success: true, data: toAdminManagedUser(target) });
 };
 
 // ── Clients (top of the master-data hierarchy; no parent of their own) ──

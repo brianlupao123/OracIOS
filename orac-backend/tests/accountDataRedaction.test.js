@@ -35,15 +35,18 @@ test("Admin create and update responses and audit payloads omit credential field
   const createResponse = response();
   createUser(createRequest, createResponse);
   assert.equal(createResponse.body.data.password_hash, undefined);
+  assert.equal(createResponse.body.data.employee_code, null);
   assert.equal(backingStore.after.password_hash, undefined);
   assert.equal(backingStore.after.bank_account, undefined);
 
-  const updateRequest = { user: { id: "admin-1" }, db, store: backingStore, params: { id: "user-2" }, body: { password: "another-long-password" } };
+  const updateRequest = { user: { id: "admin-1" }, db, store: backingStore, params: { id: "user-2" }, body: { password: "another-long-password", employee_code: "ORAC-PILOT-TECH-01" } };
   const updateResponse = response();
   updateUser(updateRequest, updateResponse);
   assert.equal(updateResponse.body.data.password_hash, undefined);
+  assert.equal(updateResponse.body.data.employee_code, "ORAC-PILOT-TECH-01");
   assert.equal(backingStore.before.password_hash, undefined);
   assert.equal(backingStore.after.password_hash, undefined);
+  assert.equal(backingStore.after.employee_code, undefined, "audit snapshots must not expose payroll employee codes");
   assert.equal(backingStore.after.bank_account, undefined);
 });
 
@@ -51,8 +54,11 @@ test("users and audit-log collection responses redact nested credential fields",
   const db = database();
   const request = { user: { id: "admin-1" }, db };
   const usersResponse = response();
+  db.users.push({ id: "tech-1", role: "Technician", is_active: true, employee_code: "ORAC-PILOT-TECH-01", password_hash: "worker-hash" });
   getCollection("users")(request, usersResponse);
   assert.equal(usersResponse.body.data[0].password_hash, undefined);
+  assert.equal(usersResponse.body.data[1].employee_code, "ORAC-PILOT-TECH-01");
+  assert.equal(usersResponse.body.data[0].employee_code, undefined, "non-Technician records must not expose payroll codes");
 
   const auditResponse = response();
   getCollection("audit_logs")(request, auditResponse);
