@@ -216,6 +216,7 @@ export default function RateBooksPanel({ user, clients = [] }) {
 
   return (
     <section
+      id="rate-books"
       aria-labelledby="rate-books-heading"
       data-evidence="wave3-rate-books-panel"
       className="rounded-xl border border-orac-border bg-orac-surface p-4 shadow-sm sm:p-5"

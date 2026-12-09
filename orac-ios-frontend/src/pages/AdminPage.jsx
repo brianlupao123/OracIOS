@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useState } from "react";
-import { useSearchParams } from "react-router-dom";
+import { useNavigate, useSearchParams } from "react-router-dom";
 import { collections, admin, totp } from "../api/client.js";
 import { totpEnrollmentUiEnabled } from "../totpFlags.js";
 import DataTable from "../components/DataTable.jsx";
@@ -24,10 +24,8 @@ import ConfirmDialog from "../components/ui/ConfirmDialog.jsx";
 import Field from "../components/ui/Field.jsx";
 import ErrorSummary from "../components/ui/ErrorSummary.jsx";
 import { CLIENT_FORM_FIELDS, fieldForServerMessage, validateClientFields, withoutProblems } from "../adminEntityFormModel.js";
-import TradesAndRatesModal from "../components/TradesAndRatesModal.jsx";
 import RecordOfWorkDossier from "../components/RecordOfWorkDossier.jsx";
 import AdminUserFormModal from "../components/AdminUserFormModal.jsx";
-import { getRatesForTrade } from "../tradeMaster.js";
 
 function SearchField({ label, value, onChange, placeholder }) {
   return (
@@ -48,6 +46,7 @@ function SearchField({ label, value, onChange, placeholder }) {
 }
 
 export default function AdminPage({ user }) {
+  const navigate = useNavigate();
   const [users, setUsers] = useState([]);
   const [clients, setClients] = useState([]);
   const [profile, setProfile] = useState(null);
@@ -77,7 +76,6 @@ export default function AdminPage({ user }) {
   const [userQuery, setUserQuery] = useState("");
   const [clientQuery, setClientQuery] = useState("");
   const [ticketModal, setTicketModal] = useState({ open: false, user: null, ticket: null, error: "", busy: false, verificationMethod: "in_person" });
-  const [tradesModalOpen, setTradesModalOpen] = useState(false);
   const [dossierModal, setDossierModal] = useState({ open: false, client: null, site: null });
   const [confirmAction, setConfirmAction] = useState(null);
   const [confirmBusy, setConfirmBusy] = useState(false);
@@ -262,8 +260,8 @@ export default function AdminPage({ user }) {
                 </div>
               </div>
               <div className="flex flex-wrap items-center gap-2">
-                <Button onClick={() => setTradesModalOpen(true)} variant="secondary">
-                  Manage Trades &amp; Rates
+                <Button onClick={() => navigate("/finance#rate-books")} variant="secondary">
+                  Saved Rate Books
                 </Button>
                 <Button onClick={() => setUserModal({ open: true, data: null })} variant="primary">
                   + Add new user
@@ -759,7 +757,6 @@ export default function AdminPage({ user }) {
       </Modal>
       )}
 
-      <TradesAndRatesModal isOpen={tradesModalOpen} onClose={() => setTradesModalOpen(false)} users={users} />
       <RecordOfWorkDossier
         isOpen={dossierModal.open}
         user={user}

@@ -27,9 +27,13 @@ export function validateUserForm({ name, email, password, role, client_id }, { i
   return errors;
 }
 
-export function buildUserPayload(entries, { role, clientId, isEdit = false }) {
+export function buildUserPayload(entries, { role, clientId, isEdit = false, loadedFields = [] }) {
   const fields = { ...entries, role, client_id: isClientViewer(role) ? clientId || "" : "" };
-  return buildAdminUserPayload(Object.entries(fields), { editing: isEdit });
+  const preserveEmpty = isEdit
+    ? ["national_id", "employee_code", "ecocash_number", "payment_method", "bank_name", "bank_account", "bank_branch"]
+      .filter((field) => !loadedFields.includes(field))
+    : [];
+  return buildAdminUserPayload(Object.entries(fields), { editing: isEdit, preserveEmpty });
 }
 
 // B5c: point a server refusal at its field. Today only the duplicate-email rule (HTTP 409, e881a05).

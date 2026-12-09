@@ -28,16 +28,38 @@ test("payload: client link only for Client Viewer; technician-only keys are not 
   assert.equal(cv.client_id, "c1"); assert.equal(cv.is_active, false);
 });
 
-test("Technician create leaves blank payment fields out and edit preserves a requested clear", () => {
-  const fields = { national_id: " ", employee_code: " X1 ", bank_account: "", hourly_rate: "4.5", ot_15_rate: "", ot_20_rate: "0" };
+test("Technician create leaves blank payment fields out and never sends per-user rates or roster site", () => {
+  const fields = { national_id: " ", employee_code: " X1 ", bank_account: "", hourly_rate: "4.5", ot_15_rate: "", ot_20_rate: "0", assigned_site: "Mine A" };
   const creation = buildUserPayload(fields, { role: "Technician" });
   assert.equal(creation.national_id, null);
   assert.equal(creation.employee_code, "X1");
-  assert.equal(creation.hourly_rate, 4.5);
-  assert.equal(creation.ot_20_rate, 0);
+  assert.ok(!("hourly_rate" in creation));
+  assert.ok(!("ot_20_rate" in creation));
+  assert.ok(!("assigned_site" in creation));
   assert.ok(!("bank_account" in creation));
   assert.ok(!("ot_15_rate" in creation));
-  assert.equal(buildUserPayload(fields, { role: "Technician", isEdit: true }).bank_account, null);
+});
+
+test("edit preserves hidden National ID and encrypted settlement values when their controls are blank", () => {
+  const edit = buildUserPayload({ national_id: "", employee_code: "", ecocash_number: "", payment_method: "", bank_name: "", bank_account: "", bank_branch: "" }, {
+    role: "Technician", isEdit: true, loadedFields: ["role", "trade", "employee_code"]
+  });
+  assert.ok(!("national_id" in edit));
+  assert.ok(!("ecocash_number" in edit));
+  assert.ok(!("payment_method" in edit));
+  assert.ok(!("bank_name" in edit));
+  assert.ok(!("bank_account" in edit));
+  assert.ok(!("bank_branch" in edit));
+  assert.equal(edit.employee_code, null, "the Admin projection loads this field, so blank remains an explicit clear");
+});
+
+test("legacy phone field maps to the encrypted EcoCash API field; explicit clears remain null", () => {
+  const legacy = buildUserPayload({ phone_number: " +263 77 123 ", bank_account: "", clear_payment_details: "" }, { role: "Technician", isEdit: true, loadedFields: [] });
+  assert.equal(legacy.ecocash_number, "+263 77 123");
+  assert.ok(!("phone_number" in legacy));
+  const cleared = buildUserPayload({ clear_payment_details: "true", clear_national_id: "true" }, { role: "Technician", isEdit: true, loadedFields: [] });
+  assert.equal(cleared.national_id, null);
+  for (const key of ["ecocash_number", "payment_method", "bank_name", "bank_account", "bank_branch"]) assert.equal(cleared[key], null);
 });
 
 test("the verified pilot role list includes all four specialist roles", () => {

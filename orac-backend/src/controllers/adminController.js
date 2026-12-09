@@ -53,6 +53,16 @@ function preparePaymentDetails(target, body, finalRole) {
   return { envelope: encryptPaymentDetails(merged), fields };
 }
 
+// Older Admin portal bundles sent the encrypted EcoCash contact under `phone_number`.
+// Normalize that alias at the API boundary; an empty legacy control is not an explicit clear.
+function normalizeAdminPaymentInput(body) {
+  const { phone_number, ...rest } = body || {};
+  if (rest.ecocash_number === undefined && typeof phone_number === "string" && phone_number.trim()) {
+    rest.ecocash_number = phone_number.trim();
+  }
+  return rest;
+}
+
 // ── Users (Admin-only: role changes are gated entirely by manageUsers) ──
 const normalizedEmail = (email) => String(email || "").trim().toLowerCase();
 
@@ -72,7 +82,7 @@ export const createUser = (req, res) => {
   if (userEmailConflict(req.db, body.email)) return rejectDuplicateEmail(res);
   const linkProblem = clientLinkProblem(req.db, body.role, body.client_id || null);
   if (linkProblem) return res.status(400).json({ success: false, message: linkProblem });
-  const pay = preparePaymentDetails(null, body, body.role);
+  const pay = preparePaymentDetails(null, normalizeAdminPaymentInput(body), body.role);
   if (pay.error) return res.status(pay.status || 400).json({ success: false, message: pay.error });
   const user = {
     id: req.store.id("u"),
@@ -122,7 +132,7 @@ export const updateUser = (req, res) => {
   }
   const linkProblem = clientLinkProblem(req.db, finalRole, finalClientId || null);
   if (linkProblem) return res.status(400).json({ success: false, message: linkProblem });
-  const pay = preparePaymentDetails(target, req.body, finalRole);
+  const pay = preparePaymentDetails(target, normalizeAdminPaymentInput(req.body), finalRole);
   if (pay.error) return res.status(pay.status || 400).json({ success: false, message: pay.error });
   const before = safeUser(target);
   const priorSecurityState = [target.email, target.role, target.is_active, target.client_id];

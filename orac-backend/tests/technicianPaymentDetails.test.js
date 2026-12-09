@@ -85,6 +85,19 @@ test("Admin saves payment details; they are encrypted on disk and never echoed b
   });
 });
 
+test("legacy Admin phone_number is normalized to encrypted EcoCash without persisting plaintext", async () => {
+  await withKey(async () => {
+    const w = world();
+    await withServer(buildApp(w.store), async (base) => {
+      const r = await json(await call(base, "Admin", "/admin/users/u_tech", { method: "PATCH", body: { phone_number: ECOCASH } }));
+      assert.equal(r.status, 200, JSON.stringify(r.body));
+      assert.equal(w.disk().includes(ECOCASH), false, "legacy phone value is never stored in plaintext");
+      const got = await json(await call(base, "Finance", "/technicians/u_tech/settlement-details/access", { method: "POST" }));
+      assert.equal(got.body.data.ecocash_number, ECOCASH);
+    });
+  });
+});
+
 test("only Admin can write payment details", async () => {
   await withKey(async () => {
     const w = world();

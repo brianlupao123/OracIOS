@@ -74,6 +74,8 @@ test("Admin user form captures national ID and employee code, blank as null", ()
   const admin = read("src/components/AdminUserFormModal.jsx");
   assert.match(admin, /name="national_id"/);
   assert.match(admin, /name="employee_code"/);
+  assert.match(admin, /name="ecocash_number"/);
+  assert.doesNotMatch(admin, /name="assigned_site"|name="hourly_rate"|name="ot_15_rate"|name="ot_20_rate"/);
   assert.match(read("src/lib/adminUserForm.js"), /"national_id",\s*"employee_code"/);
 
   const blankTech = buildUserPayload({ name: "Tech A", email: "tech@orac.invalid", national_id: "   ", employee_code: "" }, { role: "Technician" });
@@ -87,4 +89,15 @@ test("Admin user form captures national ID and employee code, blank as null", ()
   const nonTech = buildUserPayload({ name: "Sales A", email: "sales@orac.invalid", national_id: "63-123456A", employee_code: "EMP-009" }, { role: "Sales" });
   assert.equal("national_id" in nonTech, false);
   assert.equal("employee_code" in nonTech, false);
+});
+
+test("Admin form keeps blank hidden payroll/contact data unchanged and maps legacy phone field", () => {
+  const body = buildUserPayload({ national_id: "", employee_code: "EMP-01", phone_number: "077 000 0000", bank_account: "" }, {
+    role: "Technician", isEdit: true, loadedFields: ["employee_code", "trade"]
+  });
+  assert.equal(body.employee_code, "EMP-01");
+  assert.ok(!("national_id" in body));
+  assert.equal(body.ecocash_number, "077 000 0000");
+  assert.ok(!("phone_number" in body));
+  assert.ok(!("bank_account" in body));
 });

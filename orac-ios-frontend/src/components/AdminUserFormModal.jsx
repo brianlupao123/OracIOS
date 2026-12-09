@@ -10,7 +10,6 @@ import Select from "./ui/Select.jsx";
 import { ErrorBanner } from "./PageStates.jsx";
 import { TECHNICIAN_TRADES } from "../constants/trades.js";
 import { ZIM_BANKS } from "../constants/banks.js";
-import { getRatesForTrade } from "../tradeMaster.js";
 import { USER_FIELD_IDS, USER_ROLE_OPTIONS, buildUserPayload, isClientViewer, isTechnician, serverProblemField, validateUserForm } from "../adminUserFormModel.js";
 
 // Create / edit a user account, grouped into Account, Role and access, Technician details, Payment and pay rates, Status.
@@ -38,15 +37,6 @@ export default function AdminUserFormModal({ isOpen, data, clients, onClose, onS
   // Changing the role clears what only belongs to another role (client link here; technician sections unmount).
   const changeRole = (event) => { setRole(event.target.value); if (!isClientViewer(event.target.value)) setClientId(""); };
 
-  function applyTradeRates(event) {
-    const rates = getRatesForTrade(event.target.value);
-    const form = event.target.closest("form");
-    if (!form) return;
-    for (const [name, value] of [["hourly_rate", rates.hourly_rate], ["ot_15_rate", rates.ot_15_rate], ["ot_20_rate", rates.ot_20_rate]]) {
-      const el = form.querySelector(`[name="${name}"]`); if (el) el.value = value;
-    }
-  }
-
   async function submit(event) {
     event.preventDefault();
     const entries = Object.fromEntries(new FormData(event.target).entries());
@@ -55,7 +45,7 @@ export default function AdminUserFormModal({ isOpen, data, clients, onClose, onS
     if (problems.length) return;
     setBusy(true);
     try {
-      const payload = buildUserPayload(entries, { role, clientId, isEdit });
+      const payload = buildUserPayload(entries, { role, clientId, isEdit, loadedFields: Object.keys(data || {}) });
       if (isEdit) await admin.updateUser(data.id, payload); else await admin.createUser(payload);
       onSaved?.();
     } catch (e) {
@@ -110,34 +100,33 @@ export default function AdminUserFormModal({ isOpen, data, clients, onClose, onS
         {tech && (
           <fieldset className={group}>
             <legend className={legend}>Technician details</legend>
-            <Field id="user-trade" label="Trade / specialty" hint="Selecting a trade fills the baseline pay rates from the Trades and Rates catalogue">
-              <Select id="user-trade" name="trade" defaultValue={data?.trade || ""} onChange={applyTradeRates}>
+            <Field id="user-trade" label="Trade / specialty" hint="Pay rates are controlled by the Finance rate-book workflow; trade selection here does not change payroll rates.">
+              <Select id="user-trade" name="trade" defaultValue={data?.trade || ""}>
                 <option value="">Not assigned</option>
                 {TECHNICIAN_TRADES.map((trade) => <option key={trade} value={trade}>{trade}</option>)}
               </Select>
             </Field>
             <div className="grid gap-3 sm:grid-cols-2">
-              <Field id="user-national-id" label="National ID number" hint="Kept for payroll records only"><Input id="user-national-id" name="national_id" maxLength={32} autoComplete="off" defaultValue={data?.national_id || ""} /></Field>
+              <Field id="user-national-id" label="National ID number" hint="Kept for payroll records only. Existing ID is not loaded into this form; leave blank to keep it unchanged."><Input id="user-national-id" name="national_id" maxLength={32} autoComplete="off" defaultValue={data?.national_id || ""} /></Field>
               <Field id="user-employee-code" label="Pastel supplier / employee code" hint="Matches the Sage Pastel code used for finance reconciliation"><Input id="user-employee-code" name="employee_code" maxLength={32} autoComplete="off" defaultValue={data?.employee_code || ""} /></Field>
             </div>
+            {isEdit && <label className="flex items-start gap-2 text-ux-caption text-orac-danger-text"><Input type="checkbox" name="clear_national_id" value="true" className="!w-auto mt-0.5" /><span>Clear the saved National ID from this Technician profile</span></label>}
           </fieldset>
         )}
 
         {tech && (
           <fieldset className={group}>
-            <legend className={legend}>Payment and pay rates <Badge tone="info">Technicians</Badge></legend>
+            <legend className={legend}>Payment details <Badge tone="info">Technicians</Badge></legend>
+            <p className="text-ux-caption text-orac-text-muted">Bank and EcoCash details are encrypted and omitted from the ordinary user list. On edit, blank means keep the existing value. Enter a replacement to update it.</p>
             <div className="grid gap-3 sm:grid-cols-2">
-              <Field id="user-phone" label="EcoCash / phone number" hint="Digits, spaces and + only"><Input id="user-phone" name="phone_number" maxLength={32} inputMode="tel" autoComplete="off" defaultValue={data?.phone_number || data?.ecocash_number || ""} /></Field>
+              <Field id="user-payment-method" label="Payment method"><Select id="user-payment-method" name="payment_method" defaultValue={data?.payment_method || ""}><option value="">Leave unchanged / not set</option><option value="ecocash">EcoCash</option><option value="bank">Bank</option></Select></Field>
+              <Field id="user-phone" label="EcoCash / phone number" hint="Digits, spaces and + only"><Input id="user-phone" name="ecocash_number" maxLength={20} inputMode="tel" autoComplete="off" defaultValue={data?.ecocash_number || ""} /></Field>
               <Field id="user-bank" label="Bank name (if not EcoCash)"><Select id="user-bank" name="bank_name" defaultValue={data?.bank_name || ""}><option value="">None / EcoCash preferred</option>{ZIM_BANKS.map((b) => <option key={b} value={b}>{b}</option>)}</Select></Field>
               <Field id="user-bank-account" label="Bank account number" hint="Letters, digits, spaces and dashes"><Input id="user-bank-account" name="bank_account" maxLength={32} autoComplete="off" defaultValue={data?.bank_account || ""} /></Field>
               <Field id="user-bank-branch" label="Bank branch code"><Input id="user-bank-branch" name="bank_branch" maxLength={16} autoComplete="off" defaultValue={data?.bank_branch || ""} /></Field>
-              <Field id="user-site" label="Assigned site / project"><Input id="user-site" name="assigned_site" defaultValue={data?.assigned_site || ""} /></Field>
             </div>
-            <div className="grid gap-3 sm:grid-cols-3">
-              <Field id="user-rate-normal" label="Normal ($/hr)"><Input id="user-rate-normal" name="hourly_rate" type="number" step="0.01" defaultValue={data?.hourly_rate ?? ""} /></Field>
-              <Field id="user-rate-ot15" label="OT 1.5 ($/hr)"><Input id="user-rate-ot15" name="ot_15_rate" type="number" step="0.01" defaultValue={data?.ot_15_rate ?? ""} /></Field>
-              <Field id="user-rate-ot20" label="OT 2.0 ($/hr)"><Input id="user-rate-ot20" name="ot_20_rate" type="number" step="0.01" defaultValue={data?.ot_20_rate ?? ""} /></Field>
-            </div>
+            {isEdit && <label className="flex items-start gap-2 text-ux-caption text-orac-danger-text"><Input type="checkbox" name="clear_payment_details" value="true" className="!w-auto mt-0.5" /><span>Clear all saved bank and EcoCash details for this Technician</span></label>}
+            <p className="text-ux-caption text-orac-text-muted">Assign work sites through the Operations dispatch roster. Set approved wage rates through the governed Finance rate books; this account form does not create or change payroll rates.</p>
           </fieldset>
         )}
 

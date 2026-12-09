@@ -1,13 +1,11 @@
 import React, { useState } from "react";
 import { useNavigate } from "react-router-dom";
 import RecordOfWorkDossier from "./RecordOfWorkDossier.jsx";
-import TradesAndRatesModal from "./TradesAndRatesModal.jsx";
 import { canAccessRoute } from "../accessPolicy.js";
 
 export default function QuickActionsBar({ user }) {
   const navigate = useNavigate();
   const [dossierOpen, setDossierOpen] = useState(false);
-  const [tradesModalOpen, setTradesModalOpen] = useState(false);
 
   const role = user?.role || "Technician";
 
@@ -44,16 +42,16 @@ export default function QuickActionsBar({ user }) {
           },
           {
             id: "trades_and_rates",
-            title: "Trades & Rates",
-            subtitle: "Master wage rates & skills",
+            title: "Saved Rate Books",
+            subtitle: "Versioned company wage schedules",
             tone: "success",
-            path: null,
+            path: "/finance",
             icon: (
               <svg className="h-5 w-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth="2">
                 <path strokeLinecap="round" strokeLinejoin="round" d="M12 8c-1.657 0-3 .895-3 2s1.343 2 3 2 3 .895 3 2-1.343 2-3 2m0-8c1.11 0 2.08.402 2.599 1M12 8V7m0 1v8m0 0v1m0-1c-1.11 0-2.08-.402-2.599-1M21 12a9 9 0 11-18 0 9 9 0 0118 0z" />
               </svg>
             ),
-            onClick: () => setTradesModalOpen(true)
+            onClick: () => navigate("/finance#rate-books")
           },
           {
             id: "bulk_import",
@@ -123,19 +121,6 @@ export default function QuickActionsBar({ user }) {
               </svg>
             ),
             onClick: () => navigate("/quotations")
-          },
-          {
-            id: "trades_and_rates",
-            title: "Trades & Rates",
-            subtitle: "Master wage rates & skills",
-            tone: "accent",
-            path: null,
-            icon: (
-              <svg className="h-5 w-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth="2">
-                <path strokeLinecap="round" strokeLinejoin="round" d="M12 8c-1.657 0-3 .895-3 2s1.343 2 3 2 3 .895 3 2-1.343 2-3 2m0-8c1.11 0 2.08.402 2.599 1M12 8V7m0 1v8m0 0v1m0-1c-1.11 0-2.08-.402-2.599-1M21 12a9 9 0 11-18 0 9 9 0 0118 0z" />
-              </svg>
-            ),
-            onClick: () => setTradesModalOpen(true)
           },
           {
             id: "admin_overview",
@@ -685,16 +670,16 @@ export default function QuickActionsBar({ user }) {
           },
           {
             id: "trades_and_rates",
-            title: "Trades & Rates",
-            subtitle: "Master wage rates & skills",
+            title: "Saved Rate Books",
+            subtitle: "Versioned company wage schedules",
             tone: "warning",
-            path: null,
+            path: "/finance",
             icon: (
               <svg className="h-5 w-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth="2">
                 <path strokeLinecap="round" strokeLinejoin="round" d="M12 8c-1.657 0-3 .895-3 2s1.343 2 3 2 3 .895 3 2-1.343 2-3 2m0-8c1.11 0 2.08.402 2.599 1M12 8V7m0 1v8m0 0v1m0-1c-1.11 0-2.08-.402-2.599-1M21 12a9 9 0 11-18 0 9 9 0 0118 0z" />
               </svg>
             ),
-            onClick: () => setTradesModalOpen(true)
+            onClick: () => navigate("/finance#rate-books")
           },
           {
             id: "record_of_work",
@@ -831,9 +816,6 @@ export default function QuickActionsBar({ user }) {
         <RecordOfWorkDossier isOpen={dossierOpen} user={user} onClose={() => setDossierOpen(false)} />
       )}
 
-      {tradesModalOpen && (
-        <TradesAndRatesModal isOpen={tradesModalOpen} onClose={() => setTradesModalOpen(false)} />
-      )}
     </>
   );
 }
