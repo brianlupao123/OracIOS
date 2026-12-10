@@ -48,7 +48,13 @@ export function isRealCalendarDate(value) {
   return !Number.isNaN(parsed.getTime()) && parsed.toISOString().slice(0, 10) === value;
 }
 
-export const EMPTY_SERVICE_REQUEST_FORM = Object.freeze({ title: "", service_need: "", urgency: "standard", requested_date: "" });
+export const EMPTY_SERVICE_REQUEST_FORM = Object.freeze({
+  title: "", service_need: "", urgency: "standard", requested_date: "", mine_site_id: "", equipment_tag_id: ""
+});
+
+export function selectServiceRequestSite(form, siteId) {
+  return { ...form, mine_site_id: siteId, equipment_tag_id: "" };
+}
 
 // Returns a message for the first problem, or "" when the form can be sent.
 export function validateServiceRequestForm(form) {

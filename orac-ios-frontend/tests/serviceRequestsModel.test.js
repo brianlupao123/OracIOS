@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {
   SERVICE_REQUEST_STATUSES, buildServiceRequestPayload, canConvertToLead, clientStatusLabel,
-  isRealCalendarDate, statusLabel, triageActionsFor, urgencyLabel, validateServiceRequestForm
+  isRealCalendarDate, selectServiceRequestSite, statusLabel, triageActionsFor, urgencyLabel, validateServiceRequestForm
 } from "../src/serviceRequestModel.js";
 
 const FORGED = {
@@ -26,6 +26,16 @@ test("the payload builder copies only whitelisted fields and never identity, ten
 test("optional fields are omitted when empty and urgency falls back to standard", () => {
   assert.deepEqual(buildServiceRequestPayload({ title: "T", service_need: "N", urgency: "bogus", requested_date: "", mine_site_id: "  " }), { title: "T", service_need: "N", urgency: "standard" });
   assert.deepEqual(buildServiceRequestPayload(), { title: "", service_need: "", urgency: "standard" });
+});
+
+test("changing or clearing the site drops the previous equipment selection", () => {
+  const form = { title: "Inspection", service_need: "Check bearings", mine_site_id: "site-a", equipment_tag_id: "equipment-a" };
+  assert.deepEqual(buildServiceRequestPayload(selectServiceRequestSite(form, "site-b")), {
+    title: "Inspection", service_need: "Check bearings", urgency: "standard", mine_site_id: "site-b"
+  });
+  assert.deepEqual(buildServiceRequestPayload(selectServiceRequestSite(form, "")), {
+    title: "Inspection", service_need: "Check bearings", urgency: "standard"
+  });
 });
 
 test("form validation is a convenience check with clear messages", () => {

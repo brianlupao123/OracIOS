@@ -126,7 +126,7 @@ export default function App() {
           </Suspense>
         } />
         <Route path="/portal" element={<GuardedRoute user={user} path="/portal"><ClientPortalPage /></GuardedRoute>} />
-        <Route path="/service-requests" element={<GuardedRoute user={user} path="/service-requests"><ServiceRequestTriagePage /></GuardedRoute>} />
+        <Route path="/service-requests" element={<GuardedRoute user={user} path="/service-requests"><ServiceRequestTriagePage canDraftQuote={user.role === "Sales"} /></GuardedRoute>} />
         <Route path="/quotations" element={<GuardedRoute user={user} path="/quotations"><QuotationsPage user={user} /></GuardedRoute>} />
         <Route path="/finance" element={<GuardedRoute user={user} path="/finance"><FinanceCommercialPage user={user} /></GuardedRoute>} />
         <Route path="/internal-requests" element={<GuardedRoute user={user} path="/internal-requests"><InternalRequestsPage user={user} /></GuardedRoute>} />

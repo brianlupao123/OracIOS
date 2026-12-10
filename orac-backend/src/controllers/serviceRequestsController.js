@@ -9,6 +9,7 @@ import {
   findTriageDecision,
   isRealCalendarDate,
   resolveOwnedReferences,
+  serviceRequestLocations,
   toClientView,
   toTriageView
 } from "../serviceRequestRules.js";
@@ -25,6 +26,17 @@ const fail = (res, status, message) => res.status(status).json({ success: false,
 const deny = (res, actor, what) => fail(res, 403, `Role ${actor?.role || "Unknown"} cannot ${what}.`);
 const requests = (db) => (Array.isArray(db.service_requests) ? db.service_requests : (db.service_requests = []));
 const optionalText = (value) => (value === undefined || value === null ? "" : value);
+
+export const listServiceRequestLocations = (req, res) => {
+  const actor = actorFor(req);
+  if (!hasPermission(actor, "createServiceRequest")) return deny(res, actor, "view service request locations");
+  if (!isClientViewer(actor) || !actor.client_id) return fail(res, 403, "Your account is not linked to a client.");
+
+  const client = (req.db.clients || []).find((item) => item.id === actor.client_id);
+  if (!client || client.is_active === false) return fail(res, 403, "Your client account is not active.");
+
+  return res.json({ success: true, data: serviceRequestLocations(req.db, actor.client_id) });
+};
 
 export const createServiceRequest = (req, res) => {
   const actor = actorFor(req);

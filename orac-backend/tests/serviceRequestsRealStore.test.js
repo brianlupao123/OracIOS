@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { createStore } from "../src/store.js";
 import {
-  createServiceRequest, listOwnServiceRequests, listServiceRequestTriageQueue,
+  createServiceRequest, listOwnServiceRequests, listServiceRequestLocations, listServiceRequestTriageQueue,
   triageServiceRequest, convertServiceRequestToLead
 } from "../src/controllers/serviceRequestsController.js";
 
@@ -37,6 +37,11 @@ test("full workflow on the seeded ORAC data writes the central audit trail and t
     const section = db.plant_sections.find((item) => item.plant_id === plant.id);
     const tag = db.equipment_tags.find((item) => item.plant_section_id === section.id);
     const otherSite = db.mine_sites.find((item) => item.client_id !== client.client_id);
+    const options = call(listServiceRequestLocations, db, store, client.id).body.data;
+    const selectedSite = options.find((item) => item.id === site.id);
+    const selectedEquipment = selectedSite.equipment.find((item) => item.id === tag.id);
+    assert.ok(selectedEquipment, "the client can select the seeded equipment");
+    assert.equal(options.some((item) => item.id === otherSite.id), false);
 
     const before = {
       notifications: db.notifications.length, quotes: db.quotes.length, purchase_orders: db.purchase_orders.length,
@@ -47,14 +52,20 @@ test("full workflow on the seeded ORAC data writes the central audit trail and t
     assert.equal(crossClient.statusCode, 400);
 
     const created = call(createServiceRequest, db, store, client.id, {
-      body: { title: "Seeded request", service_need: "Inspect seeded equipment.", urgency: "urgent_downtime", mine_site_id: site.id, equipment_tag_id: tag.id, requested_date: "2026-10-05" }
+      body: { title: "Seeded request", service_need: "Inspect seeded equipment.", urgency: "urgent_downtime", mine_site_id: selectedSite.id, equipment_tag_id: selectedEquipment.id, requested_date: "2026-10-05" }
     });
     assert.equal(created.statusCode, 201);
     const id = created.body.data.id;
     assert.match(id, /^sr_/);
 
-    assert.equal(call(listOwnServiceRequests, db, store, client.id).body.data.length, 1);
-    assert.equal(call(listServiceRequestTriageQueue, db, store, sales.id, { query: { status: "Submitted" } }).body.data.length, 1);
+    const clientRequests = call(listOwnServiceRequests, db, store, client.id).body.data;
+    const salesRequests = call(listServiceRequestTriageQueue, db, store, sales.id, { query: { status: "Submitted" } }).body.data;
+    for (const list of [clientRequests, salesRequests]) {
+      assert.equal(list.length, 1);
+      assert.equal(list[0].id, id);
+      assert.equal(list[0].mine_site_id, selectedSite.id);
+      assert.equal(list[0].equipment_tag_id, selectedEquipment.id);
+    }
     assert.equal(call(triageServiceRequest, db, store, sales.id, { params: { id }, body: { decision: "acknowledge" } }).statusCode, 200);
     assert.equal(call(triageServiceRequest, db, store, operations.id, { params: { id }, body: { decision: "accept" } }).statusCode, 200);
     const converted = call(convertServiceRequestToLead, db, store, sales.id, { params: { id } });
@@ -63,6 +74,8 @@ test("full workflow on the seeded ORAC data writes the central audit trail and t
 
     assert.equal(db.leads.length, before.leads + 1);
     assert.equal(db.leads.at(-1).service_request_id, id);
+    assert.equal(db.leads.at(-1).mine_site_id, selectedSite.id);
+    assert.equal(db.leads.at(-1).equipment_tag_id, selectedEquipment.id);
     assert.deepEqual(db.audit_logs.slice(before.audits).map((entry) => entry.action), [
       "SERVICE_REQUEST_CREATED", "SERVICE_REQUEST_ACKNOWLEDGED", "SERVICE_REQUEST_ACCEPTED",
       "SERVICE_REQUEST_CONVERTED_TO_LEAD", "LEAD_CREATED_FROM_SERVICE_REQUEST"

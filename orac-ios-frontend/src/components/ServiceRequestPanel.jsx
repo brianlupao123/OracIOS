@@ -3,9 +3,12 @@ import { serviceRequests } from "../api/client.js";
 import DataTable from "./DataTable.jsx";
 import { ICONS } from "./icons.jsx";
 import { ErrorBanner, PageEmptyState } from "./PageStates.jsx";
+import Button from "./ui/Button.jsx";
+import Field from "./ui/Field.jsx";
+import Select from "./ui/Select.jsx";
 import {
   EMPTY_SERVICE_REQUEST_FORM, SERVICE_REQUEST_LIMITS, SERVICE_REQUEST_URGENCY_OPTIONS,
-  buildServiceRequestPayload, clientStatusLabel, statusTone, urgencyLabel, validateServiceRequestForm
+  buildServiceRequestPayload, clientStatusLabel, selectServiceRequestSite, statusTone, urgencyLabel, validateServiceRequestForm
 } from "../serviceRequestModel.js";
 
 // Client Viewer request form + the caller's own requests. The server derives the
@@ -18,6 +21,8 @@ export default function ServiceRequestPanel() {
   const [submitting, setSubmitting] = useState(false);
   const [formError, setFormError] = useState("");
   const [notice, setNotice] = useState("");
+  const [locations, setLocations] = useState(null);
+  const [locationsError, setLocationsError] = useState("");
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -33,7 +38,22 @@ export default function ServiceRequestPanel() {
 
   useEffect(() => { load(); }, [load]);
 
+  async function loadLocations() {
+    setLocationsError("");
+    try {
+      const result = await serviceRequests.locations();
+      if (!Array.isArray(result)) throw new Error("The location list is incomplete.");
+      setLocations(result);
+    } catch {
+      setLocationsError("Saved sites and equipment could not be loaded.");
+    }
+  }
+
+  useEffect(() => { loadLocations(); }, []);
+
   const update = (key) => (event) => setForm((current) => ({ ...current, [key]: event.target.value }));
+  const selectedSite = locations?.find((site) => site.id === form.mine_site_id);
+  const equipment = selectedSite?.equipment || [];
 
   async function submit(event) {
     event.preventDefault();
@@ -70,6 +90,36 @@ export default function ServiceRequestPanel() {
             <label htmlFor="sr-need" className={labelClass}>What do you need?</label>
             <textarea id="sr-need" rows={4} value={form.service_need} onChange={update("service_need")} maxLength={SERVICE_REQUEST_LIMITS.serviceNeed} placeholder="Describe the work, the equipment and any site constraints." className={fieldClass} required />
           </div>
+          {locationsError ? (
+            <div className="space-y-2">
+              <p role="status" className="text-ux-secondary text-orac-text-muted">{locationsError} You can describe the site or equipment in your request.</p>
+              <Button type="button" variant="secondary" onClick={loadLocations}>Retry locations</Button>
+            </div>
+          ) : locations === null ? (
+            <p role="status" className="text-ux-secondary text-orac-text-muted">Loading saved sites and equipment…</p>
+          ) : locations.length === 0 ? (
+            <p className="text-ux-secondary text-orac-text-muted">No sites are linked to your account. If relevant, describe the site and equipment above.</p>
+          ) : (
+            <>
+              <Field id="sr-site" label="Site (optional)">
+                <Select id="sr-site" value={form.mine_site_id} disabled={submitting} onChange={(event) => {
+                  const siteId = event.target.value;
+                  setForm((current) => selectServiceRequestSite(current, siteId));
+                }}>
+                  <option value="">No site selected</option>
+                  {locations.map((site) => <option key={site.id} value={site.id}>{site.name}</option>)}
+                </Select>
+              </Field>
+              {selectedSite && (
+                <Field id="sr-equipment" label="Equipment (optional)">
+                  <Select id="sr-equipment" value={form.equipment_tag_id} onChange={update("equipment_tag_id")} disabled={submitting || equipment.length === 0}>
+                    <option value="">{equipment.length ? "No equipment selected" : "No equipment linked to this site"}</option>
+                    {equipment.map((tag) => <option key={tag.id} value={tag.id}>{tag.tag_code}</option>)}
+                  </Select>
+                </Field>
+              )}
+            </>
+          )}
           <div>
             <label htmlFor="sr-urgency" className={labelClass}>Urgency</label>
             <select id="sr-urgency" value={form.urgency} onChange={update("urgency")} className={fieldClass}>
@@ -108,7 +158,11 @@ export default function ServiceRequestPanel() {
             emptyText="No service requests yet."
             renderRow={(item) => (
               <tr key={item.id} className="transition-colors hover:bg-gray-50">
-                <td className="px-4 py-2.5 font-medium text-orac-slate">{item.title}</td>
+                <td className="px-4 py-2.5 font-medium text-orac-slate">
+                  {item.title}
+                  {item.mine_site_name && <span className="block text-ux-secondary font-normal text-orac-text-muted">Site: {item.mine_site_name}</span>}
+                  {item.equipment_tag_code && <span className="block text-ux-secondary font-normal text-orac-text-muted">Equipment: {item.equipment_tag_code}</span>}
+                </td>
                 <td className="px-4 py-2.5 text-gray-600">{urgencyLabel(item.urgency)}</td>
                 <td className="px-4 py-2.5 text-gray-500">{item.requested_date || "—"}</td>
                 <td className="px-4 py-2.5"><span className={`inline-flex rounded-full px-2.5 py-0.5 text-xs font-semibold ${statusTone(item.status)}`}>{clientStatusLabel(item.status)}</span></td>

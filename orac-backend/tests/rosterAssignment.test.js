@@ -55,6 +55,27 @@ test("Operations can roster a Technician to a dispatch before any worksheet exis
   assert.deepEqual(db.dispatch_cards[0].assigned_technician_ids, ["tech-1"]);
 });
 
+test("an active invoice blocks adding a Technician to the roster", () => {
+  const db = baseDb();
+  db.invoices = [{ id: "invoice-1", dispatch_card_id: "dispatch-1", status: "issued" }];
+  const res = response();
+  assignRosterTechnician(req(db, { technician_id: "tech-1" }, "ops-1"), res);
+
+  assert.equal(res.statusCode, 409);
+  assert.match(res.body.message, /already been invoiced/);
+  assert.deepEqual(db.dispatch_cards[0].assigned_technician_ids, []);
+});
+
+test("a voided invoice does not leave the dispatch roster frozen", () => {
+  const db = baseDb();
+  db.invoices = [{ id: "invoice-1", dispatch_card_id: "dispatch-1", status: "voided" }];
+  const res = response();
+  assignRosterTechnician(req(db, { technician_id: "tech-1" }, "ops-1"), res);
+
+  assert.equal(res.statusCode, 200);
+  assert.deepEqual(db.dispatch_cards[0].assigned_technician_ids, ["tech-1"]);
+});
+
 test("a Technician cannot roster themself or anyone else onto a dispatch", () => {
   const db = baseDb();
   assert.throws(() => assignRosterTechnician(req(db, { technician_id: "tech-1" }, "tech-1"), response()), { status: 403 });

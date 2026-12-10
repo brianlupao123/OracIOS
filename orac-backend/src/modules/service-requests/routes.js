@@ -8,7 +8,7 @@ import {
   CreateInternalWorkRequestSchema, TransitionInternalWorkRequestSchema
 } from "../../schemas.js";
 import {
-  createServiceRequest, listOwnServiceRequests, listServiceRequestTriageQueue,
+  createServiceRequest, listOwnServiceRequests, listServiceRequestLocations, listServiceRequestTriageQueue,
   triageServiceRequest, convertServiceRequestToLead
 } from "../../controllers/serviceRequestsController.js";
 import {
@@ -27,6 +27,7 @@ const serviceRequestsRouter = Router();
 // Client Service Requests
 serviceRequestsRouter.post("/service-requests", validate(CreateServiceRequestSchema), createServiceRequest);
 serviceRequestsRouter.get("/service-requests/mine", listOwnServiceRequests);
+serviceRequestsRouter.get("/service-requests/locations", listServiceRequestLocations);
 serviceRequestsRouter.get("/service-requests/triage", listServiceRequestTriageQueue);
 serviceRequestsRouter.post("/service-requests/:id/triage", validate(TriageServiceRequestSchema), triageServiceRequest);
 serviceRequestsRouter.post("/service-requests/:id/convert-lead", convertServiceRequestToLead);

@@ -273,6 +273,9 @@ export const assignRosterTechnician = (req, res) => {
   const job = req.db.dispatch_cards.find((item) => item.id === dispatchId);
   if (!job) return res.status(404).json({ success: false, message: "Dispatch card not found." });
   if (!requireAssignedDispatch(actor, job, req.db, res)) return;
+  if (dispatchHasActiveInvoice(req.db, job)) {
+    return res.status(409).json({ success: false, message: INVOICED_DISPATCH_MESSAGE });
+  }
 
   const technicianId = req.body.technician_id;
   const technician = req.db.users.find((user) => user.id === technicianId && user.role === roles.TECHNICIAN);

@@ -23,8 +23,17 @@ const { serviceRequests } = client;
 const reset = () => { calls.length = 0; nextResponse = { status: 200, body: { success: true, data: { ok: true } } }; };
 const FORGED = ["client_id", "created_by_user_id", "status", "triaged_by_user_id", "triaged_at", "converted_lead_id", "id", "history"];
 
-test("serviceRequests exposes exactly the five approved operations", () => {
-  assert.deepEqual(Object.keys(serviceRequests).sort(), ["convertToLead", "create", "mine", "triage", "triageDecision"]);
+test("serviceRequests exposes only the request workflow operations", () => {
+  assert.deepEqual(Object.keys(serviceRequests).sort(), ["convertToLead", "create", "locations", "mine", "triage", "triageDecision"]);
+});
+
+test("locations reads account-scoped choices without sending a client ID", async () => {
+  reset();
+  await serviceRequests.locations();
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].url, "http://api.test/service-requests/locations");
+  assert.equal(calls[0].method, "GET");
+  assert.equal(calls[0].body, undefined);
 });
 
 test("create posts only the whitelisted fields to /service-requests, even if extra fields are passed", async () => {

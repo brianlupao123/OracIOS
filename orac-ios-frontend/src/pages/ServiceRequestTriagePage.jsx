@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useState } from "react";
+import { Link } from "react-router-dom";
 import StatusBadge from "../components/StatusBadge.jsx";
 import { serviceRequests, assistant } from "../api/client.js";
 import PageHeaderBanner from "../components/PageHeaderBanner.jsx";
@@ -14,12 +15,22 @@ import {
 // Sales / Operations triage queue. Every list and every decision goes through the
 // server, which enforces the role, the allowed transitions and the one-time
 // conversion. The status filter is a server query, not browser-side filtering.
-export default function ServiceRequestTriagePage() {
+function DraftQuoteLink({ leadId }) {
+  return (
+    <Link to={"/quotations?lead=" + encodeURIComponent(leadId)}
+      className="inline-flex min-h-11 items-center rounded-md border border-orac-blue px-3 font-semibold text-orac-blue">
+      Draft linked quotation
+    </Link>
+  );
+}
+
+export default function ServiceRequestTriagePage({ canDraftQuote = false }) {
   const [filter, setFilter] = useState("Submitted");
   const [items, setItems] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
+  const [convertedLeadId, setConvertedLeadId] = useState("");
   const [busyId, setBusyId] = useState("");
   const [notes, setNotes] = useState({});
   const [confirmId, setConfirmId] = useState("");
@@ -44,6 +55,7 @@ export default function ServiceRequestTriagePage() {
     setBusyId(item.id);
     setError("");
     setNotice("");
+    setConvertedLeadId("");
     try {
       await serviceRequests.triageDecision(item.id, decision, notes[item.id]);
       setNotes((current) => ({ ...current, [item.id]: "" }));
@@ -60,8 +72,10 @@ export default function ServiceRequestTriagePage() {
     setBusyId(item.id);
     setError("");
     setNotice("");
+    setConvertedLeadId("");
     try {
-      await serviceRequests.convertToLead(item.id);
+      const result = await serviceRequests.convertToLead(item.id);
+      setConvertedLeadId(result?.lead?.id || "");
       setConfirmId("");
       setNotice(`"${item.title}" was converted to one lead. No quote, purchase order, dispatch, invoice, email or notification was created.`);
       await load();
@@ -90,6 +104,7 @@ export default function ServiceRequestTriagePage() {
   const URGENCY_ACCENT = { urgent_downtime: "border-l-4 border-l-red-400", planned_shutdown: "border-l-4 border-l-amber-300", standard: "border-l-4 border-l-transparent" };
   const urgencyAccent = (urgency) => URGENCY_ACCENT[urgency] || URGENCY_ACCENT.standard;
   const analysisVisible = recordAnalysisVisible();
+  const showDraftLink = canDraftQuote && analysisVisible;
 
   return (
     <div className="space-y-6">
@@ -106,6 +121,7 @@ export default function ServiceRequestTriagePage() {
 
       {error && <ErrorBanner message={error} />}
       {notice && <p role="status" className="rounded-lg border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-800">{notice}</p>}
+      {showDraftLink && convertedLeadId && <DraftQuoteLink leadId={convertedLeadId} />}
 
       {loading ? (
         <PageLoadingSkeleton label="Loading service requests" />
@@ -172,6 +188,9 @@ export default function ServiceRequestTriagePage() {
                       <button type="button" onClick={() => setConfirmId(item.id)} className={`${buttonClass} border-orac-blue text-orac-blue hover:bg-sky-50`}>Convert to lead</button>
                     )}
                   </div>
+                )}
+                {showDraftLink && item.status === "Converted_To_Lead" && item.converted_lead_id && item.converted_lead_id !== convertedLeadId && (
+                  <div className="mt-4"><DraftQuoteLink leadId={item.converted_lead_id} /></div>
                 )}
               </li>
             );

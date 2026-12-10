@@ -274,10 +274,50 @@ describe("ORAC Operational Parallel Pilot (PILOT-20261120) - Real PostgreSQL Sui
 
     const origAllowlist = process.env.CONTROLLED_RECIPIENT_ALLOWLIST;
     const origDryRun = process.env.COMMUNICATIONS_DRY_RUN;
+    const origRecordTrail = process.env.ORAC_RECORD_TRAIL_V1;
     process.env.CONTROLLED_RECIPIENT_ALLOWLIST = "lupaob1@gmail.com";
     process.env.COMMUNICATIONS_DRY_RUN = "true";
+    process.env.ORAC_RECORD_TRAIL_V1 = "enabled";
 
     try {
+      console.log("==> [PILOT-20261120] Client request, Sales triage and lead conversion");
+      const locations = await request(baseUrl, "/service-requests/locations", clientActor);
+      assert.equal(locations.status, 200);
+      const site = locations.body.data.find((item) => item.equipment.some((tag) => tag.id === "tag_pilot_01"));
+      assert.ok(site, "The client should see the linked site and equipment");
+
+      const submitted = await request(baseUrl, "/service-requests", clientActor, {
+        method: "POST",
+        body: {
+          title: "Pilot conveyor overhaul",
+          service_need: "Inspect and overhaul the primary conveyor.",
+          mine_site_id: site.id,
+          equipment_tag_id: "tag_pilot_01"
+        }
+      });
+      assert.equal(submitted.status, 201, submitted.body.message);
+      const requestId = submitted.body.data.id;
+      const history = await request(baseUrl, "/service-requests/mine", clientActor);
+      const queue = await request(baseUrl, "/service-requests/triage?status=Submitted", salesActor);
+      for (const response of [history, queue]) {
+        assert.equal(response.status, 200);
+        const row = response.body.data.find((item) => item.id === requestId);
+        assert.equal(row?.mine_site_id, site.id);
+        assert.equal(row?.equipment_tag_id, "tag_pilot_01");
+      }
+      for (const decision of ["acknowledge", "accept"]) {
+        const triaged = await request(baseUrl, "/service-requests/" + requestId + "/triage", salesActor, {
+          method: "POST", body: { decision }
+        });
+        assert.equal(triaged.status, 200, triaged.body.message);
+      }
+      const converted = await request(baseUrl, "/service-requests/" + requestId + "/convert-lead", salesActor, {
+        method: "POST", body: {}
+      });
+      assert.equal(converted.status, 201, converted.body.message);
+      const leadId = converted.body.data.lead.id;
+      assert.ok(leadId, "Conversion should return the lead reference");
+
       // ═════════════════════════════════════════════════════════════════
       // STEP 1: Quote Creation (Sales creates Quote with lines)
       // ═════════════════════════════════════════════════════════════════
@@ -286,6 +326,7 @@ describe("ORAC Operational Parallel Pilot (PILOT-20261120) - Real PostgreSQL Sui
         method: "POST",
         body: {
           client_id: "cli_pilot_01",
+          source_lead_id: leadId,
           equipment_tag_id: "tag_pilot_01",
           currency: "USD",
           tax_status: "zero-rated",
@@ -712,6 +753,13 @@ describe("ORAC Operational Parallel Pilot (PILOT-20261120) - Real PostgreSQL Sui
       // Verify all entities in PostgreSQL
       const persistedQuote = persistedDb.quotes.find((q) => q.id === quoteId);
       assert.equal(persistedQuote.status, "Invoiced");
+      assert.equal(persistedQuote.source_lead_id, leadId);
+      const persistedLead = persistedDb.leads.find((lead) => lead.id === leadId);
+      assert.equal(persistedLead.service_request_id, requestId);
+      const persistedRequest = persistedDb.service_requests.find((entry) => entry.id === requestId);
+      assert.equal(persistedRequest.converted_lead_id, leadId);
+      assert.equal(persistedRequest.mine_site_id, site.id);
+      assert.equal(persistedRequest.equipment_tag_id, "tag_pilot_01");
 
       const persistedPo = persistedDb.purchase_orders.find((p) => p.quotation_id === quoteId);
       assert.equal(persistedPo.status, "verified");
@@ -746,6 +794,8 @@ describe("ORAC Operational Parallel Pilot (PILOT-20261120) - Real PostgreSQL Sui
       else delete process.env.CONTROLLED_RECIPIENT_ALLOWLIST;
       if (origDryRun !== undefined) process.env.COMMUNICATIONS_DRY_RUN = origDryRun;
       else delete process.env.COMMUNICATIONS_DRY_RUN;
+      if (origRecordTrail !== undefined) process.env.ORAC_RECORD_TRAIL_V1 = origRecordTrail;
+      else delete process.env.ORAC_RECORD_TRAIL_V1;
       if (serverInstance) await serverInstance.close();
       if (pool && !pool.ended) await pool.end();
     }

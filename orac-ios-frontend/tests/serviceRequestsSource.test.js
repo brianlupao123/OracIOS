@@ -29,6 +29,7 @@ test("the UI does not enforce tenancy or roles in the browser", () => {
 
 test("the client panel and triage page use only the approved API operations", () => {
   assert.match(panel, /serviceRequests\.mine\(\)/);
+  assert.match(panel, /serviceRequests\.locations\(\)/);
   assert.match(panel, /serviceRequests\.create\(buildServiceRequestPayload\(form\)\)/);
   assert.doesNotMatch(panel, /serviceRequests\.(triage|triageDecision|convertToLead)/);
   assert.match(triage, /serviceRequests\.triage\(/);
@@ -61,10 +62,17 @@ test("conversion needs an explicit confirmation and states what it does not crea
 
 test("the guarded route and the portal panel are wired in", () => {
   assert.match(app, /const ServiceRequestTriagePage = lazy\(\(\) => import\("\.\/pages\/ServiceRequestTriagePage\.jsx"\)\)/);
-  assert.match(app, /<Route path="\/service-requests" element=\{<GuardedRoute user=\{user\} path="\/service-requests"><ServiceRequestTriagePage \/><\/GuardedRoute>\} \/>/);
+  assert.match(app, /<Route path="\/service-requests" element=\{<GuardedRoute user=\{user\} path="\/service-requests"><ServiceRequestTriagePage canDraftQuote=\{user\.role === "Sales"\} \/><\/GuardedRoute>\} \/>/);
   assert.match(portal, /import ServiceRequestPanel from "\.\.\/components\/ServiceRequestPanel\.jsx"/);
   assert.match(portal, /<ServiceRequestPanel \/>/);
   assert.doesNotMatch(app.split("\n").filter((line) => line.includes("/service-requests")).join("\n"), /path="\/portal"/);
+});
+
+test("Sales can hand the exact converted lead to the guarded quotation page when record linking is enabled", () => {
+  assert.match(triage, /const showDraftLink = canDraftQuote && analysisVisible/);
+  assert.match(triage, /result\?\.lead\?\.id/);
+  assert.match(triage, /item\.status === "Converted_To_Lead" && item\.converted_lead_id/);
+  assert.match(triage, /"\/quotations\?lead=" \+ encodeURIComponent\(leadId\)/);
 });
 
 test("service-request URLs stay contained in the serviceRequests client object", () => {
@@ -74,6 +82,6 @@ test("service-request URLs stay contained in the serviceRequests client object",
     .map((match) => match[1].replace(/\$\{[^}]*\}/g, ":id").replace(/\$\{.*$/, ""));
   const serviceRequestPaths = paths.filter((path) => path.startsWith("/service-requests"));
   assert.deepEqual(serviceRequestPaths.sort(), [
-    "/service-requests", "/service-requests/:id/convert-lead", "/service-requests/:id/triage", "/service-requests/mine", "/service-requests/triage"
+    "/service-requests", "/service-requests/:id/convert-lead", "/service-requests/:id/triage", "/service-requests/locations", "/service-requests/mine", "/service-requests/triage"
   ].sort());
 });

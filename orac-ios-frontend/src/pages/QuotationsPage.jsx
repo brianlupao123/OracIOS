@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useSearchParams } from "react-router-dom";
 import { admin, assistant, collections, communications, documents, quotes as quotesApi } from "../api/client.js";
 import PageHeaderBanner from "../components/PageHeaderBanner.jsx";
 import Modal from "../components/Modal.jsx";
@@ -9,6 +10,7 @@ import { submitQuotationEmail } from "../quotationEmailFlow.js";
 import StatusBadge from "../components/StatusBadge.jsx";
 import { ICONS } from "../components/icons.jsx";
 import { ErrorBanner, PageEmptyState, PageLoadingSkeleton } from "../components/PageStates.jsx";
+import Button from "../components/ui/Button.jsx";
 import { v5CommercialEnabled } from "../v5CommercialFlags.js";
 import { recordAnalysisVisible } from "../recordAnalysisFlags.js";
 import {
@@ -51,6 +53,7 @@ function QuoteEvidenceSummary({ quote, clientName }) {
     <dl className="mt-4 grid gap-x-4 gap-y-2 border-t border-orac-border-default pt-3 text-xs text-orac-text-secondary sm:grid-cols-2" data-evidence="quote-summary">
       <div><dt className="font-medium text-orac-text-primary">Quote record</dt><dd>{quote.id}</dd></div>
       <div><dt className="font-medium text-orac-text-primary">Client record</dt><dd>{clientName(quote.client_id)}</dd></div>
+      {quote.source_lead_id && <div><dt className="font-medium text-orac-text-primary">Source lead</dt><dd>{quote.source_lead_id}</dd></div>}
       {quote.revision_of_quote_id && <div><dt className="font-medium text-orac-text-primary">Revision of</dt><dd>{quote.revision_of_quote_id}</dd></div>}
       {acceptance && <div><dt className="font-medium text-orac-text-primary">Client acceptance evidence</dt><dd>{acceptance.evidence_reference || "Reference not recorded"}{acceptance.accepted_on ? ` on ${acceptance.accepted_on}` : ""}</dd></div>}
       {quote.commercial_acceptance_status && <div><dt className="font-medium text-orac-text-primary">Commercial state</dt><dd>{quote.commercial_acceptance_status.replaceAll("_", " ")}</dd></div>}
@@ -60,6 +63,7 @@ function QuoteEvidenceSummary({ quote, clientName }) {
 }
 
 export default function QuotationsPage({ user }) {
+  const [searchParams, setSearchParams] = useSearchParams();
   const [quoteList, setQuoteList] = useState([]);
   const [lineItems, setLineItems] = useState([]);
   const [leads, setLeads] = useState([]);
@@ -67,6 +71,8 @@ export default function QuotationsPage({ user }) {
   const [companyProfile, setCompanyProfile] = useState(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
+  const [leadLoadError, setLeadLoadError] = useState("");
+  const [leadHandoffError, setLeadHandoffError] = useState("");
   const [notice, setNotice] = useState("");
   const [busyId, setBusyId] = useState("");
 
@@ -99,11 +105,15 @@ export default function QuotationsPage({ user }) {
   const load = useCallback(async () => {
     setLoading(true);
     setError("");
+    setLeadLoadError("");
     try {
       const [quotesData, linesData, leadsData, clientsData, profileData] = await Promise.all([
         collections.list("quotes"),
         collections.list("quote_lines"),
-        collections.list("leads").catch(() => []),
+        collections.list("leads").catch(() => {
+          setLeadLoadError("Could not load leads. Try again before drafting from a lead.");
+          return [];
+        }),
         collections.list("clients"),
         admin.getCompanyProfile().catch(() => null)
       ]);
@@ -139,28 +149,56 @@ export default function QuotationsPage({ user }) {
     };
   }, [companyProfile, form.applied_tax_rate, form.tax_status]);
 
-  // A lead is a starting point for a new quote only while nothing here can
-  // tell it has already been quoted (the backend has no lead_id on a quote -
-  // see quoteModel.js prefillFromLead). It always remains available; picking
-  // one only prefills the form.
-  const openLeads = useMemo(() => leads.filter((lead) => lead.status === "New"), [leads]);
+  const quotesByLead = useMemo(() => {
+    const linked = new Map();
+    for (const quote of quoteList) {
+      if (quote.source_lead_id && !["Cancelled", "Superseded"].includes(quote.status)) {
+        const previous = linked.get(quote.source_lead_id);
+        if (!previous || String(quote.created_at || "") > String(previous.created_at || "")) linked.set(quote.source_lead_id, quote);
+      }
+    }
+    return linked;
+  }, [quoteList]);
+  const openLeads = useMemo(() => leads.filter((lead) => lead.status === "New" && !quotesByLead.has(lead.id)), [leads, quotesByLead]);
 
-  function openCreate(lead) {
+  const openCreate = useCallback((lead) => {
+    setLeadHandoffError("");
+    if (analysisVisible && lead?.client_id && !clients.some((client) => client.id === lead.client_id)) {
+      setLeadHandoffError("The client for this lead is unavailable. Confirm the lead and client before drafting a quotation.");
+      return;
+    }
     setModalMode("create");
     setEditingId("");
     if (lead) {
-      const prefilled = prefillFromLead(lead);
-      setForm({
-        ...emptyForm(),
-        client_id: prefilled.client_id,
-        equipment_tag_id: prefilled.equipment_tag_id,
-        lines: prefilled.lines.map((l) => ({ ...EMPTY_QUOTE_LINE, ...l }))
-      });
+      setForm({ ...emptyForm(), ...prefillFromLead(lead, { linkSource: analysisVisible }) });
     } else {
       setForm(emptyForm());
     }
     setFormError("");
-  }
+  }, [analysisVisible, clients]);
+
+  useEffect(() => {
+    const leadId = searchParams.get("lead");
+    if (!leadId || loading || error || leadLoadError || modalMode) return;
+    const nextParams = new URLSearchParams(searchParams);
+    nextParams.delete("lead");
+    setSearchParams(nextParams, { replace: true });
+    if (!userCanCreateQuote || !analysisVisible) {
+      setLeadHandoffError("Drafting a linked quotation is unavailable for this session.");
+      return;
+    }
+    const existing = quotesByLead.get(leadId);
+    if (existing) {
+      setNotice("Quotation " + (existing.quote_number || existing.id) + " already links to this lead. Continue with that quotation below.");
+      return;
+    }
+    const lead = openLeads.find((item) => item.id === leadId);
+    if (!lead?.client_id) {
+      setLeadHandoffError("This lead is unavailable or has no linked client. Check the converted request before drafting.");
+      return;
+    }
+    openCreate(lead);
+  }, [searchParams, setSearchParams, loading, error, leadLoadError, modalMode, userCanCreateQuote, analysisVisible, quotesByLead, openLeads, openCreate]);
 
   function openEdit(quote) {
     setModalMode("edit");
@@ -276,14 +314,20 @@ export default function QuotationsPage({ user }) {
 
   async function submitForm(event) {
     event.preventDefault();
+    if (saving) return;
     const message = validateQuoteForm(form);
     if (message) { setFormError(message); return; }
     setSaving(true);
     setFormError("");
     try {
       if (modalMode === "create") {
-        await quotesApi.create(buildCreateQuotePayload(form));
-        setNotice("Draft quotation created.");
+        const saved = await quotesApi.create(buildCreateQuotePayload(form));
+        if (form.source_lead_id && saved?.source_lead_id !== form.source_lead_id) {
+          setNotice("");
+          setLeadHandoffError("The draft was saved, but the source link could not be confirmed. Review the saved quotation before creating another.");
+        } else {
+          setNotice(form.source_lead_id ? "Linked draft quotation created." : "Draft quotation created.");
+        }
       } else {
         await quotesApi.update(editingId, buildUpdateQuotePayload(form));
         setNotice("Draft quotation updated.");
@@ -471,6 +515,13 @@ export default function QuotationsPage({ user }) {
       />
 
       {error && <ErrorBanner message={error} />}
+      {leadHandoffError && <ErrorBanner message={leadHandoffError} />}
+      {userCanCreateQuote && leadLoadError && (
+        <div className="space-y-2">
+          <ErrorBanner message={leadLoadError} />
+          <Button type="button" variant="secondary" onClick={load}>Retry loading leads</Button>
+        </div>
+      )}
       {analysisError && <ErrorBanner message={analysisError} />}
       {notice && <p role="status" className="rounded-lg border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-800">{notice}</p>}
 
@@ -609,14 +660,18 @@ export default function QuotationsPage({ user }) {
             <select
               id="quote-client"
               value={form.client_id}
-              disabled={modalMode === "edit"}
-              onChange={(event) => setForm((current) => ({ ...current, client_id: event.target.value }))}
+              disabled={modalMode === "edit" || Boolean(form.source_lead_id)}
+              onChange={(event) => {
+                const clientId = event.target.value;
+                setForm((current) => ({ ...current, client_id: clientId, equipment_tag_id: "" }));
+              }}
               className="w-full rounded-lg border border-gray-300 px-3 py-2 text-sm disabled:bg-gray-100"
             >
               <option value="">Select a client…</option>
               {clients.map((client) => <option key={client.id} value={client.id}>{client.name}</option>)}
             </select>
             {modalMode === "edit" && <p className="mt-1 text-xs text-gray-500">The client cannot be changed once a quotation is created.</p>}
+            {form.source_lead_id && <p className="mt-1 text-ux-secondary text-orac-text-secondary">This quotation uses the client from the selected lead.</p>}
           </div>
 
           {/* Commercial & Scope Settings */}

@@ -1037,6 +1037,9 @@ export const serviceRequests = {
   mine() {
     return request("/service-requests/mine");
   },
+  locations() {
+    return request("/service-requests/locations");
+  },
   triage(status) {
     return request(`/service-requests/triage${status ? `?status=${encodeURIComponent(status)}` : ""}`);
   },

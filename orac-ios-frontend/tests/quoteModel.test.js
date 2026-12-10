@@ -105,3 +105,28 @@ test("prefilling from an empty/missing lead does not throw and returns a usable 
   assert.equal(prefill.equipment_tag_id, "");
   assert.equal(prefill.lines[0].description, "");
 });
+
+test("a linked draft carries its source, client, equipment and full scope into create only", () => {
+  const lead = {
+    id: "lead_1", client_id: "c1", equipment_tag_id: "eq1", service_need: "Conveyor overhaul. ".repeat(20),
+    status: "New", service_request_id: "sr_1", sales_owner_id: "untrusted", total_amount: 1234
+  };
+  const form = prefillFromLead(lead, { linkSource: true });
+  const create = buildCreateQuotePayload(form);
+  assert.equal(create.client_id, "c1");
+  assert.equal(create.equipment_tag_id, "eq1");
+  assert.equal(create.source_lead_id, "lead_1");
+  assert.equal(create.scope_summary, lead.service_need.trim());
+  assert.equal(create.lines[0].description, lead.service_need.slice(0, 200).trim());
+  for (const key of ["status", "service_request_id", "sales_owner_id", "total_amount"]) {
+    assert.equal(Object.hasOwn(create, key), false, key);
+  }
+  assert.equal(Object.hasOwn(buildUpdateQuotePayload(form), "source_lead_id"), false);
+});
+
+test("the plain draft and a lead without a client cannot add a source link by prefill", () => {
+  const lead = { id: "lead_1", client_id: "c1", service_need: "Inspect belt" };
+  for (const form of [prefillFromLead(lead), prefillFromLead({ ...lead, client_id: "" }, { linkSource: true })]) {
+    assert.equal(Object.hasOwn(buildCreateQuotePayload(form), "source_lead_id"), false);
+  }
+});

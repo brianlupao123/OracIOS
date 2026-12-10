@@ -152,6 +152,8 @@ export function buildCreateQuotePayload(form = {}) {
   const payload = { client_id: String(form.client_id || ""), lines: buildLinesPayload(form.lines) };
   const equipmentTagId = String(form.equipment_tag_id || "").trim();
   if (equipmentTagId) payload.equipment_tag_id = equipmentTagId;
+  const sourceLeadId = String(form.source_lead_id || "").trim();
+  if (sourceLeadId) payload.source_lead_id = sourceLeadId;
   if (form.currency) payload.currency = form.currency;
   else if (form.tax_status || form.work_packages || form.scope_summary) payload.currency = "USD";
   if (form.tax_status) payload.tax_status = form.tax_status;
@@ -218,11 +220,15 @@ function buildLinesPayload(lines) {
   });
 }
 
-export function prefillFromLead(lead) {
+export function prefillFromLead(lead, { linkSource = false } = {}) {
+  const description = String(lead?.service_need || "");
   return {
     client_id: lead?.client_id || "",
     equipment_tag_id: lead?.equipment_tag_id || "",
-    lines: [{ ...EMPTY_QUOTE_LINE, description: lead?.service_need ? String(lead.service_need).slice(0, 200) : "" }]
+    lines: [{ ...EMPTY_QUOTE_LINE, description: description.slice(0, 200) }],
+    ...(linkSource && lead?.id && lead.client_id
+      ? { source_lead_id: lead.id, scope_summary: description.slice(0, 2000) }
+      : {})
   };
 }
 

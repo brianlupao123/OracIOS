@@ -400,7 +400,8 @@ test("Client Viewer generic collection queries recursively redact all internal c
 // ---------------------------------------------------------------------------
 // TEST 4: Client Quote Acceptance Sets Acceptance Record & Preserves Verified-PO Gate
 // ---------------------------------------------------------------------------
-test("Client PO submission sets commercial_acceptance_status: 'client_accepted' while preserving verified-PO gate", () => {
+test("Client PO submission sets commercial_acceptance_status: 'client_accepted' while preserving verified-PO gate", (t) => {
+  t.mock.timers.enable({ apis: ["Date"], now: new Date("2026-11-12T10:00:00Z") });
   const db = makeBatch6Db();
   const store = makeMockStore();
 
@@ -418,7 +419,7 @@ test("Client PO submission sets commercial_acceptance_status: 'client_accepted' 
   const resSubmitPo = mockRes();
   submitClientPo(reqSubmitPo, resSubmitPo);
 
-  assert.equal(resSubmitPo.statusCode, 200);
+  assert.equal(resSubmitPo.statusCode, 200, resSubmitPo.body?.message);
   assert.ok(resSubmitPo.body.success);
 
   // 1. PO record is created in pending status

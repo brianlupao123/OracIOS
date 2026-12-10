@@ -26,12 +26,12 @@ test("service requests are not exposed through the generic collection route", ()
   }
 });
 
-test("the five approved routes are registered behind authentication and nothing else", () => {
+test("the request workflow routes are registered behind authentication and nothing else", () => {
   const authIndex = routerSource.indexOf("router.use(authMiddleware);");
   assert.ok(authIndex > 0);
   const routes = [...routerSource.matchAll(/router\.(get|post|patch|put|delete)\("(\/service-requests[^"]*)"/g)].map((match) => `${match[1].toUpperCase()} ${match[2]}`);
   assert.deepEqual(routes.sort(), [
-    "GET /service-requests/mine", "GET /service-requests/triage", "POST /service-requests",
+    "GET /service-requests/locations", "GET /service-requests/mine", "GET /service-requests/triage", "POST /service-requests",
     "POST /service-requests/:id/convert-lead", "POST /service-requests/:id/triage"
   ].sort());
   for (const match of routerSource.matchAll(/router\.(?:get|post)\("(\/service-requests[^"]*)"/g)) {

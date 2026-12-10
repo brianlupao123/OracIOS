@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
-  createServiceRequest, listOwnServiceRequests, listServiceRequestTriageQueue,
+  createServiceRequest, listOwnServiceRequests, listServiceRequestLocations, listServiceRequestTriageQueue,
   triageServiceRequest, convertServiceRequestToLead
 } from "../src/controllers/serviceRequestsController.js";
 import { CreateServiceRequestSchema, TriageServiceRequestSchema } from "../src/schemas.js";
@@ -91,6 +91,50 @@ function seedRecord(db, overrides = {}) {
 }
 
 const validBody = (extra = {}) => ({ title: "Cyclone liner check", service_need: "Wear liners need inspection.", urgency: "planned_shutdown", ...extra });
+
+test("request locations expose only minimal references from the signed-in client's active hierarchy", () => {
+  const db = makeDb();
+  db.mine_sites[0].private_contact = "internal";
+  db.equipment_tags[0].internal_cost = 1000;
+  const before = structuredClone(db);
+
+  const responseA = run(listServiceRequestLocations, db, {}, "u_client_a", { query: { client_id: "c_b" } });
+  assert.equal(responseA.statusCode, 200);
+  assert.deepEqual(responseA.body.data, [
+    { id: "ms_a", name: "Site A", equipment: [{ id: "eq_a", tag_code: "EQ-A" }] },
+    { id: "ms_a2", name: "Site A2", equipment: [] }
+  ]);
+  assert.deepEqual(run(listServiceRequestLocations, db, {}, "u_client_b").body.data, [
+    { id: "ms_b", name: "Site B", equipment: [{ id: "eq_b", tag_code: "EQ-B" }] }
+  ]);
+  assert.deepEqual(db, before);
+});
+
+test("request locations deny unlinked, inactive, missing and non-client accounts", () => {
+  const db = makeDb();
+  for (const userId of ["u_client_none", "u_sales", "u_admin", "u_ops", "missing"]) {
+    assert.equal(run(listServiceRequestLocations, db, {}, userId).statusCode, 403, userId);
+  }
+  db.users.find((user) => user.id === "u_client_a2").is_active = false;
+  assert.equal(run(listServiceRequestLocations, db, {}, "u_client_a2").statusCode, 403);
+  db.clients[0].is_active = false;
+  assert.equal(run(listServiceRequestLocations, db, {}, "u_client_a").statusCode, 403);
+});
+
+test("archiving any part of the location chain removes the equipment and rejects a stale selection", () => {
+  for (const collection of ["mine_sites", "plants", "plant_sections", "equipment_tags"]) {
+    const db = makeDb();
+    db[collection][0].is_active = false;
+    const options = run(listServiceRequestLocations, db, {}, "u_client_a").body.data;
+    assert.equal(options.some((site) => site.equipment.some((tag) => tag.id === "eq_a")), false, collection);
+    assert.equal(options.some((site) => site.id === "ms_a"), collection !== "mine_sites", collection);
+    const stale = run(createServiceRequest, db, makeStore(db), "u_client_a", {
+      body: validBody({ mine_site_id: "ms_a", equipment_tag_id: "eq_a" })
+    });
+    assert.equal(stale.statusCode, 400, collection);
+    assert.deepEqual(db.service_requests, []);
+  }
+});
 
 test("create derives client, creator, status and timestamps from authentication, never from the body", () => {
   const db = makeDb(); const store = makeStore(db);

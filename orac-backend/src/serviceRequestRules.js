@@ -44,34 +44,60 @@ export function findTriageDecision(name) {
 
 const isActive = (item) => item?.is_active !== false;
 
+function indexOwnedLocations(db, clientId) {
+  const sites = new Map();
+  for (const site of db.mine_sites || []) {
+    if (site.client_id === clientId && isActive(site)) sites.set(site.id, site);
+  }
+
+  const plantSites = new Map();
+  for (const plant of db.plants || []) {
+    const site = sites.get(plant.mine_site_id);
+    if (site && isActive(plant)) plantSites.set(plant.id, site);
+  }
+
+  const sectionSites = new Map();
+  for (const section of db.plant_sections || []) {
+    const site = plantSites.get(section.plant_id);
+    if (site && isActive(section)) sectionSites.set(section.id, site);
+  }
+
+  const equipment = new Map();
+  for (const tag of db.equipment_tags || []) {
+    const site = sectionSites.get(tag.plant_section_id);
+    if (site && isActive(tag)) equipment.set(tag.id, { tag, site });
+  }
+
+  return { sites, equipment };
+}
+
+export function serviceRequestLocations(db, clientId) {
+  const { sites, equipment } = indexOwnedLocations(db, clientId);
+  const options = new Map();
+  for (const site of sites.values()) options.set(site.id, { id: site.id, name: site.name, equipment: [] });
+  for (const { tag, site } of equipment.values()) options.get(site.id).equipment.push({ id: tag.id, tag_code: tag.tag_code });
+  return [...options.values()];
+}
+
 /**
  * Resolves the optional mine site / equipment tag against the caller's own
  * client. Missing, archived and other-client records all give the same
  * answer so a caller cannot probe for another client's records.
  */
 export function resolveOwnedReferences(db, clientId, { mine_site_id: mineSiteId, equipment_tag_id: equipmentTagId } = {}) {
-  let mineSite = null;
-  let equipment = null;
-
-  if (mineSiteId) {
-    mineSite = (db.mine_sites || []).find((item) => item.id === mineSiteId) || null;
-    if (!mineSite || mineSite.client_id !== clientId || !isActive(mineSite)) {
-      return { ok: false, message: "The selected mine site is not available for your account." };
-    }
+  if (!mineSiteId && !equipmentTagId) return { ok: true, mineSite: null, equipment: null };
+  const { sites, equipment } = indexOwnedLocations(db, clientId);
+  const mineSite = mineSiteId ? sites.get(mineSiteId) : null;
+  if (mineSiteId && !mineSite) {
+    return { ok: false, message: "The selected mine site is not available for your account." };
   }
 
-  if (equipmentTagId) {
-    equipment = (db.equipment_tags || []).find((item) => item.id === equipmentTagId) || null;
-    const section = equipment && (db.plant_sections || []).find((item) => item.id === equipment.plant_section_id);
-    const plant = section && (db.plants || []).find((item) => item.id === section.plant_id);
-    const site = plant && (db.mine_sites || []).find((item) => item.id === plant.mine_site_id);
-    const chainActive = [equipment, section, plant, site].every((item) => item && isActive(item));
-    if (!chainActive || site.client_id !== clientId || (mineSite && mineSite.id !== site.id)) {
-      return { ok: false, message: "The selected equipment tag is not available for your account." };
-    }
+  const selection = equipmentTagId ? equipment.get(equipmentTagId) : null;
+  if (equipmentTagId && (!selection || (mineSite && mineSite.id !== selection.site.id))) {
+    return { ok: false, message: "The selected equipment tag is not available for your account." };
   }
 
-  return { ok: true, mineSite, equipment };
+  return { ok: true, mineSite, equipment: selection?.tag || null };
 }
 
 export function isRealCalendarDate(value) {
