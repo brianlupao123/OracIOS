@@ -399,7 +399,10 @@ export const updateCompanyProfile = (req, res) => {
   const actor = getActor(req);
   requirePermission(actor, "manageCompanyProfile");
   const before = { ...req.db.company_profile };
-  req.db.company_profile = { ...req.db.company_profile, ...req.body };
+  const profileChanges = Object.fromEntries(
+    Object.entries(req.body).filter(([key]) => key !== "pastel_mapping" && key !== "pastel_rehearsal_mapping")
+  );
+  req.db.company_profile = { ...before, ...profileChanges };
   req.store.audit(req.db, actor, "company_profile", "company_profile", "ADMIN_COMPANY_PROFILE_UPDATED", before, req.db.company_profile);
   res.json({ success: true, data: req.db.company_profile });
 };

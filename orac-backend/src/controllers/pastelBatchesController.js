@@ -23,7 +23,7 @@ export function getPastelBatches(req, res) {
   const actor = getActor(req);
   requirePermission(actor, "exportPastel");
   try {
-    const overview = listPastelBatchesOverview(req.db);
+    const overview = listPastelBatchesOverview(req.db, req.query?.mode);
     return res.json({
       success: true,
       data: {
@@ -44,6 +44,9 @@ export function updatePastelMappings(req, res) {
   const actor = getActor(req);
   requirePermission(actor, "exportPastel");
   try {
+    if (["home_currency", "gl_accounts", "tax_codes", "tax_rates"].some((field) => req.body?.[field] !== undefined)) {
+      requirePermission(actor, "manageCompanyProfile");
+    }
     const updated = updatePastelMappingConfig(req.db, req.store, actor, req.body);
     return res.json({ success: true, data: updated });
   } catch (err) {

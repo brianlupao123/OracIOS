@@ -79,8 +79,20 @@ function sagePeriodNumber(isoValue) {
   return Number(biz.slice(5, 7));
 }
 
-export function getPastelMappingConfig(db) {
-  const custom = db.company_profile?.pastel_mapping || {};
+function parseBatchMode(value, fallback = "test_company_rehearsal") {
+  const mode = cleanText(value ?? fallback);
+  if (!PASTEL_BATCH_MODES.includes(mode)) {
+    throw fail(400, "PASTEL_BATCH_MODE_INVALID", "Choose a supported Pastel batch target.");
+  }
+  return mode;
+}
+
+function mappingKey(mode) {
+  return mode === "test_company_rehearsal" ? "pastel_rehearsal_mapping" : "pastel_mapping";
+}
+
+export function getPastelMappingConfig(db, mode = "production_staged") {
+  const custom = db.company_profile?.[mappingKey(mode)] || {};
   return {
     tax_codes: { ...DEFAULT_PASTEL_CODE_MAPPING.tax_codes, ...(custom.tax_codes || {}) },
     tax_rates: { ...DEFAULT_PASTEL_CODE_MAPPING.tax_rates, ...(custom.tax_rates || {}) },
@@ -92,7 +104,9 @@ export function getPastelMappingConfig(db) {
 }
 
 export function updatePastelMappingConfig(db, store, actor, payload) {
-  const current = getPastelMappingConfig(db);
+  const mode = parseBatchMode(payload?.mode, "production_staged");
+  const key = mappingKey(mode);
+  const current = getPastelMappingConfig(db, mode);
   if (payload?.customer_codes && typeof payload.customer_codes === "object") {
     for (const [clientId, accountCode] of Object.entries(payload.customer_codes)) {
       const client = (db.clients || []).find((c) => c.id === clientId);
@@ -107,7 +121,7 @@ export function updatePastelMappingConfig(db, store, actor, payload) {
   if (payload?.gl_accounts && typeof payload.gl_accounts === "object") {
     for (const [key, glCode] of Object.entries(payload.gl_accounts)) {
       const trimmed = cleanText(glCode);
-      if (!trimmed) throw fail(400, "PASTEL_GL_CODE_INVALID", `GL mapping for '${key}' cannot be empty.`);
+      if (!/^[A-Z0-9_/-]{1,15}$/i.test(trimmed)) throw fail(400, "PASTEL_GL_CODE_INVALID", `GL mapping for '${key}' must contain 1–15 letters, digits, dashes, underscores or slashes.`);
       current.gl_accounts[cleanText(key)] = trimmed;
     }
   }
@@ -123,10 +137,21 @@ export function updatePastelMappingConfig(db, store, actor, payload) {
 
   for (const [code, rate] of Object.entries(payload?.tax_rates || {})) {
     if (!/^(0[0-9]|[12][0-9]|30)$/.test(code) ||
-        typeof rate !== "number" || !Number.isFinite(rate) || rate < 0 || rate > 1) {
+        typeof rate !== "number" || !Number.isFinite(rate) || rate < 0 || rate > 1 || (code === "00" && rate !== 0)) {
       throw fail(400, "PASTEL_TAX_RATE_INVALID", "Enter a valid Pastel tax code and a fractional rate from 0 to 1.");
     }
     current.tax_rates[code] = rate;
+  }
+
+  for (const [status, code] of Object.entries(current.tax_codes)) {
+    if (!Object.hasOwn(payload?.tax_codes || {}, status) && !Object.hasOwn(payload?.tax_rates || {}, code)) continue;
+    const rate = current.tax_rates[code];
+    if (typeof rate !== "number" || !Number.isFinite(rate)) {
+      throw fail(400, "PASTEL_TAX_MAPPING_MISSING", "Set the rate for every mapped Pastel tax code.");
+    }
+    if (["zero-rated", "exempt", "unconfigured"].includes(cleanText(status)) && rate !== 0) {
+      throw fail(400, "PASTEL_ZERO_TAX_REQUIRED", "Zero-rated, exempt and unconfigured tax statuses require a zero rate.");
+    }
   }
 
   if (payload?.home_currency !== undefined) {
@@ -138,20 +163,24 @@ export function updatePastelMappingConfig(db, store, actor, payload) {
   }
 
   db.company_profile ||= {};
-  const before = JSON.parse(JSON.stringify(db.company_profile.pastel_mapping || null));
-  for (const client of db.clients || []) {
-    if (Object.hasOwn(payload?.customer_codes || {}, client.id)) {
-      client.pastel_account_code = current.customer_codes[client.id];
+  const before = JSON.parse(JSON.stringify(db.company_profile[key] || null));
+  if (mode === "production_staged") {
+    for (const client of db.clients || []) {
+      if (Object.hasOwn(payload?.customer_codes || {}, client.id)) {
+        client.pastel_account_code = current.customer_codes[client.id];
+      }
     }
   }
-  db.company_profile.pastel_mapping = current;
-  store.audit(db, actor, "company_profile", "pastel_mapping", "PASTEL_MAPPING_UPDATED", before, current);
+  db.company_profile[key] = current;
+  store.audit(db, actor, "company_profile", key, "PASTEL_MAPPING_UPDATED", before, current);
   return JSON.parse(JSON.stringify(current));
 }
 
-function resolveClientCustomerCode(db, clientId, mapping) {
+function resolveClientCustomerCode(db, clientId, mapping, mode) {
   const client = (db.clients || []).find((c) => c.id === clientId);
-  const code = cleanText(client?.pastel_account_code || mapping.customer_codes?.[clientId] || "");
+  const companyCode = mode === "production_staged" ? client?.pastel_account_code : "";
+  const mappedCode = Object.hasOwn(mapping.customer_codes, clientId) ? mapping.customer_codes[clientId] : "";
+  const code = cleanText(companyCode || mappedCode);
   return { client, code };
 }
 
@@ -300,6 +329,7 @@ function buildNormalizedInvoiceLines(unified, db, mapping) {
     ? unified.raw_invoice.pre_tax_total_cents
     : rawTotalCents - storedTaxCents;
 
+  const legacyTaxCode = storedTaxCents > 0 || taxRate === 0 ? taxCode : "00";
   const sourceLines = unified.lines.length > 0
     ? unified.lines
     : [{
@@ -325,7 +355,7 @@ function buildNormalizedInvoiceLines(unified, db, mapping) {
       orac_gl_key: oracGlKey,
       ...destination,
       cost_center: cleanText(line.cost_center || mapping.default_cost_center),
-      tax_code: storedTaxCents > 0 ? taxCode : "00",
+      tax_code: legacyTaxCode,
       unit: oracGlKey === "SALES-MATERIALS" ? "EACH" : "HRS",
       quantity: qty,
       unit_excl_cents: unitExclCents,
@@ -348,7 +378,7 @@ function buildNormalizedInvoiceLines(unified, db, mapping) {
   }
 
   return {
-    tax_code: storedTaxCents > 0 ? taxCode : "00",
+    tax_code: legacyTaxCode,
     exclusive_cents: rawExclCents,
     tax_cents: sumTax,
     inclusive_cents: rawTotalCents,
@@ -356,13 +386,14 @@ function buildNormalizedInvoiceLines(unified, db, mapping) {
   };
 }
 
-export function listPastelBatchesOverview(db) {
-  const mapping = getPastelMappingConfig(db);
+export function listPastelBatchesOverview(db, requestedMode) {
+  const mode = parseBatchMode(requestedMode);
+  const mapping = getPastelMappingConfig(db, mode);
   const allIssued = collectUnifiedIssuedInvoices(db);
 
   const readiness = allIssued.map((inv) => {
     const lock = activeBatchLockForInvoice(db, inv.invoice_id);
-    const { client, code } = resolveClientCustomerCode(db, inv.client_id, mapping);
+    const { client, code } = resolveClientCustomerCode(db, inv.client_id, mapping, mode);
     const sageDate = sageDateDDMMYYYY(inv.date_iso);
     const blockers = [];
     if (lock) {
@@ -406,6 +437,7 @@ export function listPastelBatchesOverview(db) {
       invoice_source: inv.invoice_source,
       client_id: inv.client_id,
       client_name: client?.name || "Unknown client",
+      currency: cleanText(inv.raw_invoice.currency || inv.quote?.currency || "USD").toUpperCase(),
       customer_account_code: code || null,
       po_reference: inv.po_reference,
       sage_date: sageDate || null,
@@ -436,6 +468,7 @@ export function listPastelBatchesOverview(db) {
   );
 
   return {
+    mode,
     rehearsal_reconciled: hasReconciledRehearsal,
     live_posting_eligible: hasReconciledRehearsal,
     mapping,
@@ -445,10 +478,7 @@ export function listPastelBatchesOverview(db) {
 }
 
 export function createPastelExportBatch(db, store, actor, payload) {
-  const mode = cleanText(payload?.mode || "test_company_rehearsal");
-  if (!PASTEL_BATCH_MODES.includes(mode)) {
-    throw fail(400, "PASTEL_BATCH_MODE_INVALID", `mode must be one of: ${PASTEL_BATCH_MODES.join(", ")}.`);
-  }
+  const mode = parseBatchMode(payload?.mode);
 
   const hasReconciledRehearsal = (db.pastel_export_batches || []).some(
     (b) => b.mode === "test_company_rehearsal" && b.status === "reconciled" && Boolean(b.pastel_document_number)
@@ -479,7 +509,7 @@ export function createPastelExportBatch(db, store, actor, payload) {
     throw fail(400, "PASTEL_PERIOD_INVALID", "Sage accounting period must be an integer between 1 and 13.");
   }
 
-  const mapping = getPastelMappingConfig(db);
+  const mapping = getPastelMappingConfig(db, mode);
   const allIssued = collectUnifiedIssuedInvoices(db);
   const byId = new Map(allIssued.map((item) => [item.invoice_id, item]));
 
@@ -503,7 +533,7 @@ export function createPastelExportBatch(db, store, actor, payload) {
         }
       );
     }
-    const { client, code } = resolveClientCustomerCode(db, unified.client_id, mapping);
+    const { client, code } = resolveClientCustomerCode(db, unified.client_id, mapping, mode);
     if (!code) {
       throw fail(
         409,
@@ -554,7 +584,7 @@ export function createPastelExportBatch(db, store, actor, payload) {
       "", "", "", "", "",
       "",
       0,
-      "", "", "", "",
+      item.sage_date, "", "", "",
       "1.000000",
       "", "", "", " "
     ]);

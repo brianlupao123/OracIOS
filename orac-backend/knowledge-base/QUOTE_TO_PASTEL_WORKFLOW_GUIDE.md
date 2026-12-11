@@ -46,6 +46,11 @@ A PO is a ceiling, not a compulsory invoice amount. Logged work under the PO amo
 5. The worksheet submitter and the PO verifier are each prohibited from approving the linked worksheet.
 
 ## Invoice and Pastel
+Review CSV exports are non-posting comparison artifacts. The Sage Partner positional batch is separate and tracks its ORAC batch reference and later Sage document number. Creating or downloading it never marks an invoice posted. Finance imports into the selected Sage test company, compares the imported customer, lines, period, currency, tax and control totals, then records the assigned Pastel document number and tie-out outcome in ORAC.
+
+Admin maintains Sage target settings in Administration → Company profile → Sage Pastel settings. Test-company rehearsal mappings and company-account mappings are stored separately so a fictional customer code, GL, tax or currency cannot overwrite the company's mapping. Finance confirms accounting values before they are saved. A reconciled fictional rehearsal is a technical gate, not accountant approval or authorization to post company batches.
+
+The Sage Partner positional header carries a valid document date alongside the invoice date. Generate a fresh batch after correcting a date-layout defect; do not modify or post an existing imported invoice to conceal a bad export.
 
 Invoice generation is allowed only after all invoice guards pass. The invoice is an internal billing record. Pastel export is an accounting handoff for eligible invoice data; it does not replace the underlying commercial and field-evidence controls.
 

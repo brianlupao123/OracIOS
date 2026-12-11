@@ -878,8 +878,8 @@ export const rateBooks = {
 };
 
 export const pastelBatches = {
-  overview() {
-    return request("/pastel-batches");
+  overview(mode) {
+    return request(mode ? "/pastel-batches?mode=" + encodeURIComponent(mode) : "/pastel-batches");
   },
   updateMappings(payload) {
     return request("/pastel-batches/mappings", { method: "PATCH", body: JSON.stringify(payload) });

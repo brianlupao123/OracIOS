@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import Button from "./ui/Button.jsx";
 import Badge from "./ui/Badge.jsx";
 import Field from "./ui/Field.jsx";
@@ -18,6 +18,7 @@ export default function PastelParallelReviewPanel({ invoices = [], user }) {
   const [exportNotice, setExportNotice] = useState("");
   const [exportError, setExportError] = useState("");
   const [batchOverview, setBatchOverview] = useState(null);
+  const latestOverview = useRef(0);
   const [selectedInvoiceIds, setSelectedInvoiceIds] = useState([]);
   const [batchMode, setBatchMode] = useState("test_company_rehearsal");
   const [batchPeriod, setBatchPeriod] = useState("");
@@ -28,16 +29,21 @@ export default function PastelParallelReviewPanel({ invoices = [], user }) {
   const period = Number(batchPeriod);
   const validBatchPeriod = Number.isInteger(period) && period >= 1 && period <= 13;
   const canExport = ["Admin", "Finance"].includes(user?.role);
+  const isCurrentTarget = batchOverview?.mode === batchMode;
+  const eligibleInvoices = isCurrentTarget ? batchOverview.eligible_invoices : [];
 
   const loadBatches = useCallback(async () => {
     if (!canExport) return;
+    const requestNumber = ++latestOverview.current;
     try {
-      const res = await pastelBatches.overview();
-      setBatchOverview(res?.data || res || null);
-    } catch {
-      // Non-fatal in lightweight test renders without mocked pastel-batches endpoint.
+      const res = await pastelBatches.overview(batchMode);
+      if (latestOverview.current === requestNumber) setBatchOverview(res);
+    } catch (err) {
+      if (latestOverview.current === requestNumber) {
+        setExportError(err.message || "Unable to load the Pastel batch target.");
+      }
     }
-  }, [canExport]);
+  }, [batchMode, canExport]);
 
   useEffect(() => {
     loadBatches();
@@ -63,12 +69,12 @@ export default function PastelParallelReviewPanel({ invoices = [], user }) {
   }
 
   async function handleSaveCustomerCode(clientId, code) {
-    if (!canExport || !clientId || !code || batchBusy) return;
+    if (!canExport || !isCurrentTarget || !clientId || !code || batchBusy) return;
     setBatchBusy(`map:${clientId}`);
     setExportError("");
     setExportNotice("");
     try {
-      await pastelBatches.updateMappings({ customer_codes: { [clientId]: code } });
+      await pastelBatches.updateMappings({ mode: batchMode, customer_codes: { [clientId]: code } });
       setMappingClientCode({ clientId: "", code: "" });
       setExportNotice(`Approved Pastel customer code '${code.toUpperCase()}' saved for client ${clientId}.`);
       await loadBatches();
@@ -80,7 +86,7 @@ export default function PastelParallelReviewPanel({ invoices = [], user }) {
   }
 
   async function handleCreateBatch() {
-    if (!canExport || !validBatchPeriod || batchBusy || selectedInvoiceIds.length === 0) return;
+    if (!canExport || !isCurrentTarget || !validBatchPeriod || batchBusy || selectedInvoiceIds.length === 0) return;
     setBatchBusy("create-batch");
     setExportError("");
     setExportNotice("");
@@ -135,7 +141,7 @@ export default function PastelParallelReviewPanel({ invoices = [], user }) {
     }
   }
 
-  const unmappedClients = (batchOverview?.eligible_invoices || []).filter(
+  const unmappedClients = eligibleInvoices.filter(
     (inv) => inv.client_id && inv.blockers?.some((blocker) =>
       ["PASTEL_CUSTOMER_CODE_MISSING", "PASTEL_CUSTOMER_CODE_INVALID"].includes(blocker.code))
   );
@@ -278,7 +284,15 @@ export default function PastelParallelReviewPanel({ invoices = [], user }) {
             <div className="flex flex-wrap items-end justify-between gap-3">
               <div className="flex flex-wrap items-end gap-3">
                 <Field id="pb-mode" label="Batch Target">
-                  <Select id="pb-mode" value={batchMode} onChange={(e) => setBatchMode(e.target.value)}>
+                  <Select id="pb-mode" value={batchMode} disabled={Boolean(batchBusy)} onChange={(e) => {
+                    latestOverview.current += 1;
+                    setSelectedInvoiceIds([]);
+                    setBatchPeriod("");
+                    setMappingClientCode({ clientId: "", code: "" });
+                    setExportError("");
+                    setExportNotice("");
+                    setBatchMode(e.target.value);
+                  }}>
                     <option value="test_company_rehearsal">Pastel Test Company Rehearsal</option>
                     <option value="production_staged" disabled={!batchOverview.rehearsal_reconciled}>
                       Production Staged (Requires Rehearsal Tie-Out)
@@ -292,7 +306,7 @@ export default function PastelParallelReviewPanel({ invoices = [], user }) {
               <Button
                 variant="primary"
                 size="sm"
-                disabled={!validBatchPeriod || selectedInvoiceIds.length === 0 || batchBusy === "create-batch"}
+                disabled={!isCurrentTarget || !validBatchPeriod || selectedInvoiceIds.length === 0 || Boolean(batchBusy)}
                 onClick={handleCreateBatch}
               >
                 {batchBusy === "create-batch"
@@ -301,11 +315,13 @@ export default function PastelParallelReviewPanel({ invoices = [], user }) {
               </Button>
             </div>
 
-            {batchOverview.eligible_invoices.length === 0 ? (
+            {!isCurrentTarget ? (
+              <p className="text-ux-caption text-orac-text-muted">{exportError || "Loading invoices for this batch target…"}</p>
+            ) : eligibleInvoices.length === 0 ? (
               <p className="text-ux-caption text-orac-text-muted">No active issued invoices found for positional batching.</p>
             ) : (
               <ul className="space-y-2">
-                {batchOverview.eligible_invoices.map((inv) => {
+                {eligibleInvoices.map((inv) => {
                   const selected = selectedInvoiceIds.includes(inv.invoice_id);
                   return (
                     <li key={inv.invoice_id} className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-orac-border bg-orac-surface px-3 py-2">
@@ -318,7 +334,7 @@ export default function PastelParallelReviewPanel({ invoices = [], user }) {
                           </span>
                         </div>
                         <div className="text-ux-caption text-orac-text-muted">
-                          Date: {inv.sage_date || "Invalid"} · Excl USD {formatAmount(inv.exclusive_amount)} · Tax USD {formatAmount(inv.tax_amount)} · Incl USD {formatAmount(inv.inclusive_amount)}
+                          Date: {inv.sage_date || "Invalid"} · Excl {inv.currency} {formatAmount(inv.exclusive_amount)} · Tax {inv.currency} {formatAmount(inv.tax_amount)} · Incl {inv.currency} {formatAmount(inv.inclusive_amount)}
                         </div>
                         {inv.blockers?.length > 0 && (
                           <div className="text-ux-caption text-orac-danger-text">{inv.blockers[0].message}</div>

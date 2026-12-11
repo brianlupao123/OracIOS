@@ -361,12 +361,39 @@ test("Acceptance Case 7 — Pastel Rehearsal: positional Header/Detail export, s
   assert.equal(missingCode.statusCode, 409);
   assert.equal(missingCode.body.code, "PASTEL_CUSTOMER_CODE_MISSING");
 
-  // Map approved customer code for Apex
-  const mapped = call(updatePastelMappings, db, store, fin.id, {
-    body: { customer_codes: { c_apex: "APEX01" } }
+  const admin = findUser(db, roles.ADMIN);
+  const companyMapping = call(updatePastelMappings, db, store, fin.id, {
+    body: { customer_codes: { c_apex: "LIVE01" } }
+  });
+  assert.equal(companyMapping.statusCode, 200);
+  const rehearsal = call(getPastelBatches, db, store, fin.id);
+  assert.equal(rehearsal.body.data.eligible_invoices[0].customer_account_code, null);
+
+  const financeSettings = call(updatePastelMappings, db, store, fin.id, {
+    body: { mode: "test_company_rehearsal", home_currency: "ZAR" }
+  });
+  assert.equal(financeSettings.statusCode, 403);
+  const mapped = call(updatePastelMappings, db, store, admin.id, {
+    body: {
+      mode: "test_company_rehearsal",
+      home_currency: "USD",
+      customer_codes: { c_apex: "APEX01" },
+      gl_accounts: { "SALES-SERVICE": "4010/000" },
+      tax_codes: { unconfigured: "02" },
+      tax_rates: { "02": 0 }
+    }
   });
   assert.equal(mapped.statusCode, 200);
   assert.equal(mapped.body.data.customer_codes.c_apex, "APEX01");
+  assert.equal(db.clients.find((client) => client.id === "c_apex").pastel_account_code, "LIVE01");
+  const invalidRate = call(updatePastelMappings, db, store, admin.id, {
+    body: { mode: "test_company_rehearsal", tax_rates: { "02": 0.15 } }
+  });
+  assert.equal(invalidRate.body.code, "PASTEL_ZERO_TAX_REQUIRED");
+  const company = call(getPastelBatches, db, store, fin.id, { query: { mode: "production_staged" } });
+  assert.equal(company.body.data.eligible_invoices[0].customer_account_code, "LIVE01");
+  assert.equal(company.body.data.mapping.gl_accounts["SALES-SERVICE"], "4000/000");
+  assert.equal(company.body.data.mapping.tax_codes.unconfigured, "00");
 
   // Export rehearsal batch -> posted MUST remain false & pastel_document_number MUST remain null
   const created = call(createPastelBatch, db, store, fin.id, {
@@ -408,9 +435,10 @@ test("Acceptance Case 7 — Pastel Rehearsal: positional Header/Detail export, s
   ]);
   assert.equal(header[11], "ORAC Inv:INV-2026-001");
   assert.equal(header[19], "0");
+  assert.equal(header[20], "15/11/2026");
   assert.equal(header[24], "1.000000");
-  assert.equal(lines[1], "Detail,0.00,20.0000,20.00,20.00,HRS,00,0,0,4000/000,Field service labour,6,,");
-  assert.equal(lines[2], "Detail,0.00,2.0000,50.00,50.00,EACH,00,0,0,4100/000,Wear liner plates,6,,");
+  assert.equal(lines[1], "Detail,0.00,20.0000,20.00,20.00,HRS,02,0,0,4010/000,Field service labour,6,,");
+  assert.equal(lines[2], "Detail,0.00,2.0000,50.00,50.00,EACH,02,0,0,4100/000,Wear liner plates,6,,");
 
   db.pastel_export_batches.push({ id: "old-format", positional_csv: "obsolete sample" });
   const obsolete = call(downloadPastelBatchCsv, db, store, fin.id, { params: { id: "old-format" } });
@@ -542,12 +570,13 @@ test("Pastel demo export uses the approved currency, item, store, period and tax
     { code: "PASTEL_TAX_RATE_INVALID" }
   );
   assert.equal(db.clients[0].pastel_account_code, undefined);
-  updatePastelMappingConfig(db, store, actor, { customer_codes: { demo: "ABB029" } });
+  updatePastelMappingConfig(db, store, actor, { mode: "test_company_rehearsal", customer_codes: { demo: "ABB029" } });
   assert.throws(() => createPastelExportBatch(db, store, actor, payload), {
     code: "PASTEL_CURRENCY_MISMATCH"
   });
 
   updatePastelMappingConfig(db, store, actor, {
+    mode: "test_company_rehearsal",
     customer_codes: { demo: "ABB029" },
     home_currency: "ZAR",
     tax_codes: { taxable: "15" },
@@ -558,6 +587,7 @@ test("Pastel demo export uses the approved currency, item, store, period and tax
   const [header, detail] = batch.positional_csv.split("\r\n").map((row) => row.split(","));
   assert.equal(header.length, 29);
   assert.deepEqual(header.slice(4, 7), ["ABB029", "10", "11/12/2026"]);
+  assert.equal(header[20], "11/12/2026");
   assert.equal(header[24], "1.000000");
   assert.deepEqual(detail, [
     "Detail", "0.00", "1.0000", "3000.00", "3450.00", "EACH", "15", "0", "0",

@@ -56,6 +56,11 @@ If the system blocks invoicing, resolve the specific failed prerequisite. Do not
 Use the dedicated invoice-void action only when a correction is necessary. It requires a non-empty reason and Finance or Admin authority. A paid invoice cannot be voided by this process. A successful void creates an audit event.
 
 ## Pastel Export
+The Finance page keeps review CSVs separate from Sage Partner positional batches. A positional export remains **Not Posted** until the test-company import has been compared with the ORAC batch reference and control totals, and the assigned Sage document number is recorded through reconciliation. Do not mark an export posted merely because Sage reported an import.
+
+The batch target must be explicit. Use **Test company rehearsal** for fictional or approved test-company checks; its customer, currency, sales GL and tax mappings are isolated from **Company accounts** mappings. Admin maintains these settings under **Administration → Company profile → Sage Pastel settings**. Finance confirms the target-company values and approved accounting decisions with the accountant before Admin saves them. Finance remains responsible for selecting the correct invoice and period, importing without posting, checking customer/item/store/quantity/tax and exclusive/tax/inclusive totals, and recording the Pastel document number and outcome. A successful rehearsal is required before company-account batches become eligible, but it does not itself authorize posting.
+
+The Sage Partner header includes both the invoice date and the matching document date. Keep the positional export date valid; do not leave the document date blank in new batches. If a previously imported demo invoice has a blank date and Sage refuses to close it, leave it unposted and use a fresh corrected rehearsal file.
 
 Pastel export is an accounting handoff after the operational and invoice controls are satisfied. Retain the source invoice and audit trail; the export does not replace them.
 

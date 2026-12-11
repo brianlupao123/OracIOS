@@ -26,6 +26,7 @@ import ErrorSummary from "../components/ui/ErrorSummary.jsx";
 import { CLIENT_FORM_FIELDS, fieldForServerMessage, validateClientFields, withoutProblems } from "../adminEntityFormModel.js";
 import RecordOfWorkDossier from "../components/RecordOfWorkDossier.jsx";
 import AdminUserFormModal from "../components/AdminUserFormModal.jsx";
+import PastelMappingSettings from "../components/PastelMappingSettings.jsx";
 
 function SearchField({ label, value, onChange, placeholder }) {
   return (
@@ -574,6 +575,8 @@ export default function AdminPage({ user }) {
             </form>
           </div>
         )}
+
+        {activeTab === "profile" && user.role === "Admin" && <PastelMappingSettings clients={clients} />}
 
         {activeTab === "access-requests" && canManageUsers && (
           <div className="pt-4 animate-in fade-in">
