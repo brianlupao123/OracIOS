@@ -216,6 +216,8 @@ function buildLinesPayload(lines) {
     if (line?.resource_role && line.resource_role !== "-") item.resource_role = String(line.resource_role).trim();
     if (line?.work_package_id) item.work_package_id = line.work_package_id;
     if (line?.item_type) item.item_type = line.item_type;
+    if (line?.rate_item_key) item.rate_item_key = line.rate_item_key;
+    if (line?.rate_item_key && line?.rate_source_line_id) item.rate_source_line_id = line.rate_source_line_id;
     return item;
   });
 }

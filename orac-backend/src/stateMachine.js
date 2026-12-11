@@ -27,6 +27,28 @@ function getDispatch(db, quoteId) {
   return db.dispatch_cards.find((job) => job.quotation_id === quoteId);
 }
 
+export function assertQuoteReadyToSend(db, quote) {
+  const lines = quoteLines(db, quote.id);
+  if (!quote.client_id || lines.length === 0) {
+    throw Object.assign(new Error("Quote needs a client and at least one line before it can be sent."), { status: 400 });
+  }
+  if (quote.source_lead_id) {
+    const billable = lines.filter((line) => !line.item_type || line.item_type === "standard");
+    if (!billable.length || billable.some((line) => !(Number(line.quantity) > 0) || !(Number(line.unit_price) > 0))) {
+      throw Object.assign(new Error("Confirm the billable quantities and rates before sending this linked quotation."), { status: 400, code: "QUOTE_PRICING_INCOMPLETE" });
+    }
+  }
+  if (quote.tax_status === "unconfigured") {
+    throw Object.assign(new Error("Cannot issue quotation with unconfigured tax status. A configured tax treatment is required."), { status: 400 });
+  }
+  // Production environments reject provisional tax treatment — only approved
+  // taxable, zero-rated, or exempt configurations may be sent to clients.
+  const requireApprovedTax = (process.env.NODE_ENV || "development") === "production" || process.env.ORAC_REQUIRE_APPROVED_TAX === "true";
+  if (requireApprovedTax && (quote.tax_status === "provisional" || !quote.tax_approved)) {
+    throw Object.assign(new Error("Production quotation issuance requires approved tax configuration. Provisional tax treatment is restricted to development/test fixtures."), { status: 400 });
+  }
+}
+
 function validateTransition(db, quote, targetState, payload, actor) {
   if (!allowedTransitions[quote.status]?.includes(targetState)) {
     throw Object.assign(new Error(`Illegal transition: ${quote.status} -> ${targetState}.`), { status: 400 });
@@ -34,18 +56,7 @@ function validateTransition(db, quote, targetState, payload, actor) {
 
   if (targetState === "Sent") {
     requirePermission(actor, "sendQuote");
-    if (!quote.client_id || quoteLines(db, quote.id).length === 0) {
-      throw Object.assign(new Error("Quote needs a client and at least one line before it can be sent."), { status: 400 });
-    }
-    if (quote.tax_status === "unconfigured") {
-      throw Object.assign(new Error("Cannot issue quotation with unconfigured tax status. A configured tax treatment is required."), { status: 400 });
-    }
-    // Production environments reject provisional tax treatment — only approved
-    // taxable, zero-rated, or exempt configurations may be sent to clients.
-    const requireApprovedTax = (process.env.NODE_ENV || "development") === "production" || process.env.ORAC_REQUIRE_APPROVED_TAX === "true";
-    if (requireApprovedTax && (quote.tax_status === "provisional" || !quote.tax_approved)) {
-      throw Object.assign(new Error("Production quotation issuance requires approved tax configuration. Provisional tax treatment is restricted to development/test fixtures."), { status: 400 });
-    }
+    assertQuoteReadyToSend(db, quote);
   }
 
   if (targetState === "Approved_Pending_PO") {
@@ -115,6 +126,7 @@ function createDispatch(db, store, quote, payload, actor) {
       quotation_id: quote.id,
       purchase_order_id: po?.id || null,
       equipment_tag_id: quote.equipment_tag_id || null,
+      ...(quote.mine_site_id ? { mine_site_id: quote.mine_site_id, mine_site_name: quote.mine_site_name } : {}),
       dispatch_number: `JOB-${String(db.dispatch_cards.length + 1).padStart(4, "0")}`,
       status: "active",
       site_contact: payload.site_contact || "",

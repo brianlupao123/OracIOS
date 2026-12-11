@@ -147,6 +147,19 @@ export function toTriageView(record, db) {
  * createLead shape (coreController.js) plus traceability fields. Only data
  * ORAC already holds is used; nothing is invented.
  */
+export function linkedQuoteRequest(db, quote) {
+  const lead = lookup(db.leads, quote.source_lead_id);
+  if (!lead || lead.client_id !== quote.client_id) return null;
+  const request = lookup(db.service_requests, lead.service_request_id);
+  return request?.client_id === quote.client_id ? request : null;
+}
+
+export function linkedQuoteSite(db, quote) {
+  const request = linkedQuoteRequest(db, quote);
+  const site = lookup(db.mine_sites, request?.mine_site_id);
+  return site?.client_id === quote.client_id ? site : null;
+}
+
 export function buildLeadFromRequest(record, db, leadId, timestamp) {
   const client = lookup(db.clients, record.client_id);
   const requester = lookup(db.users, record.created_by_user_id);

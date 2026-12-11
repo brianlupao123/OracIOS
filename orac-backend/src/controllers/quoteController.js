@@ -5,8 +5,11 @@ import { v5Enabled, getV5Policy } from "../v5CommercialWorkflow.js";
 import { calculateV5QuoteLines, quoteTotal } from "../v5QuoteRules.js";
 import { calculateQuoteFinancials } from "../quoteCalculation.js";
 import { validateLeadLink } from "../recordTrail.js";
+import { linkedQuoteSite, resolveOwnedReferences } from "../serviceRequestRules.js";
+import { resolvePublishedRateEntry } from "../rateBooks.js";
 import { isQuoteInSalesPortfolio } from "./coreController.js";
 import { recordCommunicationEvidence } from "../services/communicationAuditService.js";
+import { assertAcceptedQuoteEmail } from "../services/quotationEmailService.js";
 
 function getActor(req) {
   return req.db.users.find((u) => u.id === req.user.id);
@@ -120,6 +123,42 @@ export function resolveRevisionSalesOwnerId(db, actor, original, bodySalesOwnerI
   return null;
 }
 
+function pricedQuoteLines(db, clientId, lines, existingLines = []) {
+  return lines.map((line) => {
+    if (!line.rate_item_key) return line;
+    const saved = existingLines.find((item) =>
+      item.id === line.rate_source_line_id && item.rate_item_key === line.rate_item_key && item.rate_book_version_id
+    );
+    if (saved) {
+      return {
+        ...line,
+        unit_price: saved.unit_price,
+        unit_of_measure: saved.unit_of_measure,
+        rate_book_version_id: saved.rate_book_version_id
+      };
+    }
+    const rate = resolvePublishedRateEntry(db, { client_id: clientId, item_key: line.rate_item_key });
+    if (!rate || rate.currency !== "USD") {
+      throw new Error("No effective USD selling rate is available for " + line.rate_item_key + ".");
+    }
+    if (line.unit_price !== rate.entry.unit_rate_cents / 100 || line.unit_of_measure !== rate.entry.unit_of_measure) {
+      throw new Error("The published rate or unit changed. Select " + line.rate_item_key + " again before saving.");
+    }
+    return {
+      ...line,
+      unit_price: rate.entry.unit_rate_cents / 100,
+      unit_of_measure: rate.entry.unit_of_measure,
+      rate_book_version_id: rate.rate_book_version_id
+    };
+  });
+}
+
+function rateProvenance(line) {
+  return line.rate_book_version_id
+    ? { rate_item_key: line.rate_item_key, rate_book_version_id: line.rate_book_version_id }
+    : {};
+}
+
 export const createQuote = (req, res) => {
   const actor = getActor(req);
   requirePermission(actor, "createQuote");
@@ -142,17 +181,29 @@ export const createQuote = (req, res) => {
   const leadLink = validateLeadLink(req.db, { leadId: body.source_lead_id, clientId: client.id });
   if (!leadLink.ok) return res.status(leadLink.status).json({ success: false, code: leadLink.code, message: leadLink.message });
 
+  const site = linkedQuoteSite(req.db, { source_lead_id: leadLink.leadId, client_id: client.id });
+  if (site && body.equipment_tag_id && !resolveOwnedReferences(req.db, client.id, {
+    mine_site_id: site.id, equipment_tag_id: body.equipment_tag_id
+  }).ok) {
+    return res.status(400).json({ success: false, message: "The equipment must belong to the request site." });
+  }
   const taxConfiguration = resolveQuoteTaxConfiguration(req.db, body);
-  const financials = calculateQuoteFinancials({
-    lines: body.lines,
-    discountPercent: body.discount_percent ?? 0,
-    taxStatus: taxConfiguration.taxStatus,
-    appliedTaxRate: taxConfiguration.appliedTaxRate
-  });
+  let financials;
+  try {
+    financials = calculateQuoteFinancials({
+      lines: pricedQuoteLines(req.db, client.id, body.lines),
+      discountPercent: body.discount_percent ?? 0,
+      taxStatus: taxConfiguration.taxStatus,
+      appliedTaxRate: taxConfiguration.appliedTaxRate
+    });
+  } catch (error) {
+    return res.status(400).json({ success: false, message: error.message });
+  }
 
   const lines = financials.lines.map((line) => {
     return {
       id: req.store.id("ql"),
+      ...rateProvenance(line),
       catalog_item_id: line.catalog_item_id || null,
       description: line.description,
       quantity: line.quantity,
@@ -174,6 +225,7 @@ export const createQuote = (req, res) => {
     quote_number: `Q-${String(req.db.quotes.length + 1).padStart(4, "0")}`,
     client_id: client.id,
     equipment_tag_id: body.equipment_tag_id || null,
+    ...(site ? { mine_site_id: site.id, mine_site_name: site.name } : {}),
     ...(leadLink.leadId ? { source_lead_id: leadLink.leadId } : {}),
     status: "Draft",
     currency: "USD",
@@ -246,6 +298,8 @@ export const createQuoteRevision = (req, res) => {
     quote_number: `${rootQuote.quote_number}-R${revisionNumber}`,
     client_id: original.client_id,
     equipment_tag_id: original.equipment_tag_id || null,
+    ...(original.mine_site_id ? { mine_site_id: original.mine_site_id, mine_site_name: original.mine_site_name } : {}),
+    ...(original.source_lead_id ? { source_lead_id: original.source_lead_id } : {}),
     status: "Draft",
     total_amount: quoteTotal(lines),
     currency: policy.currency,
@@ -369,6 +423,33 @@ export const updateQuote = (req, res) => {
     }
   }
 
+  const site = linkedQuoteSite(req.db, quote);
+  const nextTagId = body.equipment_tag_id === undefined ? quote.equipment_tag_id : body.equipment_tag_id;
+  const siteId = quote.mine_site_id || site?.id;
+  if (siteId && nextTagId && nextTagId !== quote.equipment_tag_id && !resolveOwnedReferences(req.db, quote.client_id, {
+    mine_site_id: siteId, equipment_tag_id: nextTagId
+  }).ok) {
+    return res.status(400).json({ success: false, message: "The equipment must belong to the request site." });
+  }
+
+  const taxConfiguration = resolveQuoteTaxConfiguration(req.db, body);
+  const existingLines = req.db.quote_lines.filter((line) => line.quotation_id === quote.id);
+  let financials;
+  try {
+    financials = calculateQuoteFinancials({
+      lines: body.lines ? pricedQuoteLines(req.db, quote.client_id, body.lines, existingLines) : existingLines,
+      discountPercent: body.discount_percent ?? quote.discount_percent ?? 0,
+      taxStatus: taxConfiguration.taxStatus,
+      appliedTaxRate: taxConfiguration.appliedTaxRate
+    });
+  } catch (error) {
+    return res.status(400).json({ success: false, message: error.message });
+  }
+
+  if (site && !quote.mine_site_id) {
+    quote.mine_site_id = site.id;
+    quote.mine_site_name = site.name;
+  }
   if (body.description) quote.description = body.description;
   if (body.equipment_tag_id !== undefined) quote.equipment_tag_id = body.equipment_tag_id || null;
   if (body.scope_summary !== undefined) quote.scope_summary = body.scope_summary;
@@ -376,18 +457,6 @@ export const updateQuote = (req, res) => {
   if (body.work_packages !== undefined) quote.work_packages = body.work_packages;
   if (body.validity_days !== undefined) quote.validity_days = body.validity_days;
   if (body.discount_percent !== undefined) quote.discount_percent = body.discount_percent;
-
-  const currentLines = body.lines && Array.isArray(body.lines)
-    ? body.lines
-    : req.db.quote_lines.filter(l => l.quotation_id === quote.id);
-
-  const taxConfiguration = resolveQuoteTaxConfiguration(req.db, body);
-  const financials = calculateQuoteFinancials({
-    lines: currentLines,
-    discountPercent: quote.discount_percent ?? 0,
-    taxStatus: taxConfiguration.taxStatus,
-    appliedTaxRate: taxConfiguration.appliedTaxRate
-  });
 
   if (body.lines && Array.isArray(body.lines)) {
     // Remove existing lines
@@ -397,6 +466,7 @@ export const updateQuote = (req, res) => {
     const newLines = financials.lines.map((line) => ({
       id: req.store.id("ql"),
       quotation_id: quote.id,
+      ...rateProvenance(line),
       catalog_item_id: line.catalog_item_id || null,
       description: line.description,
       quantity: line.quantity,
@@ -455,10 +525,16 @@ export const transition = (req, res) => {
     // Do not let an authenticated but unauthorised caller trigger an audited
     // tax refresh or mutate a Draft by attempting issue.
     requirePermission(actor, "sendQuote");
-    refreshTaxConfigurationForIssue(req, quote, actor);
+    if (req.body.send_evidence_id) assertAcceptedQuoteEmail(req.db, quote.id, req.body.send_evidence_id);
+    else refreshTaxConfigurationForIssue(req, quote, actor);
+    const site = linkedQuoteSite(req.db, quote);
+    if (site && !quote.mine_site_id) {
+      quote.mine_site_id = site.id;
+      quote.mine_site_name = site.name;
+    }
   }
   const result = transitionQuote(req.db, req.store, req.params.id, req.body.target_state, req.body, actor);
-  if (req.body.target_state === "Sent") {
+  if (req.body.target_state === "Sent" && !req.body.send_evidence_id) {
     try {
       const client = req.db.clients?.find((c) => c.id === quote.client_id);
       recordCommunicationEvidence({

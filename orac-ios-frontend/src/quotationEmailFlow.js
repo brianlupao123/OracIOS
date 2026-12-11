@@ -11,7 +11,7 @@ export async function submitQuotationEmail({ payload, pending, send, markSent })
   }
 
   try {
-    await markSent(quoteId);
+    await markSent(quoteId, outcome.evidenceId);
   } catch (cause) {
     throw new Error("The mail server accepted the email. Retry saving the quotation status without sending another email.", { cause });
   }

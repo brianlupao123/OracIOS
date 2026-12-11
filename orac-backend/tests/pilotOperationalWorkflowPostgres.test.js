@@ -17,6 +17,8 @@
 
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
+import { readFileSync } from "node:fs";
+import { createServer as createTlsServer } from "node:tls";
 import test, { describe } from "node:test";
 import express from "express";
 import pg from "pg";
@@ -61,22 +63,22 @@ function createPilotDatabase() {
     users: [
       {
         id: "usr_pilot_admin",
-        name: "Brian Lupao (Admin)",
-        email: "Lupaobrian98@gmail.com",
+        name: "Pilot Admin",
+        email: "admin@orac-fixture.localdomain",
         role: "Admin",
         is_active: true
       },
       {
         id: "usr_pilot_sales",
-        name: "Brian Wabwile (Sales)",
-        email: "brianwabwile79@gmail.com",
+        name: "Pilot Sales",
+        email: "sales@orac-fixture.localdomain",
         role: "Sales",
         is_active: true
       },
       {
         id: "usr_pilot_client",
         name: "Pilot Client Viewer",
-        email: "lupaob1@gmail.com",
+        email: "client@orac-fixture.localdomain",
         role: "Client Viewer",
         client_id: "cli_pilot_01",
         is_active: true
@@ -113,9 +115,9 @@ function createPilotDatabase() {
     clients: [
       {
         id: "cli_pilot_01",
-        name: "Freda Rebecca Gold Mine",
-        email: "lupaob1@gmail.com",
-        contact_email: "lupaob1@gmail.com",
+        name: "Fictional Ridge Mine Gold Mine",
+        email: "maintenance@fictional-mine.example",
+        contact_email: "maintenance@fictional-mine.example",
         contact_name: "Mine Procurement",
         currency: "USD",
         payment_terms: "30 days"
@@ -125,7 +127,7 @@ function createPilotDatabase() {
       {
         id: "site_pilot_01",
         client_id: "cli_pilot_01",
-        name: "Freda Rebecca Main Site",
+        name: "Fictional Ridge Mine Main Site",
         code: "FR-01"
       }
     ],
@@ -163,6 +165,11 @@ function createPilotDatabase() {
     ],
     quotes: [],
     quote_lines: [],
+    rate_book_versions: [{
+      id: "rb_conveyor_v1", book_kind: "commercial_selling", status: "published",
+      scope: "default", currency: "USD", version_number: 1, effective_from: "2020-01-01",
+      entries: [{ item_key: "CONVEYOR-OVERHAUL", description: "Conveyor overhaul labour", unit_of_measure: "hours", unit_rate_cents: 5000 }]
+    }],
     purchase_orders: [],
     client_prs: [],
     dispatch_cards: [],
@@ -227,6 +234,56 @@ async function request(baseUrl, path, actor, { method = "GET", body, headers = {
   return { status: res.status, headers: res.headers, body: text };
 }
 
+// Optional SMTP proof. This listener captures one fictional envelope on loopback
+// and never relays it to a mail provider.
+async function captureQuotationSmtp(sendPdf) {
+  const certFile = process.env.ORAC_TEST_SMTP_CERT;
+  const keyFile = process.env.ORAC_TEST_SMTP_KEY;
+  if (!certFile || !keyFile) return null;
+  const captured = {};
+  const server = createTlsServer({ cert: readFileSync(certFile), key: readFileSync(keyFile) }, (socket) => {
+    const responses = ["250 ORAC test sink", "334 Username", "334 Password", "235 Authenticated", "250 Sender OK", "250 Recipient OK", "354 Send data"];
+    let pending = "";
+    let step = 0;
+    socket.setEncoding("utf8");
+    socket.write("220 ORAC loopback SMTP\r\n");
+    socket.on("data", (chunk) => {
+      pending += chunk;
+      if (step < responses.length && pending.endsWith("\r\n")) {
+        if (step === 5) captured.recipient = pending.trim();
+        socket.write(responses[step++] + "\r\n");
+        pending = "";
+      } else if (step === responses.length && pending.endsWith("\r\n.\r\n")) {
+        captured.mime = pending;
+        step += 1;
+        pending = "";
+        socket.write("250 Accepted by test sink\r\n");
+      } else if (step > responses.length && pending.startsWith("QUIT")) {
+        socket.end("221 Bye\r\n");
+      }
+    });
+  });
+  await new Promise((resolve, reject) => server.listen(0, "127.0.0.1", resolve).once("error", reject));
+  const previous = process.env;
+  try {
+    process.env = {
+      ...previous, COMMUNICATIONS_DRY_RUN: "true", ORAC_QUOTATION_EMAIL_ENABLED: "true",
+      SMTP_HOST: "127.0.0.1", SMTP_PORT: String(server.address().port), SMTP_SECURE: "true",
+      SMTP_USER: "local-fixture-user", SMTP_PASS: "local-fixture-password",
+      SMTP_FROM: "orac@orac-fixture.localdomain"
+    };
+    const result = await sendPdf("client@orac-fixture.localdomain");
+    assert.equal(result.status, 200, result.body.message);
+    assert.equal(result.body.data.status, "accepted");
+    assert.equal(captured.recipient, "RCPT TO:<client@orac-fixture.localdomain>");
+    assert.match(captured.mime, /Content-Type: application\/pdf/i);
+    return result.body.data.evidenceId;
+  } finally {
+    process.env = previous;
+    await new Promise((resolve) => server.close(resolve));
+  }
+}
+
 describe("ORAC Operational Parallel Pilot (PILOT-20261120) - Real PostgreSQL Suite", { skip: skipSuite }, () => {
   let pool;
   let serverInstance;
@@ -234,9 +291,9 @@ describe("ORAC Operational Parallel Pilot (PILOT-20261120) - Real PostgreSQL Sui
   let store;
   let pilotDb;
 
-  const adminActor = { id: "usr_pilot_admin", role: "Admin", email: "Lupaobrian98@gmail.com" };
-  const salesActor = { id: "usr_pilot_sales", role: "Sales", email: "brianwabwile79@gmail.com" };
-  const clientActor = { id: "usr_pilot_client", role: "Client Viewer", email: "lupaob1@gmail.com", client_id: "cli_pilot_01" };
+  const adminActor = { id: "usr_pilot_admin", role: "Admin", email: "admin@orac-fixture.localdomain" };
+  const salesActor = { id: "usr_pilot_sales", role: "Sales", email: "sales@orac-fixture.localdomain" };
+  const clientActor = { id: "usr_pilot_client", role: "Client Viewer", email: "client@orac-fixture.localdomain", client_id: "cli_pilot_01" };
   const fin1Actor = { id: "usr_pilot_fin1", role: "Finance", email: "fin1@pilot.invalid" };
   const fin2Actor = { id: "usr_pilot_fin2", role: "Finance", email: "fin2@pilot.invalid" };
   const supActor = { id: "usr_pilot_sup", role: "Supervisor", email: "sup@pilot.invalid" };
@@ -275,7 +332,7 @@ describe("ORAC Operational Parallel Pilot (PILOT-20261120) - Real PostgreSQL Sui
     const origAllowlist = process.env.CONTROLLED_RECIPIENT_ALLOWLIST;
     const origDryRun = process.env.COMMUNICATIONS_DRY_RUN;
     const origRecordTrail = process.env.ORAC_RECORD_TRAIL_V1;
-    process.env.CONTROLLED_RECIPIENT_ALLOWLIST = "lupaob1@gmail.com";
+    process.env.CONTROLLED_RECIPIENT_ALLOWLIST = "client@orac-fixture.localdomain,other-client@orac-fixture.localdomain";
     process.env.COMMUNICATIONS_DRY_RUN = "true";
     process.env.ORAC_RECORD_TRAIL_V1 = "enabled";
 
@@ -291,8 +348,7 @@ describe("ORAC Operational Parallel Pilot (PILOT-20261120) - Real PostgreSQL Sui
         body: {
           title: "Pilot conveyor overhaul",
           service_need: "Inspect and overhaul the primary conveyor.",
-          mine_site_id: site.id,
-          equipment_tag_id: "tag_pilot_01"
+          mine_site_id: site.id
         }
       });
       assert.equal(submitted.status, 201, submitted.body.message);
@@ -303,7 +359,7 @@ describe("ORAC Operational Parallel Pilot (PILOT-20261120) - Real PostgreSQL Sui
         assert.equal(response.status, 200);
         const row = response.body.data.find((item) => item.id === requestId);
         assert.equal(row?.mine_site_id, site.id);
-        assert.equal(row?.equipment_tag_id, "tag_pilot_01");
+        assert.equal(row?.equipment_tag_id, null);
       }
       for (const decision of ["acknowledge", "accept"]) {
         const triaged = await request(baseUrl, "/service-requests/" + requestId + "/triage", salesActor, {
@@ -327,12 +383,11 @@ describe("ORAC Operational Parallel Pilot (PILOT-20261120) - Real PostgreSQL Sui
         body: {
           client_id: "cli_pilot_01",
           source_lead_id: leadId,
-          equipment_tag_id: "tag_pilot_01",
           currency: "USD",
           tax_status: "zero-rated",
           applied_tax_rate: 0,
           validity_days: 30,
-          description: "Freda Rebecca Primary Conveyor Overhaul",
+          description: "Fictional Ridge Mine Primary Conveyor Overhaul",
           lines: [
             {
               item_type: "standard",
@@ -340,7 +395,8 @@ describe("ORAC Operational Parallel Pilot (PILOT-20261120) - Real PostgreSQL Sui
               description: "Mechanical Artisan Conveyor Overhaul Service",
               quantity: 8,
               unit_price: 50,
-              total_price: 400
+              unit_of_measure: "hours",
+              rate_item_key: "CONVEYOR-OVERHAUL"
             },
             {
               item_type: "standard",
@@ -361,18 +417,49 @@ describe("ORAC Operational Parallel Pilot (PILOT-20261120) - Real PostgreSQL Sui
       assert.equal(quoteRes.body.data.status, "Draft");
       assert.equal(quoteRes.body.data.sales_owner_id, "usr_pilot_sales");
       assert.equal(quoteRes.body.data.total_amount, 750);
+      assert.equal(quoteRes.body.data.mine_site_id, site.id);
+      assert.equal(quoteRes.body.data.mine_site_name, site.name);
+      const pdf = await request(baseUrl, `/documents/quotes/${quoteId}.pdf`, salesActor);
+      assert.equal(pdf.status, 200);
+      assert.match(pdf.body, /^%PDF-/);
+      const wrongRate = await request(baseUrl, `/quotes/${quoteId}`, salesActor, {
+        method: "PATCH", body: {
+          lines: [{ description: "Wrong price", quantity: 8, unit_price: 49, unit_of_measure: "hours", rate_item_key: "CONVEYOR-OVERHAUL" }]
+        }
+      });
+      assert.equal(wrongRate.status, 400);
+      assert.match(wrongRate.body.message, /published rate or unit changed/i);
 
       // ═════════════════════════════════════════════════════════════════
       // STEP 2: Quotation Email & Transition (Draft → Sent)
       // ═════════════════════════════════════════════════════════════════
       console.log("==> [PILOT-20261120] STEP 2: Quotation Email & Transition");
+      const recipients = await request(baseUrl, "/communications/quotation-recipients/" + quoteId, salesActor);
+      assert.equal(recipients.status, 200);
+      assert.deepEqual(recipients.body.data, [{ email: "client@orac-fixture.localdomain", source: "Linked request contact" }]);
+
+      const sendPdf = (recipient_email) => request(baseUrl, "/communications/send-quotation-pdf", salesActor, {
+        method: "POST", body: { quote_id: quoteId, recipient_email }
+      });
+      const wrongRecipient = await sendPdf("other-client@orac-fixture.localdomain");
+      assert.equal(wrongRecipient.status, 403);
+      assert.equal(wrongRecipient.body.code, "QUOTE_RECIPIENT_NOT_ASSOCIATED");
+      const dryRun = await sendPdf("client@orac-fixture.localdomain");
+      assert.equal(dryRun.status, 200, dryRun.body.message);
+      assert.equal(dryRun.body.data.status, "dry_run");
+      assert.ok(dryRun.body.data.pdfSha256);
+      const smtpEvidenceId = await captureQuotationSmtp(sendPdf);
+      if (smtpEvidenceId) console.log("==> [PILOT-20261120] TLS SMTP sink accepted the linked quotation PDF");
+
+
       const sendRes = await request(baseUrl, `/quotes/${quoteId}/transition`, salesActor, {
         method: "POST",
         body: {
           target_state: "Sent",
+          ...(smtpEvidenceId ? { send_evidence_id: smtpEvidenceId } : {}),
           channel: "orac_system_dry_run",
-          recipient_email: "lupaob1@gmail.com",
-          recipient_name: "Freda Rebecca Procurement",
+          recipient_email: "client@orac-fixture.localdomain",
+          recipient_name: "Fictional Ridge Mine Procurement",
           notes: "[PILOT] Quotation issued to controlled client email"
         }
       });
@@ -387,7 +474,7 @@ describe("ORAC Operational Parallel Pilot (PILOT-20261120) - Real PostgreSQL Sui
           template_name: "quote_sent",
           subject: "Unauthorized Sales queue attempt",
           body: "Should be refused for non-Admin role.",
-          recipient_email: "lupaob1@gmail.com"
+          recipient_email: "client@orac-fixture.localdomain"
         }
       });
       assert.equal(salesQueueDenyRes.status, 403, "Sales must stay blocked (403) from Admin-only /communications/queue");
@@ -410,8 +497,8 @@ describe("ORAC Operational Parallel Pilot (PILOT-20261120) - Real PostgreSQL Sui
           template_name: "quote_sent",
           subject: "Quotation QT-PILOT-01 from ORAC Industrial Services",
           body: "Dear Client,\nPlease find attached our quotation for the conveyor overhaul.",
-          recipient_email: "lupaob1@gmail.com",
-          recipient_name: "Freda Rebecca Procurement",
+          recipient_email: "client@orac-fixture.localdomain",
+          recipient_name: "Fictional Ridge Mine Procurement",
           entity_type: "quote",
           entity_id: quoteId,
           auto_queue: true
@@ -420,7 +507,7 @@ describe("ORAC Operational Parallel Pilot (PILOT-20261120) - Real PostgreSQL Sui
       assert.equal(queueRes.status, 201, `Queue message failed: ${JSON.stringify(queueRes.body)}`);
       const messageId = queueRes.body.message.id;
       assert.equal(queueRes.body.message.status, "Queued");
-      assert.equal(queueRes.body.message.recipient_email, "lupaob1@gmail.com");
+      assert.equal(queueRes.body.message.recipient_email, "client@orac-fixture.localdomain");
 
       // Dispatch queued message (controlled safe dry-run)
       const dispatchMsgRes = await request(baseUrl, `/communications/queue/${messageId}/dispatch`, adminActor, {
@@ -690,7 +777,7 @@ describe("ORAC Operational Parallel Pilot (PILOT-20261120) - Real PostgreSQL Sui
         "Pastel CSV must contain explicit non-posting review banner"
       );
       assert.ok(pastelRes.body.includes(invoice.invoice_number), "CSV must include issued invoice number");
-      assert.ok(pastelRes.body.includes("Freda Rebecca Gold Mine"), "CSV must include client name");
+      assert.ok(pastelRes.body.includes("Fictional Ridge Mine Gold Mine"), "CSV must include client name");
       assert.ok(pastelRes.body.includes("400"), "CSV must include labour line amount 400");
       assert.ok(pastelRes.body.includes("350"), "CSV must include material line amount 350");
 
@@ -754,12 +841,22 @@ describe("ORAC Operational Parallel Pilot (PILOT-20261120) - Real PostgreSQL Sui
       const persistedQuote = persistedDb.quotes.find((q) => q.id === quoteId);
       assert.equal(persistedQuote.status, "Invoiced");
       assert.equal(persistedQuote.source_lead_id, leadId);
+      assert.equal(persistedQuote.mine_site_id, site.id);
+      const rateLine = persistedDb.quote_lines.find((line) => line.quotation_id === quoteId && line.rate_item_key);
+      assert.equal(rateLine.rate_book_version_id, "rb_conveyor_v1");
+      assert.equal(rateLine.line_total_cents, 40000);
+      if (smtpEvidenceId) {
+        assert.equal(persistedDb.communication_evidence.find((row) => row.id === smtpEvidenceId)?.status, "accepted");
+        assert.equal(persistedDb.communication_evidence.some((row) =>
+          row.entity_id === quoteId && row.status === "manual-external"
+        ), false);
+      }
       const persistedLead = persistedDb.leads.find((lead) => lead.id === leadId);
       assert.equal(persistedLead.service_request_id, requestId);
       const persistedRequest = persistedDb.service_requests.find((entry) => entry.id === requestId);
       assert.equal(persistedRequest.converted_lead_id, leadId);
       assert.equal(persistedRequest.mine_site_id, site.id);
-      assert.equal(persistedRequest.equipment_tag_id, "tag_pilot_01");
+      assert.equal(persistedRequest.equipment_tag_id, null);
 
       const persistedPo = persistedDb.purchase_orders.find((p) => p.quotation_id === quoteId);
       assert.equal(persistedPo.status, "verified");

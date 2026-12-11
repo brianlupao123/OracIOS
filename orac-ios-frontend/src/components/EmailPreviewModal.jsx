@@ -2,11 +2,15 @@ import React, { useEffect, useState } from "react";
 import Modal from "./Modal.jsx";
 import Button from "./ui/Button.jsx";
 import Input from "./ui/Input.jsx";
+import Select from "./ui/Select.jsx";
 
 export default function EmailPreviewModal({
   isOpen,
   onClose,
   recipient,
+  recipientOptions,
+  onRecipientChange,
+  recipientMessage,
   subject,
   bodyText,
   referenceId,
@@ -105,10 +109,22 @@ export default function EmailPreviewModal({
           <label className="block text-ux-caption font-semibold uppercase tracking-wider text-orac-text-secondary mb-1">
             Recipient
           </label>
-          <Input
-            readOnly
-            value={recipient || "No email address found"}
-          />
+          {recipientOptions?.length ? (
+            <Select
+              aria-label="Quotation recipient"
+              value={recipient}
+              onChange={(event) => onRecipientChange(event.target.value)}
+              disabled={submitting}
+            >
+              <option value="">Choose an approved quotation recipient</option>
+              {recipientOptions.map(({ email, source }) => (
+                <option key={email} value={email}>{email} ({source})</option>
+              ))}
+            </Select>
+          ) : (
+            <Input readOnly value={recipient || "No approved address available"} />
+          )}
+          {recipientMessage && <p className="mt-1 text-ux-caption text-orac-text-secondary">{recipientMessage}</p>}
         </div>
 
         <div>

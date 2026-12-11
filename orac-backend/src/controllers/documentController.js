@@ -1,3 +1,4 @@
+import { linkedQuoteSite } from "../serviceRequestRules.js";
 import { roles } from "../permissions.js";
 import { toPublicUser } from "../accountTokens.js";
 import { CLIENT_VISIBLE_QUOTE_STATUSES } from "./coreController.js";
@@ -147,7 +148,7 @@ function hierarchyForEquipment(db, equipment) {
 // Document payloads carry the public user shape only: the raw record holds a password hash and, for
 // contractors, the encrypted payment-details envelope.
 function findUser(db, id) {
-  const user = id ? db.users.find((u) => u.id === id) || null : null;
+  const user = id ? db.users?.find((u) => u.id === id) || null : null;
   return user ? toPublicUser(user) : null;
 }
 
@@ -156,7 +157,7 @@ function findQuoteDoc(db, id) {
   if (!quote) return null;
   const client = db.clients.find((c) => c.id === quote.client_id);
   const lines = db.quote_lines.filter((l) => l.quotation_id === quote.id);
-  const equipment = db.equipment_tags.find((e) => e.id === quote.equipment_tag_id);
+  const equipment = db.equipment_tags?.find((e) => e.id === quote.equipment_tag_id);
   const preparedBy = findUser(db, quote.sales_owner_id || quote.created_by);
   const approvedBy = findUser(db, quote.approved_by || quote.commercial_approved_by);
   const lead = quote.source_lead_id ? (db.leads || []).find((l) => l.id === quote.source_lead_id) : null;
@@ -168,6 +169,7 @@ function findQuoteDoc(db, id) {
     lines,
     equipment,
     hierarchy: hierarchyForEquipment(db, equipment),
+    request_site_name: quote.mine_site_name || (quote.status === "Draft" ? linkedQuoteSite(db, quote)?.name : null),
     prepared_by_user: preparedBy,
     approved_by_user: approvedBy,
     request_reference: requestRef,
@@ -450,7 +452,15 @@ export const getQuotePdf = (req, res) => {
   const doc = findQuoteDoc(req.db, req.params.id);
   if (!doc) return res.status(404).json({ success: false, message: "Quote not found." });
   if (!assertQuoteAccess(req, res, doc)) return;
+  sendControlledPdf(res, controlledQuoteModel(doc));
+};
 
+export function buildControlledQuoteModel(db, quoteId) {
+  const doc = findQuoteDoc(db, quoteId);
+  return doc ? controlledQuoteModel(doc) : null;
+}
+
+function controlledQuoteModel(doc) {
   const q = doc.quote;
 
   // --- Build work-package-grouped line items ---
@@ -472,7 +482,7 @@ export const getQuotePdf = (req, res) => {
   sections.push({
     type: "keyvalue",
     heading: "Site Reference",
-    items: [{ label: "Location", ...hierarchyValue(doc.hierarchy) }]
+    items: [{ label: "Location", ...(doc.request_site_name ? { value: doc.request_site_name } : hierarchyValue(doc.hierarchy)) }]
   });
 
   // Scope Summary (if present)
@@ -656,7 +666,7 @@ export const getQuotePdf = (req, res) => {
     { label: "Tax / Tag", value: `${taxStatusLabel}${doc.equipment?.tag_code ? ` · ${doc.equipment.tag_code}` : ""}` }
   ];
 
-  const model = {
+  return {
     documentType: "QUOTATION",
     documentTypeLabel: "Controlled Quotation",
     documentNumber: q.quote_number || null,
@@ -668,8 +678,7 @@ export const getQuotePdf = (req, res) => {
     headerMeta,
     sections
   };
-  sendControlledPdf(res, model);
-};
+}
 
 export const getJobCardPdf = (req, res) => {
   if (!assertDocumentRole(req, res, [roles.ADMIN, roles.MANAGEMENT, roles.OPERATIONS, roles.SUPERVISOR, roles.FINANCE, roles.TECHNICIAN], "Role cannot view job card documents.")) return;

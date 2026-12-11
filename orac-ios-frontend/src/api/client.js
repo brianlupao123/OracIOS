@@ -1366,6 +1366,7 @@ export const communications = {
   getTimeline(entityType, entityId) { return request(`/communications/timeline/${encodeURIComponent(entityType)}/${encodeURIComponent(entityId)}`); },
   recordEvidence(payload) { return request("/communications/evidence", { method: "POST", body: JSON.stringify(payload) }); },
   recordExternalSend(payload) { return request("/communications/record-external-send", { method: "POST", body: JSON.stringify(payload) }); },
+  quotationRecipients(quoteId) { return request("/communications/quotation-recipients/" + encodeURIComponent(quoteId)); },
   sendQuotationPdf(payload) { return request("/communications/send-quotation-pdf", { method: "POST", body: JSON.stringify(payload) }); },
   resolveQuotationSend(payload) { return request("/communications/quotation-pdf-recovery", { method: "POST", body: JSON.stringify(payload) }); },
   getDigest(params = {}) {

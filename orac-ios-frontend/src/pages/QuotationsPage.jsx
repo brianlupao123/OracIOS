@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useSearchParams } from "react-router-dom";
-import { admin, assistant, collections, communications, documents, quotes as quotesApi } from "../api/client.js";
+import { admin, assistant, collections, communications, documents, quotes as quotesApi, rateBooks } from "../api/client.js";
 import PageHeaderBanner from "../components/PageHeaderBanner.jsx";
 import Modal from "../components/Modal.jsx";
 import RecordAnalysisModal from "../components/RecordAnalysisModal.jsx";
@@ -11,6 +11,8 @@ import StatusBadge from "../components/StatusBadge.jsx";
 import { ICONS } from "../components/icons.jsx";
 import { ErrorBanner, PageEmptyState, PageLoadingSkeleton } from "../components/PageStates.jsx";
 import Button from "../components/ui/Button.jsx";
+import Field from "../components/ui/Field.jsx";
+import Select from "../components/ui/Select.jsx";
 import { v5CommercialEnabled } from "../v5CommercialFlags.js";
 import { recordAnalysisVisible } from "../recordAnalysisFlags.js";
 import {
@@ -25,14 +27,6 @@ import {
 // / transition), which is the sole authority on the lifecycle, permissions
 // and tenancy - this page only decides which buttons make sense to show.
 //
-// Two collections this workflow would benefit from - the priced catalog and
-// equipment-tag labels - are not readable by the Sales role today
-// (collectionGuards in coreController.js). Rather than widen that access to
-// fill a lookup, every line here is a plain, manually-priced free-text line
-// (catalog_item_id is always sent as null), and equipment context is limited
-// to whatever the ID a lead already carries. See ROLE_OWNER_DECISIONS in the
-// delivery packet, items #C-1 and #C-2.
-
 const emptyForm = () => ({
   client_id: "",
   equipment_tag_id: "",
@@ -69,6 +63,8 @@ export default function QuotationsPage({ user }) {
   const [leads, setLeads] = useState([]);
   const [clients, setClients] = useState([]);
   const [companyProfile, setCompanyProfile] = useState(null);
+  const [sellingBooks, setSellingBooks] = useState([]);
+  const [sellingBookError, setSellingBookError] = useState("");
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [leadLoadError, setLeadLoadError] = useState("");
@@ -95,6 +91,9 @@ export default function QuotationsPage({ user }) {
   const [approvalExceptionError, setApprovalExceptionError] = useState("");
   const [filterMode, setFilterMode] = useState("all");
   const [emailPreviewQuote, setEmailPreviewQuote] = useState(null);
+  const [emailOptions, setEmailOptions] = useState([]);
+  const [selectedRecipient, setSelectedRecipient] = useState("");
+  const [recipientMessage, setRecipientMessage] = useState("");
   const pendingQuoteStatus = useRef(new Map());
   const formErrorRef = useRef(null);
   const isManagement = user?.role === "Management";
@@ -106,8 +105,9 @@ export default function QuotationsPage({ user }) {
     setLoading(true);
     setError("");
     setLeadLoadError("");
+    setSellingBookError("");
     try {
-      const [quotesData, linesData, leadsData, clientsData, profileData] = await Promise.all([
+      const [quotesData, linesData, leadsData, clientsData, profileData, bookData] = await Promise.all([
         collections.list("quotes"),
         collections.list("quote_lines"),
         collections.list("leads").catch(() => {
@@ -115,13 +115,18 @@ export default function QuotationsPage({ user }) {
           return [];
         }),
         collections.list("clients"),
-        admin.getCompanyProfile().catch(() => null)
+        admin.getCompanyProfile().catch(() => null),
+        rateBooks.list({ book_kind: "commercial_selling", status: "published" }).catch(() => {
+          setSellingBookError("Published selling rates could not be loaded.");
+          return [];
+        })
       ]);
       setQuoteList(Array.isArray(quotesData) ? quotesData : []);
       setLineItems(Array.isArray(linesData) ? linesData : []);
       setLeads(Array.isArray(leadsData) ? leadsData : []);
       setClients(Array.isArray(clientsData) ? clientsData : []);
       setCompanyProfile(profileData);
+      setSellingBooks(Array.isArray(bookData) ? bookData : []);
     } catch (err) {
       setError(err.message);
     } finally {
@@ -133,6 +138,25 @@ export default function QuotationsPage({ user }) {
 
   const clientName = useCallback((clientId) => clients.find((c) => c.id === clientId)?.name || clientId || "\u2014", [clients]);
   const linesFor = useCallback((quoteId) => lineItems.filter((line) => line.quotation_id === quoteId), [lineItems]);
+  const sellingRates = useMemo(() => {
+    const date = new Date().toISOString().slice(0, 10);
+    const books = sellingBooks.filter((book) =>
+      book.effective_from <= date && (!book.effective_to || book.effective_to >= date) &&
+      (book.scope !== "client" || book.client_id === form.client_id)
+    ).sort((a, b) =>
+      Number(b.scope === "client") - Number(a.scope === "client") ||
+      b.effective_from.localeCompare(a.effective_from) ||
+      b.version_number - a.version_number
+    );
+    const rates = new Map();
+    for (const book of books) {
+      for (const entry of book.entries || []) {
+        if (entry.is_active !== false && !rates.has(entry.item_key)) rates.set(entry.item_key, entry);
+      }
+    }
+    return rates;
+  }, [sellingBooks, form.client_id]);
+
   const quoteTaxPreview = useMemo(() => {
     const configuration = companyProfile?.quotation_tax_configuration;
     if (configuration?.approved) {
@@ -170,7 +194,7 @@ export default function QuotationsPage({ user }) {
     setModalMode("create");
     setEditingId("");
     if (lead) {
-      setForm({ ...emptyForm(), ...prefillFromLead(lead, { linkSource: analysisVisible }) });
+      setForm({ ...emptyForm(), ...prefillFromLead(lead, { linkSource: analysisVisible }), mine_site_name: lead.mine_site || "" });
     } else {
       setForm(emptyForm());
     }
@@ -207,6 +231,8 @@ export default function QuotationsPage({ user }) {
     setForm({
       client_id: quote.client_id || "",
       equipment_tag_id: quote.equipment_tag_id || "",
+      source_lead_id: quote.source_lead_id || "",
+      mine_site_name: quote.mine_site_name || leads.find((lead) => lead.id === quote.source_lead_id && lead.client_id === quote.client_id)?.mine_site || "",
       currency: quote.currency || "USD",
       tax_status: quote.tax_status || "provisional",
       applied_tax_rate: quote.applied_tax_rate ?? 0.15,
@@ -217,6 +243,8 @@ export default function QuotationsPage({ user }) {
       work_packages: quote.work_packages && quote.work_packages.length > 0 ? quote.work_packages.map((wp) => ({ ...wp, title: wp.title || wp.name, name: wp.name || wp.title })) : [{ id: "wp_01", code: "WP-01", title: "General Scope", name: "General Scope", sequence: 1 }],
       lines: existingLines.length > 0 ? existingLines.map((line) => ({
         description: line.description || "",
+        rate_item_key: line.rate_item_key || "",
+        rate_source_line_id: line.rate_book_version_id ? line.id : "",
         quantity: line.quantity ?? 1,
         unit_price: line.unit_price ?? 0,
         unit_of_measure: line.unit_of_measure || "each",
@@ -271,6 +299,24 @@ export default function QuotationsPage({ user }) {
       setAcceptanceQuote(null);
       await load();
     } catch (err) { setAcceptanceError(err.message); } finally { setSaving(false); }
+  }
+
+  function selectSellingRate(index, key) {
+    const entry = sellingRates.get(key);
+    setForm((current) => ({
+      ...current,
+      lines: current.lines.map((line, i) => i !== index ? line : {
+        ...line,
+        rate_item_key: key,
+        rate_source_line_id: "",
+        unit_price: entry ? entry.unit_rate_cents / 100 : 0,
+        ...(entry ? {
+          description: entry.description,
+          cost_type: entry.pricing_basis === "material" ? "material" : "labour",
+          unit_of_measure: entry.unit_of_measure
+        } : {})
+      })
+    }));
   }
 
   function updateLine(index, field, value) {
@@ -342,9 +388,29 @@ export default function QuotationsPage({ user }) {
   }
 
   async function sendQuote(quote) {
-    // Open the dry-run email preview modal instead of immediately transitioning
+    setEmailOptions([]);
+    setSelectedRecipient("");
+    setRecipientMessage("");
+    const pending = pendingQuoteStatus.current.get(quote.id);
+    if (!pending) {
+      setBusyId(quote.id);
+      setError("");
+      try {
+        const options = await communications.quotationRecipients(quote.id);
+        setEmailOptions(options);
+        if (!options.length) setRecipientMessage("No valid allowlisted client or request contact is available for this quotation.");
+      } catch (err) {
+        setError(err.message || "Could not verify the quotation recipient.");
+        return;
+      } finally {
+        setBusyId("");
+      }
+    }
     setEmailPreviewQuote(quote);
   }
+
+  const pendingSend = pendingQuoteStatus.current.get(emailPreviewQuote?.id);
+  const previewRecipient = pendingSend?.recipientEmail || selectedRecipient;
 
   async function confirmSendQuote() {
     const quote = emailPreviewQuote;
@@ -354,9 +420,9 @@ export default function QuotationsPage({ user }) {
     setNotice("");
     try {
       const client = clients.find((c) => c.id === quote.client_id);
-      const recipientEmail = client?.email || client?.contact_email;
+      const recipientEmail = previewRecipient;
       if (!recipientEmail && !pendingQuoteStatus.current.has(quote.id)) {
-        throw new Error("Add a client email address before sending quotation.");
+        throw new Error("Set a valid quotation contact on the client record before sending.");
       }
 
       const subject = `ORAC Quotation ${quote.quote_number || quote.id} — ${clientName(quote.client_id)}`;
@@ -385,7 +451,7 @@ export default function QuotationsPage({ user }) {
         },
         pending: pendingQuoteStatus.current,
         send: communications.sendQuotationPdf,
-        markSent: (quoteId) => quotesApi.transition(quoteId, "Sent")
+        markSent: (quoteId, evidenceId) => quotesApi.transition(quoteId, "Sent", { send_evidence_id: evidenceId })
       });
 
       setEmailPreviewQuote(null);
@@ -663,7 +729,12 @@ export default function QuotationsPage({ user }) {
               disabled={modalMode === "edit" || Boolean(form.source_lead_id)}
               onChange={(event) => {
                 const clientId = event.target.value;
-                setForm((current) => ({ ...current, client_id: clientId, equipment_tag_id: "" }));
+                setForm((current) => ({
+                  ...current, client_id: clientId, equipment_tag_id: "",
+                  lines: current.lines.map((line) => line.rate_item_key
+                    ? { ...line, rate_item_key: "", rate_source_line_id: "", unit_price: 0 }
+                    : line)
+                }));
               }}
               className="w-full rounded-lg border border-gray-300 px-3 py-2 text-sm disabled:bg-gray-100"
             >
@@ -757,6 +828,10 @@ export default function QuotationsPage({ user }) {
             </div>
           )}
 
+          {form.mine_site_name && (
+            <div className="text-ux-body"><strong>Request site</strong> {form.mine_site_name}</div>
+          )}
+
           {/* Work Packages Management */}
           <div>
             <div className="mb-2 flex items-center justify-between">
@@ -785,10 +860,26 @@ export default function QuotationsPage({ user }) {
               <span className="text-sm font-semibold text-gray-700">Structured line items</span>
               <button type="button" onClick={() => addLine()} className="text-xs font-semibold text-orac-blue hover:underline">+ Add line</button>
             </div>
-            <p className="mb-2 text-xs text-gray-500">Assign lines to work packages with cost type, resource role, and approved units of measure.</p>
+            <p className="mb-2 text-xs text-gray-500">Choose a published selling rate or enter a custom line. Confirm the billable quantity for each line.</p>
+            {sellingBookError && <p role="status" className="mb-2 text-ux-body">{sellingBookError}</p>}
             <div className="space-y-2">
               {form.lines.map((line, index) => (
                 <div key={index} className="grid gap-3 rounded-lg border border-gray-200 bg-white p-3 sm:grid-cols-6 sm:items-center">
+                  <Field className="sm:col-span-6" id={"quote-rate-" + index} label="Selling rate">
+                    <Select
+                      id={"quote-rate-" + index}
+                      value={line.rate_source_line_id ? "saved" : line.rate_item_key || ""}
+                      onChange={(event) => selectSellingRate(index, event.target.value)}
+                    >
+                      <option value="">Custom line</option>
+                      {line.rate_source_line_id && <option value="saved">Saved rate · {line.rate_item_key}</option>}
+                      {Array.from(sellingRates.values(), (rate) => (
+                        <option key={rate.item_key} value={rate.item_key}>
+                          {rate.description} ({rate.item_key}) · {formatUSD(rate.unit_rate_cents / 100)} / {rate.unit_of_measure}
+                        </option>
+                      ))}
+                    </Select>
+                  </Field>
                   <div className="sm:col-span-2">
                     <select
                       value={line.work_package_id || "wp_01"}
@@ -850,6 +941,7 @@ export default function QuotationsPage({ user }) {
                   </div>
                   <div className="sm:col-span-1">
                     <select
+                      disabled={Boolean(line.rate_item_key)}
                       value={line.unit_of_measure || "each"}
                       onChange={(e) => updateLine(index, "unit_of_measure", e.target.value)}
                       className="w-full rounded border border-gray-300 px-2 py-2 text-sm"
@@ -867,6 +959,7 @@ export default function QuotationsPage({ user }) {
                       min="0"
                       step="0.01"
                       placeholder="Rate"
+                      readOnly={Boolean(line.rate_item_key)}
                       value={line.unit_price}
                       onChange={(e) => updateLine(index, "unit_price", e.target.value)}
                       className="w-full rounded border border-gray-300 px-2 py-2 text-sm"
@@ -875,7 +968,7 @@ export default function QuotationsPage({ user }) {
                     />
                   </div>
                   <div className="flex items-center justify-between sm:col-span-6 sm:justify-end sm:gap-3">
-                    <span className="text-xs font-semibold text-gray-600">Line: {formatUSD(lineTotal(line))}</span>
+                    <span className="text-xs font-semibold text-gray-600">Line: {form.source_lead_id && Number(line.unit_price) === 0 ? "Unpriced" : formatUSD(lineTotal(line))}</span>
                     {form.lines.length > 1 && (
                       <button type="button" onClick={() => removeLine(index)} className="text-xs text-red-600 hover:underline">Remove</button>
                     )}
@@ -984,7 +1077,10 @@ export default function QuotationsPage({ user }) {
       <EmailPreviewModal
         isOpen={Boolean(emailPreviewQuote)}
         onClose={() => setEmailPreviewQuote(null)}
-        recipient={emailPreviewQuote ? (pendingQuoteStatus.current.get(emailPreviewQuote.id)?.recipientEmail || clients.find((c) => c.id === emailPreviewQuote.client_id)?.email || clients.find((c) => c.id === emailPreviewQuote.client_id)?.contact_email || "No client email on file") : ""}
+        recipient={previewRecipient}
+        recipientOptions={emailOptions}
+        onRecipientChange={setSelectedRecipient}
+        recipientMessage={recipientMessage}
         subject={emailPreviewQuote ? `ORAC Quotation ${emailPreviewQuote.quote_number || emailPreviewQuote.id} — ${clientName(emailPreviewQuote.client_id)}` : ""}
         bodyText={emailPreviewQuote ? [
           `Dear ${clientName(emailPreviewQuote.client_id)},`,

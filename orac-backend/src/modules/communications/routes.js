@@ -2,7 +2,7 @@
  * Communications Module Routes — Templates, preview, timeline, evidence, digest
  */
 import { Router } from "express";
-import { roles } from "../../permissions.js";
+import { requirePermission, roles } from "../../permissions.js";
 import {
   getActor, isQuoteInSalesPortfolio, isInvoiceInSalesPortfolio,
   isDispatchInSalesPortfolio
@@ -13,7 +13,7 @@ import {
   listQueueMessages, getCommunicationQueueStats, createQueueMessage,
   dispatchQueueMessage, cancelQueueMessage, retryQueueMessage
 } from "../../controllers/communicationsController.js";
-import { sendQuotationPdfEmail, confirmQuotationReceipt, resolveQuotationSend } from "../../services/quotationEmailService.js";
+import { sendQuotationPdfEmail, confirmQuotationReceipt, quotationRecipientOptions, resolveQuotationSend } from "../../services/quotationEmailService.js";
 
 const communicationsRouter = Router();
 
@@ -138,6 +138,19 @@ export function resolveQuotationSendHandler(req, res) {
   }
 }
 
+communicationsRouter.get("/communications/quotation-recipients/:quoteId", guardCommunication, (req, res) => {
+  try {
+    const actor = getActor(req);
+    requirePermission(actor, "sendQuote");
+    const { quoteId } = req.params;
+    assertQuoteInActorScope(actor, quoteId, req.db);
+    const quote = req.db.quotes.find((item) => item.id === quoteId);
+    if (!quote) return res.status(404).json({ success: false, message: "Quote not found." });
+    return res.json({ success: true, data: quotationRecipientOptions(req.db, quote) });
+  } catch (err) {
+    return sendError(res, err);
+  }
+});
 communicationsRouter.post("/communications/send-quotation-pdf", guardCommunication, sendQuotationPdfHandler);
 communicationsRouter.post("/communications/quotation-pdf-receipt", guardCommunication, confirmQuotationReceiptHandler);
 communicationsRouter.post("/communications/quotation-pdf-recovery", guardCommunication, resolveQuotationSendHandler);

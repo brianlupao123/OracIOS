@@ -17,8 +17,8 @@ import {
 } from "../src/services/communicationAuditService.js";
 
 // All addresses use the reserved .test TLD. No real mailbox, credential or customer data.
-const PILOT_A = "pilot-a@example.test";
-const PILOT_B = "pilot-b@example.test";
+const PILOT_A = "pilot-a@orac-fixture.localdomain";
+const PILOT_B = "pilot-b@orac-fixture.localdomain";
 const OUTSIDER = "outsider@example.test";
 
 const SALES = { id: "usr_sales_1", role: roles.SALES, is_active: true };

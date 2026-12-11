@@ -15,6 +15,8 @@ import {
 } from "./quoteCalculation.js";
 
 export const QuoteLineSchema = z.object({
+  rate_item_key: z.string().trim().min(1).max(128).optional(),
+  rate_source_line_id: z.string().trim().min(1).max(128).optional(),
   catalog_item_id: z.string().nullable().optional(),
   description: z.string().min(1, "Description is required"),
   quantity: z.number().positive("Quantity must be positive"),
@@ -98,6 +100,7 @@ export const RecordAmendedPoEvidenceSchema = z.object({
 
 export const TransitionQuoteSchema = z.object({
   target_state: z.string().min(1, "Target state is required"),
+  send_evidence_id: z.string().trim().min(1).max(128).optional(),
   started_before_po: z.boolean().optional(),
   urgent_reason: z.string().optional(),
   // Used only for the documented Admin fallback when the Admin approving the

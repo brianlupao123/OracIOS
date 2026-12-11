@@ -7,7 +7,7 @@ import communicationsRouter, {
 } from "../src/modules/communications/routes.js";
 import { sendQuotationPdfEmail } from "../src/services/quotationEmailService.js";
 
-const PILOT_A = "pilot-a@example.test";
+const PILOT_A = "pilot-a@orac-fixture.localdomain";
 const SALES_1 = { id: "usr_sales_1", role: roles.SALES, is_active: true };
 const ADMIN = { id: "usr_admin_1", role: roles.ADMIN, is_active: true };
 const TECH = { id: "usr_tech_1", role: roles.TECHNICIAN, is_active: true };
@@ -21,7 +21,10 @@ function makeDb() {
     users: [structuredClone(SALES_1), structuredClone(ADMIN), structuredClone(TECH)],
     quotes: [quote("q_own", "usr_sales_1"), quote("q_other", "usr_sales_2")],
     clients: [{ id: "cli_1", name: "Test Client" }],
-    quote_lines: [], equipment_tags: [], company_profile: {}, communication_evidence: []
+    quote_lines: ["q_own", "q_other"].map((quotation_id) => ({
+      quotation_id, description: "Fictional inspection", quantity: 1, unit_price: 100, line_total: 100
+    })),
+    equipment_tags: [], company_profile: {}, communication_evidence: []
   };
 }
 function makeStore() {

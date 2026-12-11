@@ -66,6 +66,9 @@ export function getTransportConfig(purpose = "general") {
   const resetOverride = process.env.ORAC_PASSWORD_RESET_DRY_RUN_OVERRIDE === "true";
   let dryRun = globalDryRun;
   if (purpose === "protected-payslip" && payslipEnabled) dryRun = false;
+  if (purpose === "quotation-pdf" && process.env.ORAC_QUOTATION_EMAIL_ENABLED !== undefined) {
+    dryRun = process.env.ORAC_QUOTATION_EMAIL_ENABLED !== "true";
+  }
   if (purpose === "password-reset") dryRun = !resetEnabled || (globalDryRun && !resetOverride);
   const isConfigured = Boolean(host && user && pass);
 

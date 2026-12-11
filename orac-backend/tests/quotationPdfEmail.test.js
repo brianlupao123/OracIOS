@@ -115,6 +115,51 @@ describe("Scoped Quotation PDF Email Action", () => {
     );
   });
 
+  it("rejects an allowlisted placeholder before recording or sending email", async () => {
+    const recipientEmail = "dispatch@mimosa.example";
+    process.env.CONTROLLED_RECIPIENT_ALLOWLIST = recipientEmail;
+    await assert.rejects(sendQuotationPdfEmail({
+      quoteId: "q_test_101",
+      recipientEmail,
+      actor: { id: "usr_sales_1", role: roles.SALES, is_active: true },
+      store: mockStore,
+      db
+    }), { status: 400, code: "VALIDATION" });
+    assert.equal(db.audit_logs.length, 0);
+  });
+
+  it("refuses an unpriced linked quote before sending", async () => {
+    db.quotes[0].source_lead_id = "lead_fixture";
+    db.quote_lines[0].unit_price = 0;
+    await assert.rejects(sendQuotationPdfEmail({
+      quoteId: "q_test_101",
+      recipientEmail: db.clients[0].email,
+      actor: db.users[0],
+      store: mockStore,
+      db
+    }), { code: "QUOTE_PRICING_INCOMPLETE" });
+    assert.equal(db.communication_evidence.length, 0);
+  });
+
+  it("requires a fresh preview when approved tax changed after draft save", async (t) => {
+    const prior = process.env.ORAC_REQUIRE_APPROVED_TAX;
+    t.after(() => {
+      if (prior === undefined) delete process.env.ORAC_REQUIRE_APPROVED_TAX;
+      else process.env.ORAC_REQUIRE_APPROVED_TAX = prior;
+    });
+    process.env.ORAC_REQUIRE_APPROVED_TAX = "true";
+    Object.assign(db.quotes[0], { tax_approved: true, tax_status: "zero-rated", applied_tax_rate: 0 });
+    db.company_profile.quotation_tax_configuration = { approved: true, tax_status: "exempt" };
+    await assert.rejects(sendQuotationPdfEmail({
+      quoteId: "q_test_101",
+      recipientEmail: db.clients[0].email,
+      actor: db.users[0],
+      store: mockStore,
+      db
+    }), { code: "QUOTE_TAX_REVIEW_REQUIRED" });
+    assert.equal(db.communication_evidence.length, 0);
+  });
+
   it("permits all three approved allowlist addresses and refuses an unlisted address", async () => {
     process.env.COMMUNICATIONS_DRY_RUN = "true";
     process.env.CONTROLLED_RECIPIENT_ALLOWLIST = "lupaobrian98@gmail.com,brianwabwile79@gmail.com,lupaob1@gmail.com";

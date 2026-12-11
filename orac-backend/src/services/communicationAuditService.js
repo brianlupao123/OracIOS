@@ -100,7 +100,7 @@ const VALID_CHANNELS = [
 /** Extra evidence fields the system recorders may set; they can never override the base record. */
 const SYSTEM_EXTRA_FIELDS = Object.freeze([
   "send_kind", "attempt_number", "idempotency_key_hash", "supersedes", "resend_reason",
-  "pdf_sha256", "pdf_filename", "message_id_header", "accepted_at", "audit_gap",
+  "pdf_sha256", "pdf_filename", "quote_content_hash", "message_id_header", "accepted_at", "audit_gap",
   "related_evidence_id", "receipt_method", "receipt_reported_at", "confirmed_by", "confirmed_at"
 ]);
 
