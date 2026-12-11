@@ -31,20 +31,25 @@ export const DEFAULT_PASTEL_CODE_MAPPING = Object.freeze({
     "SALES-EQUIPMENT": "4200/000",
     "SALES-TRANSPORT": "4300/000"
   },
-  default_cost_center: "FIELD"
+  default_cost_center: "FIELD",
+  home_currency: "USD"
 });
 
+export const SAGE_PARTNER_FORMAT_VERSION = "sage-partner-customer-v1";
+
 export const SAGE_PARTNER_HEADER_COLUMNS = Object.freeze([
-  "RecordType", "EntryRef", "Printed", "PostFlag", "CustomerCode",
-  "Period", "Date", "OrderNumber", "SettlementDisc", "SettlementPct",
-  "SalesAnalysis", "Message1", "Message2", "Message3", "Address1",
-  "Address2", "Address3", "Address4", "CurrencyCode", "ExchangeRate"
+  "RecordType", "DocumentNumber", "Deleted", "PrintStatus", "CustomerCode",
+  "Period", "Date", "OrderNumber", "Inclusive", "Discount",
+  "Message1", "Message2", "Message3", "Address1", "Address2", "Address3",
+  "Address4", "Address5", "SalesAnalysis", "SettlementTerms", "DocumentDate",
+  "Telephone", "Fax", "ContactPerson", "ExchangeRate", "FreightMethod",
+  "ShipDeliver", "AdditionalCosts", "EmailStatus"
 ]);
 
 export const SAGE_PARTNER_DETAIL_COLUMNS = Object.freeze([
   "RecordType", "CostExcl", "Quantity", "UnitExcl", "UnitIncl",
-  "Unit", "TaxType", "DiscPct", "DiscType", "ItemOrGlCode",
-  "Description", "LineType", "CostCenter", "ExclTotal", "TaxTotal"
+  "Unit", "TaxType", "DiscType", "DiscPct", "ItemOrGlCode",
+  "Description", "LineType", "ProjectCode", "Store"
 ]);
 
 function fail(status, code, message, details = {}) {
@@ -81,7 +86,8 @@ export function getPastelMappingConfig(db) {
     tax_rates: { ...DEFAULT_PASTEL_CODE_MAPPING.tax_rates, ...(custom.tax_rates || {}) },
     gl_accounts: { ...DEFAULT_PASTEL_CODE_MAPPING.gl_accounts, ...(custom.gl_accounts || {}) },
     customer_codes: { ...(custom.customer_codes || {}) },
-    default_cost_center: cleanText(custom.default_cost_center || DEFAULT_PASTEL_CODE_MAPPING.default_cost_center)
+    default_cost_center: cleanText(custom.default_cost_center || DEFAULT_PASTEL_CODE_MAPPING.default_cost_center),
+    home_currency: cleanText(custom.home_currency || DEFAULT_PASTEL_CODE_MAPPING.home_currency).toUpperCase()
   };
 }
 
@@ -92,11 +98,10 @@ export function updatePastelMappingConfig(db, store, actor, payload) {
       const client = (db.clients || []).find((c) => c.id === clientId);
       if (!client) throw fail(404, "CLIENT_NOT_FOUND", `Client '${clientId}' not found for Pastel code mapping.`);
       const trimmed = cleanText(accountCode).toUpperCase();
-      if (!/^[A-Z0-9_-]{3,16}$/.test(trimmed)) {
-        throw fail(400, "PASTEL_CUSTOMER_CODE_INVALID", `Customer code '${accountCode}' must be 3-16 uppercase alphanumeric/dash characters.`);
+      if (!/^[A-Z0-9_-]{1,6}$/.test(trimmed)) {
+        throw fail(400, "PASTEL_CUSTOMER_CODE_INVALID", `Customer code '${accountCode}' must be 1–6 uppercase letters, digits, dashes, or underscores.`);
       }
       current.customer_codes[clientId] = trimmed;
-      client.pastel_account_code = trimmed;
     }
   }
   if (payload?.gl_accounts && typeof payload.gl_accounts === "object") {
@@ -108,12 +113,37 @@ export function updatePastelMappingConfig(db, store, actor, payload) {
   }
   if (payload?.tax_codes && typeof payload.tax_codes === "object") {
     for (const [status, taxCode] of Object.entries(payload.tax_codes)) {
-      current.tax_codes[cleanText(status)] = cleanText(taxCode);
+      const code = cleanText(taxCode);
+      if (!/^(0[0-9]|[12][0-9]|30)$/.test(code)) {
+        throw fail(400, "PASTEL_TAX_CODE_INVALID", "Pastel tax codes must be between 00 and 30.");
+      }
+      current.tax_codes[cleanText(status)] = code;
     }
+  }
+
+  for (const [code, rate] of Object.entries(payload?.tax_rates || {})) {
+    if (!/^(0[0-9]|[12][0-9]|30)$/.test(code) ||
+        typeof rate !== "number" || !Number.isFinite(rate) || rate < 0 || rate > 1) {
+      throw fail(400, "PASTEL_TAX_RATE_INVALID", "Enter a valid Pastel tax code and a fractional rate from 0 to 1.");
+    }
+    current.tax_rates[code] = rate;
+  }
+
+  if (payload?.home_currency !== undefined) {
+    const currency = cleanText(payload.home_currency).toUpperCase();
+    if (!/^[A-Z]{3}$/.test(currency)) {
+      throw fail(400, "PASTEL_HOME_CURRENCY_INVALID", "Enter the three-letter currency for the target Pastel company.");
+    }
+    current.home_currency = currency;
   }
 
   db.company_profile ||= {};
   const before = JSON.parse(JSON.stringify(db.company_profile.pastel_mapping || null));
+  for (const client of db.clients || []) {
+    if (Object.hasOwn(payload?.customer_codes || {}, client.id)) {
+      client.pastel_account_code = current.customer_codes[client.id];
+    }
+  }
   db.company_profile.pastel_mapping = current;
   store.audit(db, actor, "company_profile", "pastel_mapping", "PASTEL_MAPPING_UPDATED", before, current);
   return JSON.parse(JSON.stringify(current));
@@ -180,11 +210,39 @@ function activeBatchLockForInvoice(db, invoiceId) {
   return null;
 }
 
+function resolveDetailCode(line, mapping, glKey) {
+  const itemCode = cleanText(line.pastel_item_code);
+  const code = itemCode || cleanText(mapping.gl_accounts?.[glKey]);
+  const store = itemCode ? cleanText(line.pastel_store_code) : "";
+  if (!code) {
+    throw fail(409, "PASTEL_GL_CODE_MISSING", "The invoice line needs an approved Pastel account or item code.");
+  }
+  if (!/^[A-Z0-9_/-]{1,15}$/i.test(code) || (itemCode && !/^[A-Z0-9]{1,3}$/i.test(store))) {
+    throw fail(409, "PASTEL_LINE_MAPPING_INVALID", "Check the Pastel line code and its inventory store.");
+  }
+  return { code, line_type: itemCode ? "4" : "6", store };
+}
+
+function validateInvoiceDestination(unified, code, mapping) {
+  if (code && !/^[A-Z0-9_-]{1,6}$/.test(code)) {
+    throw fail(409, "PASTEL_CUSTOMER_CODE_INVALID", "The Pastel customer code must contain at most six characters.");
+  }
+
+  const currency = cleanText(unified.raw_invoice.currency || unified.quote?.currency || "USD").toUpperCase();
+  if (currency !== mapping.home_currency) {
+    throw fail(409, "PASTEL_CURRENCY_MISMATCH", "The invoice currency must match the target Pastel company's home currency.");
+  }
+}
+
 function buildNormalizedInvoiceLines(unified, db, mapping) {
   const quote = unified.quote;
   const taxStatus = cleanText(unified.raw_invoice.tax_status || quote?.tax_status || "unconfigured");
   const taxCode = cleanText(mapping.tax_codes?.[taxStatus] || "00");
-  const taxRate = Number(mapping.tax_rates?.[taxCode] ?? 0);
+  const taxRate = Number(mapping.tax_rates?.[taxCode]);
+  if (!/^(0[0-9]|[12][0-9]|30)$/.test(taxCode) ||
+      !Number.isFinite(taxRate) || taxRate < 0 || taxRate > 1) {
+    throw fail(409, "PASTEL_TAX_MAPPING_MISSING", "Configure the Pastel tax code and matching rate before export.");
+  }
 
   if (unified.invoice_source === "v5") {
     const invExclCents = Number(unified.raw_invoice.pre_tax_total_cents || 0);
@@ -193,10 +251,7 @@ function buildNormalizedInvoiceLines(unified, db, mapping) {
 
     const detailLines = unified.lines.map((line) => {
       const oracGlKey = line.pricing_basis === "material" ? "SALES-MATERIALS" : "SALES-SERVICE";
-      const pastelGl = cleanText(mapping.gl_accounts?.[oracGlKey] || "");
-      if (!pastelGl) {
-        throw fail(409, "PASTEL_GL_CODE_MISSING", `No approved Pastel GL account mapped for '${oracGlKey}'.`);
-      }
+      const destination = resolveDetailCode(line, mapping, oracGlKey);
       const exclCents = Number(line.pre_tax_total_cents || 0);
       const lineTaxCents = Math.round(exclCents * taxRate);
       const unitExclCents = Number(line.unit_price_cents || 0);
@@ -204,7 +259,7 @@ function buildNormalizedInvoiceLines(unified, db, mapping) {
       return {
         source_line_id: line.id,
         orac_gl_key: oracGlKey,
-        pastel_gl_code: pastelGl,
+        ...destination,
         cost_center: mapping.default_cost_center,
         tax_code: taxCode,
         unit: line.pricing_basis === "material" ? "EACH" : "HRS",
@@ -259,10 +314,7 @@ function buildNormalizedInvoiceLines(unified, db, mapping) {
 
   const detailLines = sourceLines.map((line) => {
     const oracGlKey = cleanText(line.gl_account_code || "SALES-SERVICE");
-    const pastelGl = cleanText(mapping.gl_accounts?.[oracGlKey] || "");
-    if (!pastelGl) {
-      throw fail(409, "PASTEL_GL_CODE_MISSING", `No approved Pastel GL account mapped for '${oracGlKey}'.`);
-    }
+    const destination = resolveDetailCode(line, mapping, oracGlKey);
     const lineExclCents = toCents(line.line_total ?? line.amount ?? 0, `Line ${line.id}`);
     const qty = Number(line.quantity || 1);
     const unitExclCents = qty > 0 ? Math.round(lineExclCents / qty) : lineExclCents;
@@ -271,7 +323,7 @@ function buildNormalizedInvoiceLines(unified, db, mapping) {
     return {
       source_line_id: line.id,
       orac_gl_key: oracGlKey,
-      pastel_gl_code: pastelGl,
+      ...destination,
       cost_center: cleanText(line.cost_center || mapping.default_cost_center),
       tax_code: storedTaxCents > 0 ? taxCode : "00",
       unit: oracGlKey === "SALES-MATERIALS" ? "EACH" : "HRS",
@@ -339,6 +391,7 @@ export function listPastelBatchesOverview(db) {
     let taxCents = 0;
     let inclusiveCents = 0;
     try {
+      validateInvoiceDestination(inv, code, mapping);
       const built = buildNormalizedInvoiceLines(inv, db, mapping);
       exclusiveCents = built.exclusive_cents;
       taxCents = built.tax_cents;
@@ -459,6 +512,7 @@ export function createPastelExportBatch(db, store, actor, payload) {
         { client_id: unified.client_id, invoice_id: invId }
       );
     }
+    validateInvoiceDestination(unified, code, mapping);
     const sageDate = sageDateDDMMYYYY(unified.date_iso);
     const period = periodOverride ?? sagePeriodNumber(unified.date_iso);
     if (!sageDate || !period) {
@@ -482,28 +536,27 @@ export function createPastelExportBatch(db, store, actor, payload) {
   let detailCount = 0;
 
   for (const item of resolvedInvoices) {
-    const headerEntryRef = item.unified.invoice_number;
+    const invoiceNumber = item.unified.invoice_number;
     positionalRows.push([
       "Header",
-      headerEntryRef,
+      invoiceNumber.slice(0, 8),
       " ",
       " ",
       item.customer_account_code,
       item.period,
       item.sage_date,
-      item.unified.po_reference || "",
+      item.unified.po_reference.slice(0, 25),
       "N",
       0,
-      item.built.details[0]?.cost_center || mapping.default_cost_center,
-      `ORAC Ref:${oracReference}`,
-      `ORAC Inv:${item.unified.invoice_number}`,
+      ("ORAC Ref:" + oracReference).slice(0, 30),
+      ("ORAC Inv:" + invoiceNumber).slice(0, 30),
       "",
+      "", "", "", "", "",
       "",
-      "",
-      "",
-      "",
-      "USD",
-      1
+      0,
+      "", "", "", "",
+      "1.000000",
+      "", "", "", " "
     ]);
 
     exclusiveTotalCents += item.built.exclusive_cents;
@@ -511,23 +564,27 @@ export function createPastelExportBatch(db, store, actor, payload) {
     inclusiveTotalCents += item.built.inclusive_cents;
 
     for (const det of item.built.details) {
+      const quantity = Number(det.quantity).toFixed(4);
+      if (!Number.isFinite(det.quantity) || det.quantity <= 0 ||
+          Math.round(Number(quantity) * det.unit_excl_cents) !== det.exclusive_cents) {
+        throw fail(409, "PASTEL_LINE_PRICE_MISMATCH", "The exported quantity and unit price do not reproduce the invoice line total.");
+      }
       detailCount += 1;
       positionalRows.push([
         "Detail",
         "0.00",
-        Number(det.quantity).toFixed(2),
+        quantity,
         fromCents(det.unit_excl_cents).toFixed(2),
         fromCents(det.unit_incl_cents).toFixed(2),
         det.unit,
         det.tax_code,
         "0",
         "0",
-        det.pastel_gl_code,
+        det.code,
         det.description,
-        "4",
-        det.cost_center,
-        fromCents(det.exclusive_cents).toFixed(2),
-        fromCents(det.tax_cents).toFixed(2)
+        det.line_type,
+        "",
+        det.store
       ]);
     }
 
@@ -554,12 +611,13 @@ export function createPastelExportBatch(db, store, actor, payload) {
     });
   }
 
-  const positionalCsv = positionalRows.map((row) => row.map(csvEscape).join(",")).join("\n");
+  const positionalCsv = positionalRows.map((row) => row.map(csvEscape).join(",")).join("\r\n") + "\r\n";
   const sha256 = hashCsv(positionalCsv);
 
   const batch = {
     id: batchId,
     orac_reference: oracReference,
+    format_version: SAGE_PARTNER_FORMAT_VERSION,
     mode,
     environment_designation: mode === "test_company_rehearsal"
       ? "PASTEL_TEST_COMPANY_REHEARSAL"

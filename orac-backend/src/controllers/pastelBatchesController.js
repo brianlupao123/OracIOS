@@ -6,7 +6,8 @@ import {
   createPastelExportBatch,
   reconcilePastelExportBatch,
   SAGE_PARTNER_HEADER_COLUMNS,
-  SAGE_PARTNER_DETAIL_COLUMNS
+  SAGE_PARTNER_DETAIL_COLUMNS,
+  SAGE_PARTNER_FORMAT_VERSION
 } from "../pastelBatchExport.js";
 
 function handleError(res, err) {
@@ -76,6 +77,13 @@ export function downloadPastelBatchCsv(req, res) {
   const batch = (req.db.pastel_export_batches || []).find((item) => item.id === req.params.id);
   if (!batch) {
     return res.status(404).json({ success: false, code: "PASTEL_BATCH_NOT_FOUND", message: "Pastel export batch not found." });
+  }
+  if (batch.format_version !== SAGE_PARTNER_FORMAT_VERSION) {
+    return res.status(409).json({
+      success: false,
+      code: "PASTEL_BATCH_FORMAT_SUPERSEDED",
+      message: "This batch uses a superseded import format. If it is still unposted and unreconciled, record it as failed and create a new export."
+    });
   }
   req.store.audit(req.db, actor, "pastel_export_batch", batch.id, "PASTEL_POSITIONAL_BATCH_DOWNLOADED", null, {
     orac_reference: batch.orac_reference,

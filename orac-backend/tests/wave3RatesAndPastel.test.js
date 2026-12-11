@@ -18,6 +18,7 @@ import {
   reconcilePastelBatch
 } from "../src/controllers/pastelBatchesController.js";
 import { exportInvoicesCsv } from "../src/exporter.js";
+import { createPastelExportBatch, updatePastelMappingConfig } from "../src/pastelBatchExport.js";
 import { buildV5InvoiceCandidate } from "../src/v5InvoiceWriter.js";
 import { computeLabourCost } from "../src/payroll.js";
 import { EXCEPTION_CODES } from "../src/worksheetRegisterLogic.js";
@@ -74,7 +75,7 @@ function seedFixtureDb() {
 
   db.clients.push(
     { id: "c_apex", name: "Apex Platinum Fictional" },
-    { id: "c_zimplats", name: "Zimplats Test Client", pastel_account_code: "ZIMP001" }
+    { id: "c_zimplats", name: "Zimplats Test Client", pastel_account_code: "ZIMP01" }
   );
 
   db.quotes.push({
@@ -362,10 +363,10 @@ test("Acceptance Case 7 — Pastel Rehearsal: positional Header/Detail export, s
 
   // Map approved customer code for Apex
   const mapped = call(updatePastelMappings, db, store, fin.id, {
-    body: { customer_codes: { c_apex: "APEX001" } }
+    body: { customer_codes: { c_apex: "APEX01" } }
   });
   assert.equal(mapped.statusCode, 200);
-  assert.equal(mapped.body.data.customer_codes.c_apex, "APEX001");
+  assert.equal(mapped.body.data.customer_codes.c_apex, "APEX01");
 
   // Export rehearsal batch -> posted MUST remain false & pastel_document_number MUST remain null
   const created = call(createPastelBatch, db, store, fin.id, {
@@ -398,11 +399,23 @@ test("Acceptance Case 7 — Pastel Rehearsal: positional Header/Detail export, s
   // Download positional Sage Partner Header/Detail CSV and verify format
   const csvRes = call(downloadPastelBatchCsv, db, store, fin.id, { params: { id: batch.id } });
   assert.equal(csvRes.statusCode, 200);
-  const lines = csvRes.body.split("\n");
+  const lines = csvRes.body.split(/\r?\n/).filter(Boolean);
   assert.equal(lines.length, 3);
-  assert.match(lines[0], /^Header,INV-2026-001, , ,APEX001,11,15\/11\/2026,PO-APEX-2026-01,/);
-  assert.match(lines[1], /^Detail,0\.00,20\.00,20\.00,20\.00,HRS,00,0,0,4000\/000,Field service labour,4,FIELD,400\.00,0\.00$/);
-  assert.match(lines[2], /^Detail,0\.00,2\.00,50\.00,50\.00,EACH,00,0,0,4100\/000,Wear liner plates,4,FIELD,100\.00,0\.00$/);
+  const header = lines[0].split(",");
+  assert.equal(header.length, 29);
+  assert.deepEqual(header.slice(0, 10), [
+    "Header", "INV-2026", " ", " ", "APEX01", "11", "15/11/2026", "PO-APEX-2026-01", "N", "0"
+  ]);
+  assert.equal(header[11], "ORAC Inv:INV-2026-001");
+  assert.equal(header[19], "0");
+  assert.equal(header[24], "1.000000");
+  assert.equal(lines[1], "Detail,0.00,20.0000,20.00,20.00,HRS,00,0,0,4000/000,Field service labour,6,,");
+  assert.equal(lines[2], "Detail,0.00,2.0000,50.00,50.00,EACH,00,0,0,4100/000,Wear liner plates,6,,");
+
+  db.pastel_export_batches.push({ id: "old-format", positional_csv: "obsolete sample" });
+  const obsolete = call(downloadPastelBatchCsv, db, store, fin.id, { params: { id: "old-format" } });
+  assert.equal(obsolete.statusCode, 409);
+  assert.equal(obsolete.body.code, "PASTEL_BATCH_FORMAT_SUPERSEDED");
 
   // Duplicate invoice prevention blocks re-exporting inv_hist_1
   const dupAttempt = call(createPastelBatch, db, store, fin.id, {
@@ -487,4 +500,71 @@ test("Acceptance Case 7 — Pastel Rehearsal: positional Header/Detail export, s
   assert.equal(failedRes.body.data.posted, false);
   assert.equal(failedRes.body.data.accounting_posted, false);
   assert.equal(failedRes.body.data.pastel_document_number, null);
+});
+
+test("Pastel demo export uses the approved currency, item, store, period and tax mapping", () => {
+
+  const actor = { id: "local-demo-finance" };
+  let sequence = 0;
+  const store = { id: (prefix) => prefix + "-" + (++sequence), audit() {} };
+  const db = {
+    clients: [{ id: "demo", name: "Albott Limited" }],
+    invoices: [{
+      id: "demo-invoice",
+      invoice_number: "ORDEMO02",
+      client_id: "demo",
+      status: "Issued",
+      generated_at: "2026-12-11T10:00:00+02:00",
+      currency: "ZAR",
+      tax_status: "taxable",
+      pre_tax_total_cents: 300000,
+      tax_total_cents: 45000,
+      total_amount: 3450
+    }],
+    invoice_lines: [{
+      id: "demo-line",
+      invoice_id: "demo-invoice",
+      description: "Accounting Software",
+      quantity: 1,
+      line_total: 3000,
+      gl_account_code: "SALES-MATERIALS",
+      pastel_item_code: "ACC/LOC",
+      pastel_store_code: "JHB"
+    }]
+  };
+  const payload = { mode: "test_company_rehearsal", invoice_ids: ["demo-invoice"], period: 10 };
+
+  assert.throws(
+    () => updatePastelMappingConfig(db, store, actor, {
+      customer_codes: { demo: "ABB029" },
+      tax_rates: { "15": 15 }
+    }),
+    { code: "PASTEL_TAX_RATE_INVALID" }
+  );
+  assert.equal(db.clients[0].pastel_account_code, undefined);
+  updatePastelMappingConfig(db, store, actor, { customer_codes: { demo: "ABB029" } });
+  assert.throws(() => createPastelExportBatch(db, store, actor, payload), {
+    code: "PASTEL_CURRENCY_MISMATCH"
+  });
+
+  updatePastelMappingConfig(db, store, actor, {
+    customer_codes: { demo: "ABB029" },
+    home_currency: "ZAR",
+    tax_codes: { taxable: "15" },
+    tax_rates: { "15": 0.15 }
+  });
+
+  const { batch } = createPastelExportBatch(db, store, actor, payload);
+  const [header, detail] = batch.positional_csv.split("\r\n").map((row) => row.split(","));
+  assert.equal(header.length, 29);
+  assert.deepEqual(header.slice(4, 7), ["ABB029", "10", "11/12/2026"]);
+  assert.equal(header[24], "1.000000");
+  assert.deepEqual(detail, [
+    "Detail", "0.00", "1.0000", "3000.00", "3450.00", "EACH", "15", "0", "0",
+    "ACC/LOC", "Accounting Software", "4", "", "JHB"
+  ]);
+  assert.equal(batch.control_totals.exclusive_total, 3000);
+  assert.equal(batch.control_totals.tax_total, 450);
+  assert.equal(batch.control_totals.inclusive_total, 3450);
+  assert.equal(batch.accounting_posted, false);
 });

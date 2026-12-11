@@ -20,11 +20,13 @@ export default function PastelParallelReviewPanel({ invoices = [], user }) {
   const [batchOverview, setBatchOverview] = useState(null);
   const [selectedInvoiceIds, setSelectedInvoiceIds] = useState([]);
   const [batchMode, setBatchMode] = useState("test_company_rehearsal");
-  const [batchPeriod, setBatchPeriod] = useState("12");
+  const [batchPeriod, setBatchPeriod] = useState("");
   const [batchBusy, setBatchBusy] = useState("");
   const [mappingClientCode, setMappingClientCode] = useState({ clientId: "", code: "" });
   const [reconcileForms, setReconcileForms] = useState({});
 
+  const period = Number(batchPeriod);
+  const validBatchPeriod = Number.isInteger(period) && period >= 1 && period <= 13;
   const canExport = ["Admin", "Finance"].includes(user?.role);
 
   const loadBatches = useCallback(async () => {
@@ -78,7 +80,7 @@ export default function PastelParallelReviewPanel({ invoices = [], user }) {
   }
 
   async function handleCreateBatch() {
-    if (!canExport || batchBusy || selectedInvoiceIds.length === 0) return;
+    if (!canExport || !validBatchPeriod || batchBusy || selectedInvoiceIds.length === 0) return;
     setBatchBusy("create-batch");
     setExportError("");
     setExportNotice("");
@@ -86,7 +88,7 @@ export default function PastelParallelReviewPanel({ invoices = [], user }) {
       const res = await pastelBatches.createBatch({
         invoice_ids: selectedInvoiceIds,
         mode: batchMode,
-        period: Number(batchPeriod || 12)
+        period
       });
       const created = res?.data || res;
       setSelectedInvoiceIds([]);
@@ -134,7 +136,8 @@ export default function PastelParallelReviewPanel({ invoices = [], user }) {
   }
 
   const unmappedClients = (batchOverview?.eligible_invoices || []).filter(
-    (inv) => !inv.customer_account_code && inv.client_id
+    (inv) => inv.client_id && inv.blockers?.some((blocker) =>
+      ["PASTEL_CUSTOMER_CODE_MISSING", "PASTEL_CUSTOMER_CODE_INVALID"].includes(blocker.code))
   );
 
   return (
@@ -253,7 +256,8 @@ export default function PastelParallelReviewPanel({ invoices = [], user }) {
                 <Field id="pastel-map-code" label={`Customer Code for ${unmappedClients[0].client_name}`}>
                   <Input
                     id="pastel-map-code"
-                    placeholder="e.g. APEX001"
+                    placeholder="e.g. APEX01"
+                    maxLength={6}
                     value={mappingClientCode.clientId === unmappedClients[0].client_id ? mappingClientCode.code : ""}
                     onChange={(e) => setMappingClientCode({ clientId: unmappedClients[0].client_id, code: e.target.value })}
                   />
@@ -288,7 +292,7 @@ export default function PastelParallelReviewPanel({ invoices = [], user }) {
               <Button
                 variant="primary"
                 size="sm"
-                disabled={selectedInvoiceIds.length === 0 || batchBusy === "create-batch"}
+                disabled={!validBatchPeriod || selectedInvoiceIds.length === 0 || batchBusy === "create-batch"}
                 onClick={handleCreateBatch}
               >
                 {batchBusy === "create-batch"
