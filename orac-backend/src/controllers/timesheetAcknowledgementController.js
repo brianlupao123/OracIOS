@@ -1,3 +1,4 @@
+import { resolveCommercialMineSite } from "../services/entityHierarchy.js";
 import { requirePermission, roles } from "../permissions.js";
 import { isClientViewer, scopeByClient } from "../middleware/clientScope.js";
 import { generateControlledPdf, humanizeTimestamp } from "../pdfGenerator.js";
@@ -96,7 +97,8 @@ function resolveWorksheetSite(db, worksheet) {
   const equipment = quote ? db.equipment_tags.find((item) => item.id === quote.equipment_tag_id) : null;
   const section = equipment ? db.plant_sections.find((item) => item.id === equipment.plant_section_id) : null;
   const plant = section ? db.plants.find((item) => item.id === section.plant_id) : null;
-  const mineSite = plant ? db.mine_sites.find((item) => item.id === plant.mine_site_id) : null;
+  const mineSite = resolveCommercialMineSite(db, quote, dispatch)
+    || (plant ? db.mine_sites.find((item) => item.id === plant.mine_site_id) : null);
   return { dispatch, quote, equipment, section, plant, mineSite };
 }
 

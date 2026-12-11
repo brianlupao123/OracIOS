@@ -60,6 +60,18 @@ export function findMineSite(db, id) {
   return id ? (db.mine_sites || []).find((item) => item.id === id) || null : null;
 }
 
+// The equipment tag is optional on a linked request. Use the saved site
+// reference only when it still belongs to this commercial record's client.
+export function resolveCommercialMineSite(db, quote, dispatch) {
+  const clientId = quote?.client_id || dispatch?.client_id;
+  if (!clientId) return null;
+  for (const record of [dispatch, quote]) {
+    const site = findMineSite(db, record?.mine_site_id);
+    if (site?.client_id === clientId) return { ...site, name: record.mine_site_name || site.name };
+  }
+  return null;
+}
+
 export function findPlant(db, id) {
   return id ? (db.plants || []).find((item) => item.id === id) || null : null;
 }

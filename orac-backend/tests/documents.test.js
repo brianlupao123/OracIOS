@@ -115,6 +115,30 @@ test("technician can load assigned job card through linked worksheet", () => {
   assert.equal(res.statusCode, 200);
 });
 
+test("assigned roles see a site-only dispatch on job, worksheet and invoice documents", () => {
+  const db = makeDb();
+  Object.assign(db.quotes[0], { mine_site_id: "ms1", mine_site_name: "Pilot Ridge", equipment_tag_id: null });
+  Object.assign(db.dispatch_cards[0], { mine_site_id: "ms1", mine_site_name: "Pilot Ridge", equipment_tag_id: null });
+  const targets = [
+    [getDispatchDocument, "u_ops", "job1"],
+    [getDispatchDocument, "u_supervisor", "job1"],
+    [getWorksheetDocument, "u_tech", "ws1"],
+    [getInvoiceDocument, "u_finance", "inv1"]
+  ];
+  for (const [handler, actor, id] of targets) {
+    const res = makeRes();
+    handler(req(db, actor, id), res);
+    assert.equal(res.statusCode, 200, res.body?.message);
+    assert.equal(res.body.data.hierarchy.mine_site?.name, "Pilot Ridge");
+    assert.equal(res.body.data.hierarchy.plant, null);
+  }
+
+  db.mine_sites[0].client_id = "c2";
+  const res = makeRes();
+  getDispatchDocument(req(db, "u_ops", "job1"), res);
+  assert.equal(res.body.data.hierarchy.mine_site, null);
+});
+
 test("invoice document refuses to render when PO becomes amendment-blocked", () => {
   const db = makeDb();
   db.purchase_orders[0].requires_amendment = true;

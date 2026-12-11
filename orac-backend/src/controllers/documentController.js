@@ -1,4 +1,5 @@
 import { linkedQuoteSite } from "../serviceRequestRules.js";
+import { resolveCommercialMineSite } from "../services/entityHierarchy.js";
 import { roles } from "../permissions.js";
 import { toPublicUser } from "../accountTokens.js";
 import { CLIENT_VISIBLE_QUOTE_STATUSES } from "./coreController.js";
@@ -145,6 +146,14 @@ function hierarchyForEquipment(db, equipment) {
   return { mine_site, plant, section };
 }
 
+function commercialHierarchy(db, equipment, quote, job) {
+  const hierarchy = hierarchyForEquipment(db, equipment);
+  const site = resolveCommercialMineSite(db, quote, job);
+  if (!site) return hierarchy;
+  if (hierarchy.mine_site?.id === site.id) return { ...hierarchy, mine_site: site };
+  return { mine_site: site, plant: null, section: null };
+}
+
 // Document payloads carry the public user shape only: the raw record holds a password hash and, for
 // contractors, the encrypted payment-details envelope.
 function findUser(db, id) {
@@ -206,7 +215,7 @@ function findDispatchDoc(db, id) {
     assigned_crew: assignedCrew,
     safety_prerequisites: { ppe_count: ppeCount, toolbox_count: toolboxCount, jsa_count: jsaCount },
     action_owner: findUser(db, job.created_by || job.assigned_supervisor_id),
-    hierarchy: hierarchyForEquipment(db, equipment),
+    hierarchy: commercialHierarchy(db, equipment, quote, job),
     supervisor: findUser(db, job.assigned_supervisor_id),
     company_profile: db.company_profile
   };
@@ -234,7 +243,7 @@ function findWorksheetDoc(db, id) {
     po,
     client,
     equipment,
-    hierarchy: hierarchyForEquipment(db, equipment),
+    hierarchy: commercialHierarchy(db, equipment, quote, job),
     technician: findUser(db, worksheet.technician_id),
     approved_by_user: findUser(db, worksheet.approved_by),
     material_usage: materialUsage,
@@ -300,7 +309,7 @@ function findInvoiceDoc(db, id) {
     lines: effectiveLines,
     worksheets,
     verifiedDeliveries,
-    hierarchy: hierarchyForEquipment(db, equipment),
+    hierarchy: commercialHierarchy(db, equipment, quote, job),
     generated_by_user: findUser(db, invoice.generated_by || invoice.issued_by),
     company_profile: db.company_profile
   };
