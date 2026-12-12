@@ -18,7 +18,9 @@ import {
   reconcilePastelBatch
 } from "../src/controllers/pastelBatchesController.js";
 import { exportInvoicesCsv } from "../src/exporter.js";
-import { createPastelExportBatch, updatePastelMappingConfig } from "../src/pastelBatchExport.js";
+import { createPastelExportBatch, updatePastelMappingConfig, listPastelBatchesOverview, reconcilePastelExportBatch } from "../src/pastelBatchExport.js";
+import { readFileSync } from "node:fs";
+import { buildFixtureRecords } from "../scripts/pilot-fixture/build-fixture-records.mjs";
 import { buildV5InvoiceCandidate } from "../src/v5InvoiceWriter.js";
 import { computeLabourCost } from "../src/payroll.js";
 import { EXCEPTION_CODES } from "../src/worksheetRegisterLogic.js";
@@ -356,7 +358,7 @@ test("Acceptance Case 7 — Pastel Rehearsal: positional Header/Detail export, s
 
   // Missing client Pastel customer code blocks rehearsal creation fail-closed
   const missingCode = call(createPastelBatch, db, store, fin.id, {
-    body: { mode: "test_company_rehearsal", invoice_ids: ["inv_hist_1"] }
+    body: { mode: "test_company_rehearsal", invoice_ids: ["inv_hist_1"], period: 11 }
   });
   assert.equal(missingCode.statusCode, 409);
   assert.equal(missingCode.body.code, "PASTEL_CUSTOMER_CODE_MISSING");
@@ -378,7 +380,7 @@ test("Acceptance Case 7 — Pastel Rehearsal: positional Header/Detail export, s
       mode: "test_company_rehearsal",
       home_currency: "USD",
       customer_codes: { c_apex: "APEX01" },
-      gl_accounts: { "SALES-SERVICE": "4010/000" },
+      gl_accounts: { "SALES-SERVICE": "4010/000", "SALES-MATERIALS": "4100/000" },
       tax_codes: { unconfigured: "02" },
       tax_rates: { "02": 0 }
     }
@@ -392,10 +394,27 @@ test("Acceptance Case 7 — Pastel Rehearsal: positional Header/Detail export, s
   assert.equal(invalidRate.body.code, "PASTEL_ZERO_TAX_REQUIRED");
   const company = call(getPastelBatches, db, store, fin.id, { query: { mode: "production_staged" } });
   assert.equal(company.body.data.eligible_invoices[0].customer_account_code, "LIVE01");
-  assert.equal(company.body.data.mapping.gl_accounts["SALES-SERVICE"], "4000/000");
-  assert.equal(company.body.data.mapping.tax_codes.unconfigured, "00");
+  assert.equal(company.body.data.mapping.home_currency, "");
+  assert.equal(company.body.data.mapping.gl_accounts["SALES-SERVICE"], "");
+  assert.equal(company.body.data.mapping.tax_codes.unconfigured, "");
+
+  call(updatePastelMappings, db, store, admin.id, {
+    body: {
+      mode: "production_staged",
+      home_currency: "USD",
+      gl_accounts: { "SALES-SERVICE": "4000/000", "SALES-MATERIALS": "4100/000" },
+      tax_codes: { unconfigured: "00" },
+      tax_rates: { "00": 0 }
+    }
+  });
 
   // Export rehearsal batch -> posted MUST remain false & pastel_document_number MUST remain null
+  const missingPeriod = call(createPastelBatch, db, store, fin.id, {
+    body: { mode: "test_company_rehearsal", invoice_ids: ["inv_hist_1"] }
+  });
+  assert.equal(missingPeriod.statusCode, 400);
+  assert.equal(missingPeriod.body.code, "PASTEL_PERIOD_REQUIRED");
+
   const created = call(createPastelBatch, db, store, fin.id, {
     body: {
       mode: "test_company_rehearsal",
@@ -437,8 +456,8 @@ test("Acceptance Case 7 — Pastel Rehearsal: positional Header/Detail export, s
   assert.equal(header[19], "0");
   assert.equal(header[20], "15/11/2026");
   assert.equal(header[24], "1.000000");
-  assert.equal(lines[1], "Detail,0.00,20.0000,20.00,20.00,HRS,02,0,0,4010/000,Field service labour,6,,");
-  assert.equal(lines[2], "Detail,0.00,2.0000,50.00,50.00,EACH,02,0,0,4100/000,Wear liner plates,6,,");
+  assert.equal(lines[1], "Detail,0.00,1.0000,400.00,400.00,,02,0,0,4010000,Field service labour,6,,");
+  assert.equal(lines[2], "Detail,0.00,1.0000,100.00,100.00,,02,0,0,4100000,Wear liner plates,6,,");
 
   db.pastel_export_batches.push({ id: "old-format", positional_csv: "obsolete sample" });
   const obsolete = call(downloadPastelBatchCsv, db, store, fin.id, { params: { id: "old-format" } });
@@ -447,7 +466,7 @@ test("Acceptance Case 7 — Pastel Rehearsal: positional Header/Detail export, s
 
   // Duplicate invoice prevention blocks re-exporting inv_hist_1
   const dupAttempt = call(createPastelBatch, db, store, fin.id, {
-    body: { mode: "test_company_rehearsal", invoice_ids: ["inv_hist_1"] }
+    body: { mode: "test_company_rehearsal", invoice_ids: ["inv_hist_1"], period: 11 }
   });
   assert.equal(dupAttempt.statusCode, 409);
   assert.equal(dupAttempt.body.code, "PASTEL_DUPLICATE_INVOICE_BLOCKED");
@@ -472,6 +491,7 @@ test("Acceptance Case 7 — Pastel Rehearsal: positional Header/Detail export, s
     body: {
       outcome: "reconciled",
       pastel_document_number: "IN100042",
+      codes_verified: true,
       confirmed_exclusive_total: 500,
       confirmed_tax_total: 0,
       confirmed_inclusive_total: 500,
@@ -487,7 +507,7 @@ test("Acceptance Case 7 — Pastel Rehearsal: positional Header/Detail export, s
 
   const overviewAfter = call(getPastelBatches, db, store, fin.id);
   assert.equal(overviewAfter.body.data.rehearsal_reconciled, true);
-  assert.equal(overviewAfter.body.data.live_posting_eligible, true);
+  assert.equal(overviewAfter.body.data.live_posting_eligible, false);
   // Still blocks duplicate export of inv_hist_1 after reconciliation
   assert.equal(overviewAfter.body.data.eligible_invoices[0].eligible_for_batch, false);
   assert.equal(overviewAfter.body.data.eligible_invoices[0].already_batched, true);
@@ -572,7 +592,7 @@ test("Pastel demo export uses the approved currency, item, store, period and tax
   assert.equal(db.clients[0].pastel_account_code, undefined);
   updatePastelMappingConfig(db, store, actor, { mode: "test_company_rehearsal", customer_codes: { demo: "ABB029" } });
   assert.throws(() => createPastelExportBatch(db, store, actor, payload), {
-    code: "PASTEL_CURRENCY_MISMATCH"
+    code: "PASTEL_HOME_CURRENCY_MISSING"
   });
 
   updatePastelMappingConfig(db, store, actor, {
@@ -597,4 +617,60 @@ test("Pastel demo export uses the approved currency, item, store, period and tax
   assert.equal(batch.control_totals.tax_total, 450);
   assert.equal(batch.control_totals.inclusive_total, 3450);
   assert.equal(batch.accounting_posted, false);
+});
+
+test("Ridgeline rehearsal keeps the full labour amount and records a currency assumption only in the batch", () => {
+  const source = new URL("../scripts/pilot-fixture/fixture-scenarios.source.json", import.meta.url);
+  const { records: db } = buildFixtureRecords(JSON.parse(readFileSync(source, "utf8")));
+  db.audit_logs = [];
+  const store = makeStore();
+  const actor = { id: "fixture-review" };
+  const mode = "test_company_rehearsal";
+  const payload = { mode, period: 8, invoice_ids: ["fx_inv_002"] };
+  const create = () => createPastelExportBatch(db, store, actor, payload);
+  const update = values => updatePastelMappingConfig(db, store, actor, { mode, ...values });
+  const overview = () => listPastelBatchesOverview(db, mode);
+  const invoice = () => overview().eligible_invoices.find(inv => inv.invoice_number === "FX-INV-002");
+  assert.equal(invoice().inclusive_amount, 960);
+  assert.equal(invoice().currency, "");
+  update({ customer_codes: { fx_uat_cli_01: "URID01" } });
+  assert.throws(create, { code: "PASTEL_HOME_CURRENCY_MISSING" });
+  update({ home_currency: "USD" });
+  assert.throws(create, { code: "PASTEL_TAX_MAPPING_MISSING" });
+  update({ tax_codes: { unconfigured: "00" }, tax_rates: { "00": 0 } });
+  assert.throws(create, { code: "PASTEL_GL_CODE_MISSING" });
+  update({ gl_accounts: { "SALES-SERVICE": "1000/000" } });
+  assert.throws(create, { code: "PASTEL_REHEARSAL_CURRENCY_REQUIRED" });
+  payload.rehearsal_currency = "USD";
+  const { batch } = create();
+  assert.equal(batch.currency, "USD");
+  assert.match(batch.positional_csv, /,URID01,8,26\/08\/2026,FX-PO-002,/);
+  assert.match(batch.positional_csv, /Detail,0.00,1.0000,960.00,960.00,,00,0,0,1000000,Field service labour,6,,/);
+  assert.equal(db.invoice_lines.find(line => line.invoice_id === "fx_inv_002").quantity, 80);
+  const totals = { outcome: "reconciled", pastel_document_number: "IN000001",
+    confirmed_exclusive_total: "960", confirmed_inclusive_total: "960" };
+  const reconcile = () => reconcilePastelExportBatch(db, store, actor, batch.id, totals);
+  assert.throws(reconcile, { code: "PASTEL_CONTROL_TOTAL_INVALID" });
+  totals.confirmed_tax_total = "0";
+  assert.throws(reconcile, { code: "PASTEL_CODES_UNVERIFIED" });
+  totals.codes_verified = true;
+  assert.equal(reconcile().accounting_posted, false);
+  assert.equal(overview().rehearsal_reconciled, false);
+  assert.equal(invoice().currency, "");
+});
+
+test("A customer-only update keeps old defaults out of the active target", () => {
+  const db = seedFixtureDb();
+  const store = makeStore();
+  const mode = "test_company_rehearsal";
+  db.company_profile = { pastel_rehearsal_mapping: {
+    home_currency: "USD", gl_accounts: { "SALES-SERVICE": "4000/000" },
+    tax_codes: { unconfigured: "00" }, tax_rates: { "00": 0 }
+  } };
+  updatePastelMappingConfig(db, store, findUser(db, roles.FINANCE), { mode, customer_codes: { c_apex: "APEX01" } });
+  const { mapping } = listPastelBatchesOverview(db, mode);
+  assert.equal(mapping.previous_settings.home_currency, "USD");
+  assert.equal(mapping.home_currency, "");
+  assert.equal(mapping.customer_codes.c_apex, "APEX01");
+  assert.equal(mapping.gl_accounts["SALES-SERVICE"], "");
 });

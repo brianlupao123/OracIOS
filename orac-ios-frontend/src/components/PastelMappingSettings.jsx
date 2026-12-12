@@ -68,7 +68,7 @@ export default function PastelMappingSettings({ clients }) {
   function selectClient(id) {
     const client = clients.find((item) => item.id === id);
     const companyCode = mode === "production_staged" ? client?.pastel_account_code : "";
-    const code = companyCode || mapping.customer_codes[id] || "";
+    const code = mapping.customer_codes[id] || companyCode || "";
     setClientId(id);
     setCustomerCode(code);
     setSavedCustomerCode(code);
@@ -83,6 +83,14 @@ export default function PastelMappingSettings({ clients }) {
     const taxCodes = {};
     const taxRates = {};
     for (const [status, rule] of Object.entries(taxRules)) {
+      if (!rule.code && !rule.percent) {
+        taxCodes[status] = "";
+        continue;
+      }
+      if (!rule.code || rule.percent === "") {
+        setError(`Enter both the Sage code and rate for ${TAX_FIELDS[status]}, or leave both blank.`);
+        return;
+      }
       const rate = Number(rule.percent) / 100;
       if (Object.hasOwn(taxRates, rule.code) && taxRates[rule.code] !== rate) {
         setError("Statuses that share a Sage tax code must use the same rate.");
@@ -126,6 +134,10 @@ export default function PastelMappingSettings({ clients }) {
   return (
     <section className="mt-6 space-y-4 rounded-xl border border-orac-border bg-orac-surface p-4 sm:p-5" aria-labelledby="pastel-settings-title">
       <h2 id="pastel-settings-title" className="text-ux-title font-semibold text-orac-text-primary">Sage Pastel settings</h2>
+      <p className="text-ux-caption text-orac-text-secondary">
+        Choose the target and enter the values you have checked in Sage. Leave unused accounts and tax rows blank.
+        You can save partial settings. Each invoice needs its own customer, currency, tax and applicable sales account or item before export.
+      </p>
       <Field id="pastel-settings-target" label="Batch target">
         <Select id="pastel-settings-target" value={mode} disabled={saving} onChange={(event) => setMode(event.target.value)}>
           <option value="test_company_rehearsal">Test company rehearsal</option>
@@ -138,9 +150,21 @@ export default function PastelMappingSettings({ clients }) {
       {mapping && (
         <form onSubmit={saveSettings}>
           <fieldset disabled={saving} className="space-y-5">
+            {mapping.previous_settings && (
+              <details className="text-ux-body text-orac-text-secondary">
+                <summary>Earlier settings may contain examples. Review before entering them again.</summary>
+                <p>Previous home currency {mapping.previous_settings.home_currency}</p>
+                {Object.entries(mapping.previous_settings.gl_accounts || {}).map(([key, value]) =>
+                  <p key={key}>{GL_FIELDS[key] || key} · {value}</p>)}
+                {Object.entries(mapping.previous_settings.tax_codes || {}).map(([key, code]) => {
+                  const rate = mapping.previous_settings.tax_rates?.[code];
+                  return <p key={key}>{TAX_FIELDS[key] || key} · {code} · {rate == null ? "Rate missing" : Number((rate * 100).toFixed(6)) + "%"}</p>;
+                })}
+              </details>
+            )}
             <div className="grid gap-3 sm:grid-cols-2">
-              <Field id="pastel-home-currency" label="Pastel company home currency" required>
-                <Input id="pastel-home-currency" required maxLength={3} pattern="[A-Z]{3}" value={currency}
+              <Field id="pastel-home-currency" label="Pastel company home currency">
+                <Input id="pastel-home-currency" maxLength={3} pattern="[A-Z]{3}" value={currency}
                   onChange={(event) => setCurrency(event.target.value.toUpperCase())} />
               </Field>
               <Field id="pastel-settings-client" label="ORAC customer">
@@ -160,8 +184,8 @@ export default function PastelMappingSettings({ clients }) {
             <fieldset className="grid gap-3 sm:grid-cols-2">
               <legend className="mb-2 text-ux-body font-semibold text-orac-text-primary">Sales GL accounts</legend>
               {Object.entries(GL_FIELDS).map(([key, label]) => (
-                <Field key={key} id={"pastel-gl-" + key} label={label} required>
-                  <Input id={"pastel-gl-" + key} required maxLength={15} value={accounts[key] || ""}
+                <Field key={key} id={"pastel-gl-" + key} label={label}>
+                  <Input id={"pastel-gl-" + key} maxLength={15} value={accounts[key] || ""}
                     onChange={(event) => setAccounts({ ...accounts, [key]: event.target.value })} />
                 </Field>
               ))}
@@ -171,13 +195,13 @@ export default function PastelMappingSettings({ clients }) {
               <legend className="mb-2 text-ux-body font-semibold text-orac-text-primary">Tax mappings</legend>
               {Object.entries(TAX_FIELDS).map(([status, label]) => (
                 <div key={status} className="grid gap-3 sm:grid-cols-2">
-                  <Field id={"pastel-tax-code-" + status} label={label + " Sage code"} required>
-                    <Input id={"pastel-tax-code-" + status} required inputMode="numeric" maxLength={2}
+                  <Field id={"pastel-tax-code-" + status} label={label + " Sage code"}>
+                    <Input id={"pastel-tax-code-" + status} inputMode="numeric" maxLength={2}
                       pattern="(0[0-9]|[12][0-9]|30)" value={taxRules[status].code}
                       onChange={(event) => setTaxRules({ ...taxRules, [status]: { ...taxRules[status], code: event.target.value } })} />
                   </Field>
-                  <Field id={"pastel-tax-rate-" + status} label={label + " rate (%)"} required>
-                    <Input id={"pastel-tax-rate-" + status} type="number" required min="0" max="100" step="any"
+                  <Field id={"pastel-tax-rate-" + status} label={label + " rate (%)"}>
+                    <Input id={"pastel-tax-rate-" + status} type="number" min="0" max="100" step="any"
                       value={taxRules[status].percent}
                       onChange={(event) => setTaxRules({ ...taxRules, [status]: { ...taxRules[status], percent: event.target.value } })} />
                   </Field>
