@@ -40,6 +40,7 @@ export const ROUTE_ACCESS = Object.freeze({
   // Admin can receive and respond to team requests but cannot create them.
   // Client Viewer has no internal-request access. The server still decides
   // every action, including request creation and lifecycle transitions.
+  "/internal-meetings": [ROLES.ADMIN, ROLES.MANAGEMENT, ROLES.SALES, ROLES.FINANCE, ROLES.OPERATIONS, ROLES.SUPERVISOR, ROLES.TECHNICIAN],
   "/internal-requests": [ROLES.ADMIN, ROLES.MANAGEMENT, ROLES.SALES, ROLES.FINANCE, ROLES.OPERATIONS, ROLES.SUPERVISOR, ROLES.TECHNICIAN],
   "/worksheets": [...new Set([...withV5SalesFinance(withSalesFinance([...operationalRoles, ROLES.TECHNICIAN])), ROLES.SALES])],
   "/daily-timesheets": [...operationalRoles, ROLES.TECHNICIAN],
@@ -99,6 +100,7 @@ export const NAV_ITEMS = Object.freeze([
   { path: "/quotations", label: "Quotations" },
   { path: "/finance", label: "PO & Invoicing" },
   { path: "/internal-requests", label: "Internal Requests" },
+  { path: "/internal-meetings", label: "Internal Meetings" },
   { path: "/worksheets", label: "Timesheets" },
   { path: "/monthly-worksheets", label: "Worksheets" },
   ...(F.workflowUi ? [{ path: "/timesheet-workflow", label: "Timesheet Workflow" }] : []),
@@ -137,7 +139,7 @@ export const NAV_GROUPS = Object.freeze([
   {
     id: "workspace",
     label: "Workspace",
-    paths: ["/", "/operational-data", "/documents", "/admin", "/imports", "/job-cards", "/invoice-readiness"]
+    paths: ["/", "/internal-meetings", "/operational-data", "/documents", "/admin", "/imports", "/job-cards", "/invoice-readiness"]
   },
   {
     id: "commercial",
@@ -186,6 +188,8 @@ export function canAccessRoute(role, path) {
   if ((path === "/fleet" || path === "/hse") && !fleetHseEnabled()) return false;
   if (path === "/artisans" && !artisanVaultEnabled()) return false;
 
+  if (path === "/internal-meetings" && ["Procurement & Stores", "Fleet & Facilities", "HSE & Quality", "Human Resources"].includes(role)) return true;
+
   // Support specialized operational roles cleanly without altering the 8-role ROUTE_ACCESS snapshot
   if (role === "Procurement & Stores") {
     return ["/", "/inventory", "/procurement", "/operational-data", "/documents"].includes(path);
@@ -205,7 +209,9 @@ export function canAccessRoute(role, path) {
 }
 
 export function visibleNavigation(role) {
-  return NAV_ITEMS.filter((item) => canAccessRoute(role, item.path));
+  // Staff with a request queue open the schedule there. Other hosts retain direct access.
+  const hasRequests = canAccessRoute(role, "/service-requests") || role === ROLES.CLIENT_VIEWER;
+  return NAV_ITEMS.filter((item) => canAccessRoute(role, item.path) && !(hasRequests && item.path === "/surveys"));
 }
 
 export function visibleNavigationGroups(role) {

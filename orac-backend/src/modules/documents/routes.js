@@ -59,6 +59,7 @@ import {
   getLeaveRequestDocument,
   getLeaveRequestPdf
 } from "../../controllers/specialistDocumentsController.js";
+import { getStaffIdCardData } from "../../controllers/staffIdCardController.js";
 
 import {
   approvePayslipImport, getPayslipImport, listPayslipImports, previewPayslipImport, savePayslipImport
@@ -105,6 +106,7 @@ documentsRouter.get("/document-data/quality-inspections/:id", getQualityInspecti
 documentsRouter.get("/document-data/hse-incidents/:id", getHseIncidentDocument);
 documentsRouter.get("/document-data/artisan-compliance/:userId", getArtisanComplianceDocument);
 documentsRouter.get("/document-data/leave-requests/:id", getLeaveRequestDocument);
+documentsRouter.get("/document-data/staff-id-card/:id", getStaffIdCardData);
 
 // PDF Documents
 documentsRouter.get("/documents/quotes/:id.pdf", getQuotePdf);

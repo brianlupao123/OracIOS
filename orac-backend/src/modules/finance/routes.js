@@ -29,7 +29,7 @@ import {
   createRateBook, reviewRateBook, publishRateBook
 } from "../../controllers/rateBooksController.js";
 import {
-  getPastelBatches, updatePastelMappings, createPastelBatch,
+  getPastelBatches, checkPastelBatch, updatePastelMappings, createPastelBatch,
   downloadPastelBatchCsv, reconcilePastelBatch
 } from "../../controllers/pastelBatchesController.js";
 import { voidInvoice } from "../../controllers/coreController.js";
@@ -50,6 +50,7 @@ financeRouter.post("/rate-books/:id/publish", publishRateBook);
 // Dedicated Sage Pastel Partner Positional Batch Export & Reconciliation (Wave 3)
 financeRouter.get("/pastel-batches", getPastelBatches);
 financeRouter.patch("/pastel-batches/mappings", updatePastelMappings);
+financeRouter.post("/pastel-batches/check", checkPastelBatch);
 financeRouter.post("/pastel-batches", createPastelBatch);
 financeRouter.get("/pastel-batches/:id/export", downloadPastelBatchCsv);
 financeRouter.post("/pastel-batches/:id/reconcile", reconcilePastelBatch);

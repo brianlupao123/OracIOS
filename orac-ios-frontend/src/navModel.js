@@ -37,7 +37,7 @@ const PRESENTATION_ORDER = Object.freeze([
   {
     id: "workspace",
     label: "Workspace",
-    paths: ["/", "/operational-data", "/documents", "/imports", "/admin"]
+    paths: ["/", "/internal-meetings", "/operational-data", "/documents", "/imports", "/admin"]
   },
   {
     id: "commercial",

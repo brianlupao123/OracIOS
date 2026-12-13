@@ -28,6 +28,12 @@ function getDispatch(db, quoteId) {
 }
 
 export function assertQuoteReadyToSend(db, quote) {
+  // Only the retired automatic survey writer set this field on quotation records.
+  if (quote.survey_id) {
+    throw Object.assign(new Error("This survey estimate cannot be issued. Create a new quotation using reviewed notes and approved rates."), {
+      status: 409, code: "SURVEY_ESTIMATE_REQUIRES_REPLACEMENT"
+    });
+  }
   const lines = quoteLines(db, quote.id);
   if (!quote.client_id || lines.length === 0) {
     throw Object.assign(new Error("Quote needs a client and at least one line before it can be sent."), { status: 400 });

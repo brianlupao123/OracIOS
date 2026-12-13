@@ -15,19 +15,30 @@ import {
   createMineSite, updateMineSite, createPlant, updatePlant,
   createPlantSection, updatePlantSection, createEquipmentTag, updateEquipmentTag,
   createCatalogItem, updateCatalogItem, getCompanyProfile, updateCompanyProfile,
-  assignCommercialOwnership
+  assignCommercialOwnership, getStaffIdDuplicates
 } from "../../controllers/adminController.js";
 import { approveAccessRequest, rejectAccessRequest, issueAccessRequestSetupLink, emailAccessRequestSetupLink } from "../../controllers/accessRequestsController.js";
+import { getStaffIdCard, postIssueStaffIdCard, postReissueStaffIdCard } from "../../controllers/staffIdCardController.js";
+import { idempotencyKeyMiddleware } from "../../idempotency.js";
 import { downloadImportTemplate, previewMasterDataImport, commitMasterDataImport, listImportJobs, getImportJob } from "../../controllers/importController.js";
 import { getSummary, exportPastel, getCollection, reactivateEntity, deactivateEntity } from "../../controllers/coreController.js";
 import { getPastelReviewQuotes, getPastelReviewInvoiceReady, previewLeadImport, commitLeadImport, getOperationalAnalytics } from "../../controllers/operationalDataController.js";
 import { getPastelReviewOpenOrdersCsv } from "../../controllers/financeOpenOrdersController.js";
+import { getRetentionPreview } from "../../controllers/retentionController.js";
 
 const adminRouter = Router();
+
+// B9: report-only retention preview. No deletion path exists here or anywhere
+// this route leads -- see retentionController.js.
+adminRouter.post("/admin/retention/preview", getRetentionPreview);
 
 // Admin CRUD
 adminRouter.post("/admin/users", validate(AdminCreateUserSchema), createUser);
 adminRouter.patch("/admin/users/:id", validate(AdminUpdateUserSchema), updateUser);
+adminRouter.get("/admin/staff-id/duplicates", getStaffIdDuplicates);
+adminRouter.get("/admin/users/:id/staff-id-card", getStaffIdCard);
+adminRouter.post("/admin/users/:id/staff-id-card/issue", idempotencyKeyMiddleware, postIssueStaffIdCard);
+adminRouter.post("/admin/users/:id/staff-id-card/reissue", idempotencyKeyMiddleware, postReissueStaffIdCard);
 adminRouter.post("/admin/clients", validate(AdminCreateClientSchema), createClient);
 adminRouter.patch("/admin/clients/:id", validate(AdminUpdateClientSchema), updateClient);
 adminRouter.post("/admin/mine_sites", validate(AdminCreateMineSiteSchema), createMineSite);

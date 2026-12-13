@@ -586,6 +586,10 @@ export const notifications = {
   }
 };
 
+export function getStaffIdCard(id) {
+  return request(`/document-data/staff-id-card/${encodeURIComponent(id)}`);
+}
+
 export async function openDocument(type, id) {
   // Printable documents require the Bearer token â€” a plain window.open()
   // to a protected URL will 401.
@@ -710,7 +714,24 @@ export const admin = {
   createCatalogItem(payload) { return request("/admin/catalog_items", { method: "POST", body: JSON.stringify(payload) }); },
   updateCatalogItem(id, payload) { return request(`/admin/catalog_items/${id}`, { method: "PATCH", body: JSON.stringify(payload) }); },
   deactivateEntity(collection, id) { return request(`/admin/${collection}/${id}/deactivate`, { method: "POST" }); },
-  reactivateEntity(collection, id) { return request(`/admin/${collection}/${id}/reactivate`, { method: "POST" }); }
+  reactivateEntity(collection, id) { return request(`/admin/${collection}/${id}/reactivate`, { method: "POST" }); },
+  getStaffIdDuplicates() { return request("/admin/staff-id/duplicates"); },
+  // A fresh Idempotency-Key per click: a dropped response and a retried click both carry the
+  // SAME key, so the server records the issuance/reissue event exactly once either way.
+  issueStaffIdCard(userId) {
+    const key = globalThis.crypto?.randomUUID?.();
+    return request(`/admin/users/${userId}/staff-id-card/issue`, {
+      method: "POST",
+      headers: key ? { "Idempotency-Key": key } : undefined
+    });
+  },
+  reissueStaffIdCard(userId) {
+    const key = globalThis.crypto?.randomUUID?.();
+    return request(`/admin/users/${userId}/staff-id-card/reissue`, {
+      method: "POST",
+      headers: key ? { "Idempotency-Key": key } : undefined
+    });
+  }
 };
 
 export const totp = {
@@ -878,6 +899,12 @@ export const rateBooks = {
 };
 
 export const pastelBatches = {
+  check(payload) {
+    // Read-only verification of the proposed batch. No document is written.
+    return request("/pastel-batches/check", {
+      method: "POST", body: JSON.stringify(payload)
+    });
+  },
   overview(mode) {
     return request(mode ? "/pastel-batches?mode=" + encodeURIComponent(mode) : "/pastel-batches");
   },
@@ -1040,8 +1067,9 @@ export const serviceRequests = {
   locations() {
     return request("/service-requests/locations");
   },
-  triage(status) {
-    return request(`/service-requests/triage${status ? `?status=${encodeURIComponent(status)}` : ""}`);
+  triage(status, technical = false) {
+    const query = [status && "status=" + encodeURIComponent(status), technical && "type=survey"].filter(Boolean).join("&");
+    return request("/service-requests/triage" + (query ? "?" + query : ""));
   },
   triageDecision(id, decision, note) {
     const body = { decision };
@@ -1274,7 +1302,15 @@ export const artisans = {
   }
 };
 
-// Subsystem 10: Virtual Technical Surveys & AI Minutes client
+export const internalMeetings = {
+  list: () => request("/internal-meetings"),
+  attendees: () => request("/internal-meetings/attendees"),
+  book: (body) => request("/internal-meetings", { method: "POST", body: JSON.stringify(body) }),
+  cancel: (id) => request("/internal-meetings/" + encodeURIComponent(id) + "/cancel", { method: "POST" }),
+  room: (id) => request("/internal-meetings/" + encodeURIComponent(id) + "/room")
+};
+
+// Virtual Surveys
 export const surveys = {
   bookSurvey(payload) {
     return request("/surveys/book", { method: "POST", body: JSON.stringify(payload) });
@@ -1288,9 +1324,6 @@ export const surveys = {
   },
   completeSurvey(id, payload) {
     return request(`/surveys/${encodeURIComponent(id)}/notes`, { method: "POST", body: JSON.stringify(payload) });
-  },
-  extractAiScope(id, payload) {
-    return request(`/surveys/${encodeURIComponent(id)}/extract-ai-scope`, { method: "POST", body: JSON.stringify(payload) });
   },
   getSummary() {
     return request("/surveys/summary");
@@ -1411,5 +1444,4 @@ export const attendancePortal = {
   }
 };
 
-
-
+export { request };

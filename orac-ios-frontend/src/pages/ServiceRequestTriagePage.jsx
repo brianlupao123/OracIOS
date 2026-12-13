@@ -1,3 +1,6 @@
+import Button from "../components/ui/Button.jsx";
+import { surveysEnabled } from "../surveyFlags.js";
+import { Appointment } from "../components/SurveyAppointment.jsx";
 import React, { useCallback, useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import StatusBadge from "../components/StatusBadge.jsx";
@@ -26,6 +29,7 @@ function DraftQuoteLink({ leadId }) {
 
 export default function ServiceRequestTriagePage({ canDraftQuote = false }) {
   const [filter, setFilter] = useState("Submitted");
+  const [technical, setTechnical] = useState(false);
   const [items, setItems] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
@@ -41,13 +45,13 @@ export default function ServiceRequestTriagePage({ canDraftQuote = false }) {
     setLoading(true);
     setError("");
     try {
-      setItems(await serviceRequests.triage(filter || undefined));
+      setItems(await serviceRequests.triage(filter || undefined, technical));
     } catch (err) {
       setError(err.message);
     } finally {
       setLoading(false);
     }
-  }, [filter]);
+  }, [filter, technical]);
 
   useEffect(() => { load(); }, [load]);
 
@@ -60,7 +64,9 @@ export default function ServiceRequestTriagePage({ canDraftQuote = false }) {
       await serviceRequests.triageDecision(item.id, decision, notes[item.id]);
       setNotes((current) => ({ ...current, [item.id]: "" }));
       setNotice(`"${item.title}" was ${decision === "decline" ? "declined" : decision === "accept" ? "accepted" : "acknowledged"}.`);
-      await load();
+      if (item.survey && filter && decision === "acknowledge") setFilter("Acknowledged");
+      else if (decision === "accept" && item.survey && filter) setFilter("Accepted");
+      else await load();
     } catch (err) {
       setError(err.message);
     } finally {
@@ -103,6 +109,7 @@ export default function ServiceRequestTriagePage({ canDraftQuote = false }) {
   // server's urgency value drives it, nothing here changes behaviour or order.
   const URGENCY_ACCENT = { urgent_downtime: "border-l-4 border-l-red-400", planned_shutdown: "border-l-4 border-l-amber-300", standard: "border-l-4 border-l-transparent" };
   const urgencyAccent = (urgency) => URGENCY_ACCENT[urgency] || URGENCY_ACCENT.standard;
+
   const analysisVisible = recordAnalysisVisible();
   const showDraftLink = canDraftQuote && analysisVisible;
 
@@ -111,6 +118,13 @@ export default function ServiceRequestTriagePage({ canDraftQuote = false }) {
       <PageHeaderBanner eyebrow="Sales and operations" title="Service Requests" subtitle="Triage requests raised by client accounts and convert accepted requests into leads." iconPath={ICONS.clipboard} />
 
       <div className="flex flex-wrap items-center gap-3">
+        {surveysEnabled() && <>
+          <Button variant="outline" type="button" aria-pressed={technical}
+            onClick={() => { setTechnical(!technical); setFilter(""); setConfirmId(""); }}>
+            {technical ? "Show all request types" : "Technical surveys"}
+          </Button>
+          <Link to="/surveys" className="font-semibold text-orac-blue underline">Survey schedule</Link>
+        </>}
         <label htmlFor="sr-filter" className="text-sm font-medium text-gray-600">Status</label>
         <select id="sr-filter" value={filter} onChange={(event) => { setFilter(event.target.value); setConfirmId(""); }} className="min-h-11 rounded-lg border border-gray-300 bg-white px-3 py-2 text-sm">
           <option value="">All requests</option>
@@ -145,6 +159,7 @@ export default function ServiceRequestTriagePage({ canDraftQuote = false }) {
                   </div>
                   <StatusBadge status={item.status} />
                 </div>
+                {surveysEnabled() && item.survey && <Appointment item={item} reload={load} />}
                 <p className="mt-3 whitespace-pre-wrap text-sm text-gray-800">{item.service_need}</p>
                 <dl className="mt-3 grid gap-x-6 gap-y-1 text-sm text-gray-600 sm:grid-cols-2 lg:grid-cols-4">
                   <div><dt className="inline font-medium">Urgency: </dt><dd className="inline">{urgencyLabel(item.urgency)}</dd></div>

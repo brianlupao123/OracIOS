@@ -353,7 +353,7 @@ export default function ArtisanVaultPage({ user }) {
             <form onSubmit={handleVerifyGate} className="mt-6 space-y-4">
               <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
                 <div>
-                  <label htmlFor="artisan-dispatch-card-id" className="block text-sm font-medium text-gray-700 dark:text-gray-300">Dispatch Card ID</label>
+                  <label htmlFor="artisan-dispatch-card-id" className="block text-sm font-medium text-gray-700 dark:text-gray-300">Job Card ID</label>
                   <input id="artisan-dispatch-card-id"
                     type="text"
                     required

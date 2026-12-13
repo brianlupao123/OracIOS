@@ -375,11 +375,15 @@ test("Acceptance Case 7 — Pastel Rehearsal: positional Header/Detail export, s
     body: { mode: "test_company_rehearsal", home_currency: "ZAR" }
   });
   assert.equal(financeSettings.statusCode, 403);
+  assert.equal(call(updatePastelMappings, db, store, fin.id, {
+    body: { mode: "test_company_rehearsal", customer_terms: { c_apex: { basis: "invoice_date", days: 30 } } }
+  }).statusCode, 403);
   const mapped = call(updatePastelMappings, db, store, admin.id, {
     body: {
       mode: "test_company_rehearsal",
       home_currency: "USD",
       customer_codes: { c_apex: "APEX01" },
+      customer_terms: { c_apex: { basis: "invoice_date", days: 30 } },
       gl_accounts: { "SALES-SERVICE": "4010/000", "SALES-MATERIALS": "4100/000" },
       tax_codes: { unconfigured: "02" },
       tax_rates: { "02": 0 }
@@ -395,6 +399,7 @@ test("Acceptance Case 7 — Pastel Rehearsal: positional Header/Detail export, s
   const company = call(getPastelBatches, db, store, fin.id, { query: { mode: "production_staged" } });
   assert.equal(company.body.data.eligible_invoices[0].customer_account_code, "LIVE01");
   assert.equal(company.body.data.mapping.home_currency, "");
+  assert.deepEqual(company.body.data.mapping.customer_terms, {});
   assert.equal(company.body.data.mapping.gl_accounts["SALES-SERVICE"], "");
   assert.equal(company.body.data.mapping.tax_codes.unconfigured, "");
 
@@ -402,6 +407,7 @@ test("Acceptance Case 7 — Pastel Rehearsal: positional Header/Detail export, s
     body: {
       mode: "production_staged",
       home_currency: "USD",
+      customer_terms: { c_apex: { basis: "invoice_date", days: 0 } },
       gl_accounts: { "SALES-SERVICE": "4000/000", "SALES-MATERIALS": "4100/000" },
       tax_codes: { unconfigured: "00" },
       tax_rates: { "00": 0 }
@@ -425,6 +431,21 @@ test("Acceptance Case 7 — Pastel Rehearsal: positional Header/Detail export, s
   });
   assert.equal(created.statusCode, 201);
   const batch = created.body.data;
+  const retry = changes => call(createPastelBatch, db, store, fin.id, {
+    body: { mode: "test_company_rehearsal", invoice_ids: ["inv_hist_1"], period: "11",
+      idempotency_key: "rehearsal-k1", ...changes }
+  });
+  const repeat = retry({});
+  assert.equal(repeat.statusCode, 200);
+  assert.equal(repeat.body.idempotent_replay, true);
+  assert.equal(repeat.body.data.id, batch.id);
+  for (const change of [{ invoice_ids: ["other"] }, { period: 12 }, { notes: "Different" }, { rehearsal_currency: "USD" }]) {
+    const conflict = retry(change);
+    assert.equal(conflict.statusCode, 409);
+    assert.equal(conflict.body.code, "PASTEL_IDEMPOTENCY_CONFLICT");
+    assert.equal(conflict.body.data, undefined);
+  }
+  assert.equal(db.pastel_export_batches.length, 1);
   assert.match(batch.orac_reference, /^ORAC-PB-\d{4}-0001$/);
   assert.equal(batch.status, "exported_awaiting_reconciliation");
   assert.equal(batch.posted, false);
@@ -454,7 +475,7 @@ test("Acceptance Case 7 — Pastel Rehearsal: positional Header/Detail export, s
   ]);
   assert.equal(header[11], "ORAC Inv:INV-2026-001");
   assert.equal(header[19], "0");
-  assert.equal(header[20], "15/11/2026");
+  assert.equal(header[20], "15/12/2026");
   assert.equal(header[24], "1.000000");
   assert.equal(lines[1], "Detail,0.00,1.0000,400.00,400.00,,02,0,0,4010000,Field service labour,6,,");
   assert.equal(lines[2], "Detail,0.00,1.0000,100.00,100.00,,02,0,0,4100000,Wear liner plates,6,,");
@@ -509,6 +530,7 @@ test("Acceptance Case 7 — Pastel Rehearsal: positional Header/Detail export, s
   assert.equal(overviewAfter.body.data.rehearsal_reconciled, true);
   assert.equal(overviewAfter.body.data.live_posting_eligible, false);
   // Still blocks duplicate export of inv_hist_1 after reconciliation
+  assert.equal(retry({ mode: "production_staged" }).body.code, "PASTEL_IDEMPOTENCY_CONFLICT");
   assert.equal(overviewAfter.body.data.eligible_invoices[0].eligible_for_batch, false);
   assert.equal(overviewAfter.body.data.eligible_invoices[0].already_batched, true);
 
@@ -537,6 +559,7 @@ test("Acceptance Case 7 — Pastel Rehearsal: positional Header/Detail export, s
     body: { mode: "production_staged", invoice_ids: ["inv_fail_test"], period: 11 }
   });
   assert.equal(batch2.statusCode, 201);
+  assert.equal(db.pastel_export_lines.find(line => line.invoice_id === "inv_fail_test").sage_due_date, "16/11/2026");
   assert.equal(batch2.body.data.posted, false);
 
   const failedRes = call(reconcilePastelBatch, db, store, fin.id, {
@@ -599,6 +622,7 @@ test("Pastel demo export uses the approved currency, item, store, period and tax
     mode: "test_company_rehearsal",
     customer_codes: { demo: "ABB029" },
     home_currency: "ZAR",
+    customer_terms: { demo: { basis: "invoice_date", days: 0 } },
     tax_codes: { taxable: "15" },
     tax_rates: { "15": 0.15 }
   });
@@ -642,7 +666,13 @@ test("Ridgeline rehearsal keeps the full labour amount and records a currency as
   update({ gl_accounts: { "SALES-SERVICE": "1000/000" } });
   assert.throws(create, { code: "PASTEL_REHEARSAL_CURRENCY_REQUIRED" });
   payload.rehearsal_currency = "USD";
+  assert.throws(create, { code: "PASTEL_PAYMENT_TERMS_REQUIRED" });
+  assert.equal(invoice().eligible_for_batch, false);
+  update({ customer_terms: { fx_uat_cli_01: { basis: "month_end", days: 30 } } });
+  assert.equal(invoice().sage_due_date, "30/09/2026");
   const { batch } = create();
+  assert.equal(batch.positional_csv.split(",")[20], "30/09/2026");
+  assert.equal(db.pastel_export_lines[0].sage_due_date, "30/09/2026");
   assert.equal(batch.currency, "USD");
   assert.match(batch.positional_csv, /,URID01,8,26\/08\/2026,FX-PO-002,/);
   assert.match(batch.positional_csv, /Detail,0.00,1.0000,960.00,960.00,,00,0,0,1000000,Field service labour,6,,/);
@@ -657,6 +687,42 @@ test("Ridgeline rehearsal keeps the full labour amount and records a currency as
   assert.equal(reconcile().accounting_posted, false);
   assert.equal(overview().rehearsal_reconciled, false);
   assert.equal(invoice().currency, "");
+});
+
+test("Pastel keeps the recorded due date, validates dates and only uses explicit customer terms when missing", () => {
+  const db = seedFixtureDb();
+  const store = makeStore();
+  const actor = { id: "fixture-review" };
+  const mode = "test_company_rehearsal";
+  const inv = db.invoices.find(row => row.id === "inv_hist_1");
+  const update = rule => updatePastelMappingConfig(db, store, actor, { mode, customer_terms: { c_apex: rule } });
+  const row = () => listPastelBatchesOverview(db, mode).eligible_invoices.find(item => item.invoice_id === inv.id);
+  const create = () => createPastelExportBatch(db, store, actor, { mode, period: 2, invoice_ids: [inv.id] });
+  updatePastelMappingConfig(db, store, actor, { mode, home_currency: "USD", customer_codes: { c_apex: "APEX01" },
+    gl_accounts: { "SALES-SERVICE": "4010/000", "SALES-MATERIALS": "4100/000" },
+    tax_codes: { unconfigured: "02" }, tax_rates: { "02": 0 } });
+  for (const days of [-1, 0.25, "30", null, true, 10000]) {
+    assert.throws(() => update({ basis: "invoice_date", days }), { code: "PASTEL_PAYMENT_TERMS_INVALID" });
+  }
+  assert.throws(() => update({ basis: "month", days: 2 }), { code: "PASTEL_PAYMENT_TERMS_INVALID" });
+  inv.invoice_date = "2028-02-12";
+  update({ basis: "month_end", days: 1 });
+  assert.equal(row().sage_due_date, "01/03/2028");
+  update(null);
+  assert.throws(create, { code: "PASTEL_PAYMENT_TERMS_REQUIRED" });
+  update({ basis: "invoice_date", days: 17 });
+  assert.equal(row().sage_due_date, "29/02/2028");
+  for (const invalid of ["2028-02-30", "2028-02-11", "yesterday", false]) {
+    inv.due_date = invalid;
+    assert.equal(row().eligible_for_batch, false);
+    assert.throws(create, { code: "PASTEL_DUE_DATE_INVALID" });
+  }
+  inv.due_date = "2028-03-02";
+  assert.equal(row().due_date_basis, "recorded");
+  const { batch, lines } = create();
+  assert.equal(batch.positional_csv.split(",")[6], "12/02/2028");
+  assert.equal(batch.positional_csv.split(",")[20], "02/03/2028");
+  assert.equal(lines[0].sage_due_date, "02/03/2028");
 });
 
 test("A customer-only update keeps old defaults out of the active target", () => {

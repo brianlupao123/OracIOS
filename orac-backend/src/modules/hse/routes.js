@@ -13,7 +13,11 @@ import {
   listToolboxTalks,
   reportIncident,
   listIncidents,
-  getHseSummary
+  getHseSummary,
+  createCorrectiveAction,
+  recordCorrectiveActionProgress,
+  listCorrectiveActions,
+  listCorrectiveActionAssignees
 } from "../../controllers/hseController.js";
 
 import {
@@ -31,6 +35,10 @@ hseRouter.get("/hse/toolbox-talks", listToolboxTalks);
 hseRouter.post("/hse/incidents", reportIncident);
 hseRouter.get("/hse/incidents", listIncidents);
 hseRouter.get("/hse/summary", getHseSummary);
+hseRouter.post("/hse/corrective-actions", createCorrectiveAction);
+hseRouter.get("/hse/corrective-actions", listCorrectiveActions);
+hseRouter.get("/hse/corrective-actions/assignees", listCorrectiveActionAssignees);
+hseRouter.post("/hse/corrective-actions/:id/progress", recordCorrectiveActionProgress);
 
 // HSE Quality (JSA + Inspections)
 hseRouter.post("/hse/jsa", postCreateJsa);

@@ -12,6 +12,7 @@ import { ICONS } from "../components/icons.jsx";
 import { ErrorBanner, PageEmptyState, PageLoadingSkeleton } from "../components/PageStates.jsx";
 import Button from "../components/ui/Button.jsx";
 import Field from "../components/ui/Field.jsx";
+import Input from "../components/ui/Input.jsx";
 import Select from "../components/ui/Select.jsx";
 import { v5CommercialEnabled } from "../v5CommercialFlags.js";
 import { recordAnalysisVisible } from "../recordAnalysisFlags.js";
@@ -27,6 +28,8 @@ import {
 // / transition), which is the sole authority on the lifecycle, permissions
 // and tenancy - this page only decides which buttons make sense to show.
 //
+const QUOTATION_PAGE_SIZE = 8;
+
 const emptyForm = () => ({
   client_id: "",
   equipment_tag_id: "",
@@ -90,6 +93,8 @@ export default function QuotationsPage({ user }) {
   const [approvalExceptionReason, setApprovalExceptionReason] = useState("");
   const [approvalExceptionError, setApprovalExceptionError] = useState("");
   const [filterMode, setFilterMode] = useState("all");
+  const [registerSearch, setRegisterSearch] = useState("");
+  const [registerPage, setRegisterPage] = useState(1);
   const [emailPreviewQuote, setEmailPreviewQuote] = useState(null);
   const [emailOptions, setEmailOptions] = useState([]);
   const [selectedRecipient, setSelectedRecipient] = useState("");
@@ -557,12 +562,26 @@ export default function QuotationsPage({ user }) {
     return totalCents > 500000 || hasDiscount;
   };
 
-  const displayedQuotes = quoteList.filter((q) => {
-    if (isManagement && filterMode === "pending_management") {
-      return q.status === "Sent" && requiresManagementApproval(q);
-    }
-    return true;
-  });
+  const showingLeads = userCanCreateQuote && filterMode === "leads";
+  const showingPendingApproval = isManagement && filterMode === "pending_management";
+  const registerQuery = registerSearch.trim().toLowerCase();
+  const matchesQuery = (...fields) => !registerQuery
+    || fields.some((field) => String(field ?? "").toLowerCase().includes(registerQuery));
+  const displayedQuotes = quoteList
+    .filter((quote) => !showingPendingApproval || (quote.status === "Sent" && requiresManagementApproval(quote)))
+    .filter((quote) => matchesQuery(quote.quote_number, quote.id, clientName(quote.client_id)))
+    .sort((a, b) => String(b.created_at || "").localeCompare(String(a.created_at || "")));
+  const displayedLeads = openLeads.filter((lead) => matchesQuery(lead.company_name, clientName(lead.client_id), lead.service_need));
+  const resultCount = showingLeads ? displayedLeads.length : displayedQuotes.length;
+  const pageCount = Math.max(1, Math.ceil(resultCount / QUOTATION_PAGE_SIZE));
+  const page = Math.min(registerPage, pageCount);
+  const offset = (page - 1) * QUOTATION_PAGE_SIZE;
+
+  function selectRegisterView(view) {
+    setFilterMode(view);
+    setRegisterSearch("");
+    setRegisterPage(1);
+  }
 
   const buttonClass = "inline-flex min-h-11 items-center justify-center rounded-md border px-3 py-2 text-sm font-semibold transition-colors disabled:opacity-50";
 
@@ -591,64 +610,86 @@ export default function QuotationsPage({ user }) {
       {analysisError && <ErrorBanner message={analysisError} />}
       {notice && <p role="status" className="rounded-lg border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-800">{notice}</p>}
 
-      {isManagement && (
-        <div className="flex gap-2 border-b border-orac-border-default pb-3" data-testid="management-quote-filter">
-          <button
-            type="button"
-            onClick={() => setFilterMode("all")}
-            className={`rounded-md px-3 py-1.5 text-xs font-semibold ${filterMode === "all" ? "bg-orac-blue text-white" : "border border-gray-300 bg-white text-orac-slate hover:bg-gray-50 dark:bg-slate-800 dark:text-slate-200"}`}
-          >
-            All quotations
-          </button>
-          <button
-            type="button"
-            onClick={() => setFilterMode("pending_management")}
-            className={`rounded-md px-3 py-1.5 text-xs font-semibold ${filterMode === "pending_management" ? "bg-orac-blue text-white" : "border border-gray-300 bg-white text-orac-slate hover:bg-gray-50 dark:bg-slate-800 dark:text-slate-200"}`}
-          >
-            Pending Management Approval (&gt; $5,000 / Discounted)
-          </button>
+      <div className="space-y-3 rounded-lg border border-orac-border-default bg-orac-surface p-4">
+        <div role="group" aria-label="Quotation views" className="flex flex-wrap gap-2" data-testid={isManagement ? "management-quote-filter" : undefined}>
+          <Button type="button" variant={!showingLeads && !showingPendingApproval ? "primary" : "secondary"} aria-pressed={!showingLeads && !showingPendingApproval} onClick={() => selectRegisterView("all")}>
+            Quotation register
+          </Button>
+          {userCanCreateQuote && (
+            <Button type="button" variant={showingLeads ? "primary" : "secondary"} aria-pressed={showingLeads} onClick={() => selectRegisterView("leads")}>
+              Ready to quote
+            </Button>
+          )}
+          {isManagement && (
+            <Button type="button" variant={showingPendingApproval ? "primary" : "secondary"} aria-pressed={showingPendingApproval} onClick={() => selectRegisterView("pending_management")}>
+              Pending Management approval
+            </Button>
+          )}
         </div>
+        <Field id="quotation-register-search" label={showingLeads ? "Search by client or work requested" : "Search by quotation number or client"} className="max-w-lg">
+          <Input
+            id="quotation-register-search"
+            type="search"
+            value={registerSearch}
+            onChange={(event) => {
+              setRegisterSearch(event.target.value);
+              setRegisterPage(1);
+            }}
+          />
+        </Field>
+      </div>
+
+      {!loading && pageCount > 1 && (
+        <nav aria-label={showingLeads ? "Lead pages" : "Quotation pages"} className="flex flex-wrap items-center justify-between gap-3">
+          <p role="status" className="text-ux-secondary text-orac-text-secondary">
+            {offset + 1}–{Math.min(offset + QUOTATION_PAGE_SIZE, resultCount)} of {resultCount} {showingLeads ? "leads" : "quotations"}
+          </p>
+          <div className="flex items-center gap-2">
+            <Button type="button" variant="secondary" disabled={page === 1} onClick={() => setRegisterPage(page - 1)}>Previous</Button>
+            <Button type="button" variant="secondary" disabled={page === pageCount} onClick={() => setRegisterPage(page + 1)}>Next</Button>
+          </div>
+        </nav>
       )}
 
-      {userCanCreateQuote && openLeads.length > 0 && (
-        <div className="rounded-lg border border-orac-border-default bg-orac-surface p-5 shadow-sm">
+      {showingLeads && !loading && !leadLoadError && (
+        <section aria-label="Ready to quote" className="rounded-lg border border-orac-border-default bg-orac-surface p-4 shadow-sm">
           <h2 className="text-base font-semibold text-orac-text-primary">Leads ready to quote</h2>
+          {resultCount === 0 && <p className="mt-3 text-ux-secondary text-orac-text-secondary">{registerQuery ? "No leads match your search." : "No leads are ready to quote."}</p>}
           <ul className="mt-3 space-y-2">
-            {openLeads.map((lead) => (
+            {displayedLeads.slice(offset, offset + QUOTATION_PAGE_SIZE).map((lead) => (
               <li key={lead.id} className="flex flex-wrap items-center justify-between gap-3 rounded-md border border-orac-border-default bg-orac-surface-muted px-3 py-2">
                 <div>
                   <p className="text-sm font-medium text-orac-slate">{lead.company_name || clientName(lead.client_id)}</p>
                   <p className="text-sm text-orac-text-secondary">{lead.service_need}</p>
                 </div>
-                <button type="button" onClick={() => openCreate(lead)} className={`${buttonClass} border-orac-blue text-orac-blue hover:bg-sky-50`}>Draft a quote</button>
+                <button type="button" onClick={() => openCreate(lead)} className={`${buttonClass} border-orac-blue text-orac-blue hover:bg-sky-50`}>Draft a quotation</button>
               </li>
             ))}
           </ul>
-        </div>
+        </section>
       )}
 
       {loading ? (
-        <PageLoadingSkeleton label="Loading quotations" />
-      ) : quoteList.length === 0 ? (
+        <PageLoadingSkeleton label={showingLeads ? "Loading leads" : "Loading quotations"} />
+      ) : showingLeads ? null : displayedQuotes.length === 0 ? (
         !error && (
           <div className="rounded-lg border border-orac-border-default bg-orac-surface shadow-sm">
             <PageEmptyState
               iconPath={ICONS.document}
-              title="No quotations yet"
-              subtitle={!userCanCreateQuote
-                ? "No quotations to review yet."
-                : openLeads.length
-                  ? "Create a quotation or draft one from an open lead above."
-                  : "Create a quotation to start the client-to-invoice flow."}
+              title={registerQuery ? "No matching quotations" : showingPendingApproval ? "No quotations awaiting Management approval" : "No quotations yet"}
+              subtitle={registerQuery
+                ? "Try another quotation number or client."
+                : showingPendingApproval
+                  ? "Sent quotations over USD 5,000 or with a discount appear here."
+                  : userCanCreateQuote
+                    ? "Use New quotation or choose a lead in Ready to quote."
+                    : "Quotations will appear here when they are available to review."}
             />
           </div>
         )
       ) : (
         <ul className="space-y-3">
-          {quoteList
-            .slice()
-            .sort((a, b) => String(b.created_at || "").localeCompare(String(a.created_at || "")))
-            .map((quote) => {
+          {displayedQuotes.slice(offset, offset + QUOTATION_PAGE_SIZE).map((quote) => {
               const actions = quoteActionsFor(quote);
               const lines = linesFor(quote.id);
               const total = quoteTotal(lines);
@@ -673,15 +714,23 @@ export default function QuotationsPage({ user }) {
                       <StatusBadge status={quote.status} />
                     </div>
                   </div>
-                  <QuoteEvidenceSummary quote={quote} clientName={clientName} />
-                  {user.role === "Admin" && <QuotationEmailRecovery quote={quote} />}
+                  <details className="mt-3 text-ux-body">
+                    <summary className="min-h-11 cursor-pointer py-2.5 font-medium text-orac-text-primary">Quotation details and evidence</summary>
+                    <QuoteEvidenceSummary quote={quote} clientName={clientName} />
+                    {user.role === "Admin" && !(quote.status === "Draft" && quote.survey_id) && <QuotationEmailRecovery quote={quote} />}
+                  </details>
+                  {quote.status === "Draft" && quote.survey_id && (
+                    <p className="mt-3 text-ux-body text-orac-warning-text">
+                      This old survey estimate needs a replacement quotation using reviewed notes and approved rates.
+                    </p>
+                  )}
 
                   {(actions.canEdit || actions.canSend || actions.canCancel || showApprove || showDispatch) && (
                     <div className="mt-4 flex flex-wrap gap-2 border-t border-orac-border-default pt-4">
                       {actions.canEdit && (
                         <button type="button" disabled={busy} onClick={() => openEdit(quote)} className={`${buttonClass} border-gray-300 text-orac-slate hover:bg-gray-50`}>Edit</button>
                       )}
-                      {actions.canSend && (
+                      {actions.canSend && !quote.survey_id && (
                         <button type="button" disabled={busy || !canSendQuote(quote, lines.length)} onClick={() => sendQuote(quote)} className={`${buttonClass} border-orac-blue bg-orac-blue text-white hover:brightness-105`}>{busy ? "Working..." : "Send to client"}</button>
                       )}
                       {actions.canCancel && (

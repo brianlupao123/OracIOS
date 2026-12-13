@@ -1,9 +1,13 @@
 import React, { useEffect, useRef, useState } from "react";
+import { Link } from "react-router-dom";
+import { canAccessRoute } from "../accessPolicy.js";
 import { collections, surveys } from "../api/client.js";
 import SearchableSelect from "../components/SearchableSelect.jsx";
 import Field from "../components/ui/Field.jsx";
 import Input from "../components/ui/Input.jsx";
-import { EMPTY_OPTIONS, FIELD_IDS, clientChoices, emptyMessage, equipmentChoices, normaliseOptions, reconcileSelection, selectClient, selectEquipment, selectSite, siteChoices, toPayload, validateBooking } from "./surveyBookingModel.js";
+import Select from "../components/ui/Select.jsx";
+import Textarea from "../components/ui/Textarea.jsx";
+import { EMPTY_OPTIONS, FIELD_IDS, clientChoices, emptyMessage, equipmentChoices, normaliseOptions, reconcileSelection, selectClient, selectEquipment, selectSite, siteChoices, toPayload, validateBooking, surveyStartMs, nextScheduledSurvey, canRequestSurveyRoom } from "./surveyBookingModel.js";
 import DataTable from "../components/DataTable.jsx";
 import Modal from "../components/Modal.jsx";
 import PageHeaderBanner from "../components/PageHeaderBanner.jsx";
@@ -14,10 +18,8 @@ import Badge from "../components/ui/Badge.jsx";
 import SectionTitle from "../components/ui/SectionTitle.jsx";
 
 const TABS = [
-  { id: "overview", label: "Overview & Metrics" },
-  { id: "surveys", label: "Technical Consultations" },
-  { id: "room", label: "WebRTC Consultation & Notes" },
-  { id: "ai_minutes", label: "Dash AI Minutes & Quotations" }
+  { id: "surveys", label: "Schedule" },
+  { id: "room", label: "Survey details" }
 ];
 
 const surveyDateTime = new Intl.DateTimeFormat("en-GB", {
@@ -27,32 +29,30 @@ const surveyDateTime = new Intl.DateTimeFormat("en-GB", {
 });
 
 function formatSurveyTime(value) {
-  if (!value) return "";
-  // Match the booking API's interpretation of an offset-free Zimbabwe slot.
-  const timestamp = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/.test(value)
-    ? Date.parse(value + "+02:00")
-    : Date.parse(value);
+  const timestamp = surveyStartMs(value);
   return Number.isFinite(timestamp) ? surveyDateTime.format(timestamp) : "";
 }
 
-function formatCurrency(val) {
-  const num = Number(val) || 0;
-  return `USD $${num.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
-}
-
 export default function VirtualSurveysPage({ user }) {
-  const [activeTab, setActiveTab] = useState("overview");
+  const [activeTab, setActiveTab] = useState("surveys");
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
+  const [loadError, setLoadError] = useState("");
   const [successMsg, setSuccessMsg] = useState("");
+  const [now, setNow] = useState(Date.now);
 
-  const [summary, setSummary] = useState(null);
+  useEffect(() => {
+    const interval = setInterval(() => setNow(Date.now()), 30_000);
+    return () => clearInterval(interval);
+  }, []);
+
   const [surveyList, setSurveyList] = useState([]);
   const [selectedSurveyId, setSelectedSurveyId] = useState(null);
   const [pendingSurveyId, setPendingSurveyId] = useState(null);
   const switchDialog = useRef(null);
   const switchTrigger = useRef(null);
   const selectedSurvey = surveyList.find((survey) => survey.id === selectedSurveyId) ?? null;
+  const nextSurvey = nextScheduledSurvey(surveyList, now);
 
   // Modals & submittals
   const [bookModalOpen, setBookModalOpen] = useState(false);
@@ -60,10 +60,6 @@ export default function VirtualSurveysPage({ user }) {
   const [meetingLink, setMeetingLink] = useState(null);
   const [joining, setJoining] = useState(false);
   const [submitting, setSubmitting] = useState(false);
-  const [extractingAi, setExtractingAi] = useState(false);
-  const [surveyAiResult, setAiResult] = useState(null);
-  const aiResult = surveyAiResult?.surveyId === selectedSurvey?.id ? surveyAiResult?.result : null;
-
   // Booking Form
   const [bookForm, setBookForm] = useState({
     client_id: "",
@@ -118,17 +114,17 @@ export default function VirtualSurveysPage({ user }) {
 
   const [evidenceDraft, setEvidenceDraft] = useState(null);
   const draft = selectedSurvey && evidenceDraft?.surveyId === selectedSurvey.id ? evidenceDraft : null;
+  const legacyEstimate = Boolean(selectedSurvey?.ai_extracted_scope && !selectedSurvey.notes_reviewed_at);
+  const canEditNotes = user?.role !== "Client Viewer" && selectedSurvey?.status !== "CANCELLED";
+  const canQuote = canAccessRoute(user?.role, "/quotations");
   const savedNotes = {
     wear_assessment_notes: selectedSurvey?.wear_assessment_notes ?? "",
-    wear_depth_mm: selectedSurvey?.wear_depth_mm == null ? "" : String(selectedSurvey.wear_depth_mm),
-    recommended_lining_spec: selectedSurvey?.recommended_lining_spec ?? ""
+    wear_depth_mm: legacyEstimate || selectedSurvey?.wear_depth_mm == null ? "" : String(selectedSurvey.wear_depth_mm),
+    recommended_lining_spec: legacyEstimate ? "" : (selectedSurvey?.recommended_lining_spec ?? "")
   };
-  const savedTranscript = selectedSurvey?.ai_minutes_transcript ?? "";
   const notesForm = draft?.notes ?? savedNotes;
-  const transcriptText = draft?.transcript ?? savedTranscript;
-  const hasUnsavedEvidence = Object.keys(savedNotes).some((field) => notesForm[field] !== savedNotes[field])
-    || transcriptText !== savedTranscript;
-  const surveyBusy = submitting || extractingAi || joining;
+  const hasUnsavedEvidence = Object.keys(savedNotes).some((field) => notesForm[field] !== savedNotes[field]);
+  const surveyBusy = submitting || joining;
 
   function updateEvidence(patch) {
     setEvidenceDraft((previous) => ({
@@ -138,11 +134,14 @@ export default function VirtualSurveysPage({ user }) {
     }));
   }
 
-  function handleSurveyChange(event) {
-    const nextId = event.target.value;
-    if (surveyBusy || nextId === selectedSurveyId) return;
+  function openSurvey(nextId, trigger) {
+    if (surveyBusy) return;
+    if (nextId === selectedSurveyId) {
+      setActiveTab("room");
+      return;
+    }
     if (hasUnsavedEvidence) {
-      switchTrigger.current = event.currentTarget;
+      switchTrigger.current = trigger;
       setPendingSurveyId(nextId);
       switchDialog.current.showModal();
       return;
@@ -158,37 +157,40 @@ export default function VirtualSurveysPage({ user }) {
 
   function switchSurvey(nextId) {
     setEvidenceDraft(null);
-    setAiResult(null);
     setMeetingLink(null);
     setError("");
     setSuccessMsg("");
     setSelectedSurveyId(nextId);
+    setActiveTab("room");
   }
 
   async function loadAll(preferredSurveyId) {
     setLoading(true);
     setError("");
+    setLoadError("");
     try {
-      const [sumRes, surveysRes] = await Promise.all([
-        surveys.getSummary().catch(() => null),
-        surveys.listSurveys()
-      ]);
-      setSummary(sumRes);
-      const records = surveysRes || [];
+      const surveysRes = await surveys.listSurveys();
+      const records = Array.isArray(surveysRes) ? surveysRes : [];
       setSurveyList(records);
+      if (preferredSurveyId) {
+        if (records.some(record => record.id === preferredSurveyId)) setActiveTab("room");
+        else setError("The requested survey is unavailable. Choose an appointment from the schedule.");
+      }
+      setNow(Date.now());
       setSelectedSurveyId((id) => {
         const preferred = preferredSurveyId ?? id;
-        return records.some((record) => record.id === preferred) ? preferred : records[0]?.id ?? null;
+        return records.some((record) => record.id === preferred) ? preferred : (nextScheduledSurvey(records)?.id ?? records[0]?.id ?? null);
       });
     } catch (err) {
-      setError(err.message || "Failed to load technical surveys");
+      setLoadError(err.message || "Virtual surveys could not load.");
     } finally {
       setLoading(false);
     }
   }
 
   useEffect(() => {
-    loadAll();
+    const linked = new URLSearchParams(window.location.search).get("survey");
+    loadAll(linked || undefined);
   }, []);
 
   async function handleBookSurvey(e) {
@@ -214,7 +216,6 @@ export default function VirtualSurveysPage({ user }) {
       setFieldErrors([]);
       if (!hasUnsavedEvidence && record.id) {
         setEvidenceDraft(null);
-        setAiResult(null);
         setMeetingLink(null);
       }
       await loadAll(hasUnsavedEvidence ? undefined : record.id);
@@ -225,12 +226,14 @@ export default function VirtualSurveysPage({ user }) {
     }
   }
 
-  async function handleJoinSurvey() {
-    if (!selectedSurvey) return;
+  async function handleJoinSurvey(survey) {
+    if (surveyBusy || !canRequestSurveyRoom(survey)) return;
     setJoining(true);
+    setMeetingLink(null);
     setError("");
     try {
-      const response = await surveys.getMeetingAccess(selectedSurvey.id);
+      // The authenticated Daily.co WebRTC room request still decides who can join.
+      const response = await surveys.getMeetingAccess(survey.id);
       const { room_url, token, is_mock } = response.data ?? response;
       if (is_mock || !room_url || !token) {
         throw new Error("Live video is unavailable for this survey.");
@@ -240,7 +243,7 @@ export default function VirtualSurveysPage({ user }) {
         throw new Error("The video provider returned an invalid room address.");
       }
       url.searchParams.set("t", token);
-      setMeetingLink({ surveyId: selectedSurvey.id, url: url.href });
+      setMeetingLink({ surveyNumber: survey.survey_number, url: url.href });
     } catch (err) {
       setError(err.message || "Could not open the video consultation.");
     } finally {
@@ -249,15 +252,27 @@ export default function VirtualSurveysPage({ user }) {
   }
 
 
-  async function handleSaveNotes(e) {
-    e.preventDefault();
-    if (!selectedSurvey || surveyBusy) return;
-    const wearDepth = Number(notesForm.wear_depth_mm);
+  function renderJoinAction(survey) {
+    if (!canRequestSurveyRoom(survey, now)) {
+      return <p className="text-ux-secondary text-orac-text-secondary">Video is unavailable for this survey.</p>;
+    }
+    return (
+      <Button variant="primary" onClick={() => handleJoinSurvey(survey)} disabled={surveyBusy}>
+        {joining ? "Checking access..." : "Join survey"}
+      </Button>
+    );
+  }
+
+  async function handleSaveNotes(event) {
+    event.preventDefault();
+    if (!selectedSurvey || !canEditNotes || surveyBusy) return;
+    const markComplete = event.nativeEvent.submitter?.value === "complete";
+    const wearDepth = notesForm.wear_depth_mm.trim() ? Number(notesForm.wear_depth_mm) : null;
     const observations = notesForm.wear_assessment_notes.trim();
     const specification = notesForm.recommended_lining_spec.trim();
-    if (!notesForm.wear_depth_mm.trim() || !Number.isFinite(wearDepth) || wearDepth < 0 || observations.length < 3 || !specification) {
+    if (observations.length < 3 || (wearDepth !== null && (!Number.isFinite(wearDepth) || wearDepth < 0))) {
       setSuccessMsg("");
-      setError("Enter a nonnegative wear depth, observation notes and a lining specification.");
+      setError("Enter survey notes and a valid measurement if one was taken.");
       return;
     }
     setSubmitting(true);
@@ -267,12 +282,12 @@ export default function VirtualSurveysPage({ user }) {
       const saved = await surveys.completeSurvey(selectedSurvey.id, {
         wear_assessment_notes: observations,
         wear_depth_mm: wearDepth,
-        recommended_lining_spec: specification
+        recommended_lining_spec: specification || null,
+        mark_complete: markComplete
       });
       setSurveyList((records) => records.map((record) => record.id === saved.id ? saved : record));
-      updateEvidence({ notes: null });
-      setSuccessMsg("Equipment wear observation notes saved and survey marked completed.");
-      await loadAll();
+      setEvidenceDraft(null);
+      setSuccessMsg(markComplete ? "Notes saved and survey completed." : "Survey notes saved.");
     } catch (err) {
       setError(err.message);
     } finally {
@@ -280,341 +295,161 @@ export default function VirtualSurveysPage({ user }) {
     }
   }
 
-  async function handleExtractAiScope(e) {
-    e.preventDefault();
-    if (!selectedSurvey || surveyBusy) return;
-    const transcript = transcriptText.trim();
-    if (transcript.length < 5) {
-      setSuccessMsg("");
-      setError("Enter the survey transcript before extracting quotation scope.");
-      return;
-    }
-    setExtractingAi(true);
-    setAiResult(null);
-    setError("");
-    setSuccessMsg("");
-    try {
-      const result = await surveys.extractAiScope(selectedSurvey.id, {
-        transcript_text: transcript,
-        auto_create_quote: true
-      });
-      setSurveyList((records) => records.map((record) => record.id === result.survey?.id ? result.survey : record));
-      updateEvidence({ transcript: null });
-      setAiResult({ surveyId: selectedSurvey.id, result });
-      setSuccessMsg("Dash AI extracted equipment wear scope and pre-populated USD Draft Quotation!");
-      await loadAll();
-    } catch (err) {
-      setError(err.message);
-    } finally {
-      setExtractingAi(false);
-    }
-  }
-
   if (loading) return <PageLoadingSkeleton />;
 
   return (
-    <div className="space-y-6 p-6">
+    <div className="space-y-5">
       <PageHeaderBanner
-        title="Virtual Technical Surveys & AI Minutes Subsystem"
-        subtitle="Manage remote engineering video consultations via Daily.co WebRTC, CAD wear inspections for heavy mining clients, and Dash AI automated quotation scope extraction in USD."
+        title="Virtual Surveys"
+        subtitle={user?.role === "Client Viewer" ? "Review your appointments and join available calls." : "Book a remote equipment survey, join a video call, and record findings."}
+        action={user?.role === "Client Viewer"
+          ? <Link className="font-semibold text-orac-blue underline" to="/portal">Request a survey in the client portal</Link>
+          : <Button variant="primary" disabled={surveyBusy} onClick={() => { setBookError(""); setBookModalOpen(true); }}>Book a survey</Button>}
       />
 
+      {loadError && (
+        <div className="space-y-3">
+          <ErrorBanner message={loadError} />
+          <Button onClick={() => loadAll()}>Retry loading surveys</Button>
+        </div>
+      )}
       {error && <ErrorBanner message={error} />}
       {successMsg && (
-        <div className="p-4 rounded-md bg-emerald-50 dark:bg-emerald-950 border border-emerald-200 dark:border-emerald-800 text-emerald-800 dark:text-emerald-200 text-sm">
+        <div role="status" className="rounded-lg border border-orac-success-border bg-orac-success-bg p-4 text-ux-body text-orac-success-text">
           {successMsg}
         </div>
       )}
 
-      <TabNav tabs={TABS} activeTab={activeTab} onChange={setActiveTab} />
-
-      {activeTab === "overview" && (
-        <div role="tabpanel" aria-labelledby="tab-overview" className="space-y-6">
-          <div className="grid grid-cols-1 md:grid-cols-4 gap-4">
-            <div className="p-4 rounded-lg border border-gray-200 dark:border-gray-800 bg-white dark:bg-gray-900">
-              <div className="text-sm font-medium text-gray-500 dark:text-gray-400">Total Consultations</div>
-              <div className="mt-2 text-2xl font-bold text-gray-900 dark:text-white">{summary?.total_surveys || 0}</div>
-            </div>
-            <div className="p-4 rounded-lg border border-gray-200 dark:border-gray-800 bg-white dark:bg-gray-900">
-              <div className="text-sm font-medium text-amber-600 dark:text-amber-400">Scheduled Surveys</div>
-              <div className="mt-2 text-2xl font-bold text-amber-600 dark:text-amber-300">{summary?.scheduled_surveys || 0}</div>
-            </div>
-            <div className="p-4 rounded-lg border border-gray-200 dark:border-gray-800 bg-white dark:bg-gray-900">
-              <div className="text-sm font-medium text-emerald-600 dark:text-emerald-400">Completed Surveys</div>
-              <div className="mt-2 text-2xl font-bold text-emerald-700 dark:text-emerald-300">{summary?.completed_surveys || 0}</div>
-            </div>
-            <div className="p-4 rounded-lg border border-gray-200 dark:border-gray-800 bg-white dark:bg-gray-900">
-              <div className="text-sm font-medium text-orac-blue">Quotes Drafted via AI</div>
-              <div className="mt-2 text-2xl font-bold text-orac-navy dark:text-white">{summary?.quotes_drafted_from_ai || 0}</div>
-            </div>
-          </div>
-
-          <div className="p-6 rounded-lg border border-gray-200 dark:border-gray-800 bg-white dark:bg-gray-900">
-            <SectionTitle title="Remote Technical Equipment Inspection & Quotation Pipeline" />
-            <p className="mt-2 text-sm text-gray-600 dark:text-gray-300">
-              Mining operations at remote sites (such as Zimplats Ngezi/SMC, Unki Concentrator in Shurugwi, and Mimosa Flotation in Zvishavane)
-              frequently experience wear crises on slurry pumps, cyclones, and conveyor chutes.
-              Using <strong>Virtual Technical Surveys</strong>, mine plant engineers meet with ORAC technical specialists over encrypted WebRTC video,
-              inspect CAD drawings and wall-thickness ultrasound data in real time, and trigger <strong>Dash AI</strong> to automatically generate structured commercial quotations.
-            </p>
-          </div>
-        </div>
-      )}
+      <TabNav tabs={TABS} activeId={activeTab} onChange={setActiveTab} label="Virtual survey sections" />
 
       {activeTab === "surveys" && (
-        <div role="tabpanel" aria-labelledby="tab-surveys" className="space-y-4">
-          <div className="flex justify-between items-center">
-            <SectionTitle title="Technical Consultation Appointments" />
-            <Button variant="primary" onClick={() => {
-              setBookError("");
-              setBookModalOpen(true);
-            }}>
-              Book Technical Survey
-            </Button>
-          </div>
+        <div id="panel-surveys" role="tabpanel" aria-labelledby="tab-surveys" className="space-y-4">
+          {!loadError && (
+            <section aria-labelledby="next-survey-heading" className="rounded-xl border border-orac-border-default bg-orac-surface p-4 sm:p-5">
+              <h2 id="next-survey-heading" className="text-ux-title font-semibold text-orac-text-primary">Next scheduled survey</h2>
+              {nextSurvey ? (
+                <div className="mt-3 flex flex-wrap items-start justify-between gap-4">
+                  <div className="min-w-0 break-words">
+                    <p className="text-ux-body font-semibold text-orac-text-primary">{nextSurvey.client_name || nextSurvey.survey_number}</p>
+                    <p className="mt-1 text-ux-secondary text-orac-text-secondary">{[nextSurvey.survey_number, nextSurvey.equipment_tag_name, nextSurvey.mine_site].filter(Boolean).join(" · ")}</p>
+                    <p className="mt-2 text-ux-label text-orac-text-primary">{formatSurveyTime(nextSurvey.scheduled_at)} (Zimbabwe time)</p>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2">
+                    {renderJoinAction(nextSurvey)}
+                    <Button onClick={(event) => openSurvey(nextSurvey.id, event.currentTarget)} disabled={surveyBusy}>View survey</Button>
+                  </div>
+                </div>
+              ) : (
+                <p className="mt-2 text-ux-body text-orac-text-secondary">No upcoming surveys.</p>
+              )}
+            </section>
+          )}
 
-          <DataTable
-            data={surveyList}
-            keyField="id"
-            columns={[
-              { key: "survey_number", label: "Survey #" },
-              { key: "client_name", label: "Client" },
-              { key: "equipment_tag_name", label: "Equipment Inspected" },
-              { key: "mine_site", label: "Mining Site" },
-              {
-                key: "scheduled_at",
-                label: "Scheduled (Zimbabwe time)",
-                render: (val) => formatSurveyTime(val) || "-"
-              },
-              { key: "host_specialist_name", label: "Lead Specialist" },
-              {
-                key: "status",
-                label: "Status",
-                render: (val) => (
-                  <Badge variant={val === "COMPLETED" ? "success" : val === "SCHEDULED" ? "warning" : "default"}>
-                    {val}
+          <SectionTitle title="Survey schedule" />
+
+          {!loadError && <DataTable
+            rows={surveyList}
+            columns={["Survey", "Client", "Equipment", "Site", "Scheduled (Zimbabwe time)", "Specialist", "Status", "Linked quotation", "Open"]}
+            emptyText="No surveys on the schedule."
+            renderRow={(row) => (
+              <tr key={row.id}>
+                <td>{row.survey_number || row.id}</td>
+                <td>{row.client_name || "—"}</td>
+                <td>{row.equipment_tag_name || "—"}</td>
+                <td>{row.mine_site || "—"}</td>
+                <td>{formatSurveyTime(row.scheduled_at) || "—"}</td>
+                <td>{row.host_specialist_name || "—"}</td>
+                <td>
+                  <Badge variant={row.status === "COMPLETED" ? "success" : row.status === "SCHEDULED" ? "warning" : "default"}>
+                    {row.status || "Unknown"}
                   </Badge>
-                )
-              },
-              {
-                key: "linked_quote_id",
-                label: "Linked Quote",
-                render: (val) => val ? (
-                  <Badge variant="info">Quote Linked</Badge>
-                ) : (
-                  <span className="text-gray-400 text-sm">None</span>
-                )
-              }
-            ]}
-          />
+                </td>
+                <td>{row.linked_quote_id ? <Badge variant="info">Linked</Badge> : "—"}</td>
+                <td><Button onClick={(event) => openSurvey(row.id, event.currentTarget)} disabled={surveyBusy} aria-label={"Open survey " + (row.survey_number || row.id)}>Open</Button></td>
+              </tr>
+            )}
+          />}
         </div>
       )}
 
       {activeTab === "room" && (
-        <div role="tabpanel" aria-labelledby="tab-room" className="space-y-6">
-          <div className="flex justify-between items-center">
-            <SectionTitle title="Live Consultation Room & Inspection Observations" />
+        <div id="panel-room" role="tabpanel" aria-labelledby="tab-room" className="space-y-5">
+          <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+            <SectionTitle title="Survey details" />
             {surveyList.length > 0 && (
-              <select
+              <Select
                 value={selectedSurvey?.id || ""}
-                onChange={handleSurveyChange}
-                aria-label="Survey for consultation and notes"
+                onChange={(event) => openSurvey(event.target.value, event.currentTarget)}
+                aria-label="Select survey"
                 disabled={surveyBusy}
-                className="rounded-md border border-gray-300 dark:border-gray-700 bg-white dark:bg-gray-800 px-3 py-1.5 text-sm text-gray-900 dark:text-white"
+                className="min-w-0 sm:w-80"
               >
                 {surveyList.map((s) => (
                   <option key={s.id} value={s.id}>
                     {s.survey_number} &mdash; {s.client_name} ({s.equipment_tag_name})
                   </option>
                 ))}
-              </select>
+              </Select>
             )}
           </div>
 
           {selectedSurvey ? (
-            <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-              {/* WebRTC Video Room Launcher */}
-              <div className="p-6 rounded-lg border border-gray-200 dark:border-gray-800 bg-white dark:bg-gray-900 space-y-4">
-                <div className="text-base font-semibold text-gray-900 dark:text-white">
-                  WebRTC Meeting: {selectedSurvey.meeting_room_name || selectedSurvey.survey_number}
-                </div>
-                <div className="text-sm text-gray-600 dark:text-gray-300">
-                  Target Equipment: <strong>{selectedSurvey.equipment_tag_name}</strong> at <strong>{selectedSurvey.mine_site}</strong>
-                </div>
-                <div className="pt-2">
-                  <Button variant="primary" onClick={handleJoinSurvey} disabled={joining}>
-                    {joining ? "Checking access..." : "Join Video Consultation"}
-                  </Button>
-                </div>
-              </div>
-
-
-              {/* Wear Assessment Observation Notes Form */}
-              <div className="p-6 rounded-lg border border-gray-200 dark:border-gray-800 bg-white dark:bg-gray-900">
-                <div className="text-base font-semibold text-gray-900 dark:text-white mb-4">
-                  Engineer Physical Wear Assessment Notes
-                </div>
-                <form onSubmit={handleSaveNotes} className="space-y-4">
-                  <div>
-                    <label htmlFor="survey-wear-depth" className="block text-sm font-medium text-gray-700 dark:text-gray-300">
-                      Wear Depth Measurement (mm)
-                    </label>
-                    <input
-                      type="number"
-                      id="survey-wear-depth"
-                      step="0.1"
-                      min="0"
-                      disabled={surveyBusy}
-                      required
-                      value={notesForm.wear_depth_mm}
-                      onChange={(e) => updateEvidence({ notes: { ...notesForm, wear_depth_mm: e.target.value } })}
-                      className="mt-1 block w-full rounded-md border border-gray-300 dark:border-gray-700 bg-white dark:bg-gray-800 px-3 py-2 text-sm text-gray-900 dark:text-white"
-                    />
-                  </div>
-
-                  <div>
-                    <label htmlFor="survey-lining-spec" className="block text-sm font-medium text-gray-700 dark:text-gray-300">
-                      Recommended Lining Specification
-                    </label>
-                    <input
-                      type="text"
-                      id="survey-lining-spec"
-                      placeholder="Enter the recommended material and thickness"
-                      disabled={surveyBusy}
-                      required
-                      value={notesForm.recommended_lining_spec}
-                      onChange={(e) => updateEvidence({ notes: { ...notesForm, recommended_lining_spec: e.target.value } })}
-                      className="mt-1 block w-full rounded-md border border-gray-300 dark:border-gray-700 bg-white dark:bg-gray-800 px-3 py-2 text-sm text-gray-900 dark:text-white"
-                    />
-                  </div>
-
-                  <div>
-                    <label htmlFor="survey-observation-notes" className="block text-sm font-medium text-gray-700 dark:text-gray-300">
-                      Wear Assessment Observation Notes
-                    </label>
-                    <textarea
-                      id="survey-observation-notes"
-                      placeholder="Describe what you observed and where"
-                      disabled={surveyBusy}
-                      required
-                      minLength={3}
-                      rows={3}
-                      value={notesForm.wear_assessment_notes}
-                      onChange={(e) => updateEvidence({ notes: { ...notesForm, wear_assessment_notes: e.target.value } })}
-                      className="mt-1 block w-full rounded-md border border-gray-300 dark:border-gray-700 bg-white dark:bg-gray-800 px-3 py-2 text-sm text-gray-900 dark:text-white"
-                    />
-                  </div>
-
-                  <div className="flex justify-end pt-2">
-                    <Button variant="primary" type="submit" disabled={surveyBusy}>
-                      {submitting ? "Saving Notes..." : "Save and mark completed"}
-                    </Button>
-                  </div>
-                </form>
-              </div>
-            </div>
-          ) : (
-            <div className="p-8 text-center text-gray-500 text-sm">
-              No technical surveys found. Please book a survey first.
-            </div>
-          )}
-        </div>
-      )}
-
-      {activeTab === "ai_minutes" && (
-        <div role="tabpanel" aria-labelledby="tab-ai_minutes" className="space-y-6">
-          <div className="flex justify-between items-center">
-            <SectionTitle title="Dash AI Technical Minutes & Quotation Scope Extractor" />
-            {surveyList.length > 0 && (
-              <select
-                value={selectedSurvey?.id || ""}
-                onChange={handleSurveyChange}
-                aria-label="Survey for transcript"
-                disabled={surveyBusy}
-                className="rounded-md border border-gray-300 dark:border-gray-700 bg-white dark:bg-gray-800 px-3 py-1.5 text-sm text-gray-900 dark:text-white"
-              >
-                {surveyList.map((s) => (
-                  <option key={s.id} value={s.id}>
-                    {s.survey_number} &mdash; {s.client_name} ({s.equipment_tag_name})
-                  </option>
-                ))}
-              </select>
-            )}
-          </div>
-
-          <div className="p-6 rounded-lg border border-gray-200 dark:border-gray-800 bg-white dark:bg-gray-900 space-y-4">
-            <label htmlFor="survey-transcript" className="block text-sm font-medium text-gray-700 dark:text-gray-300">
-              Technical Consultation Discussion Transcript / Audio Minutes
-            </label>
-            <textarea
-              id="survey-transcript"
-              placeholder="Paste the transcript from this consultation"
-              disabled={surveyBusy || !selectedSurvey}
-              rows={5}
-              value={transcriptText}
-              onChange={(e) => updateEvidence({ transcript: e.target.value })}
-              className="w-full rounded-md border border-gray-300 dark:border-gray-700 bg-white dark:bg-gray-800 px-3 py-2 text-sm font-mono text-gray-900 dark:text-white"
-            />
-
-            <div className="flex justify-end pt-2">
-              <Button variant="primary" onClick={handleExtractAiScope} disabled={surveyBusy || !selectedSurvey}>
-                {extractingAi ? "Analyzing with Dash AI..." : "Extract Industrial Scope & Generate USD Quote"}
-              </Button>
-            </div>
-          </div>
-
-          {aiResult && (
-            <div className="space-y-6">
-              <div className="p-6 rounded-lg border border-emerald-200 dark:border-emerald-800 bg-emerald-50 dark:bg-emerald-950/30">
-                <div className="text-base font-bold text-emerald-900 dark:text-emerald-100">
-                  AI Scope Extracted Successfully &mdash; Quotation Created
-                </div>
-                <div className="mt-2 grid grid-cols-1 md:grid-cols-3 gap-4 text-sm text-emerald-800 dark:text-emerald-200">
-                  <div>
-                    <span className="font-semibold">Measured Wear:</span> {aiResult.extracted_scope?.measured_wear_depth_mm} mm
-                  </div>
-                  <div>
-                    <span className="font-semibold">Recommended Spec:</span> {aiResult.extracted_scope?.recommended_lining_spec}
-                  </div>
-                  <div>
-                    <span className="font-semibold">Quotation Total:</span> {formatCurrency(aiResult.extracted_scope?.total_estimated_usd)}
-                  </div>
-                </div>
-                {aiResult.created_quote && (
-                  <div className="mt-4 p-3 rounded bg-white dark:bg-gray-900 border border-emerald-300 dark:border-emerald-700 text-sm">
-                    <strong>Draft Quotation:</strong> {aiResult.created_quote.quote_number} (Status: {aiResult.created_quote.status}, Currency: {aiResult.created_quote.currency})
+            <div className="grid gap-4 lg:grid-cols-2">
+              <section aria-label="Survey appointment" className="space-y-3 rounded-xl border border-orac-border-default bg-orac-surface p-4 sm:p-5">
+                <h3 className="text-ux-title font-semibold text-orac-text-primary">{selectedSurvey.survey_number}</h3>
+                <p className="text-ux-body text-orac-text-primary">{[selectedSurvey.client_name, selectedSurvey.equipment_tag_name, selectedSurvey.mine_site].filter(Boolean).join(" · ")}</p>
+                <p className="text-ux-body text-orac-text-secondary">{formatSurveyTime(selectedSurvey.scheduled_at)} (Zimbabwe time)</p>
+                <Badge variant={selectedSurvey.status === "COMPLETED" ? "success" : "default"}>{selectedSurvey.status || "Unknown"}</Badge>
+                <div>{renderJoinAction(selectedSurvey)}</div>
+                {canQuote && !legacyEstimate && selectedSurvey.status === "COMPLETED" && (
+                  <div className="space-y-2 border-t border-orac-border-default pt-3">
+                    <p className="text-ux-secondary text-orac-text-secondary">Use reviewed notes and approved rates to prepare a quotation.</p>
+                    <Link to="/quotations" className="inline-flex min-h-11 items-center text-ux-label font-semibold text-orac-accent underline">
+                      Open Quotations
+                    </Link>
                   </div>
                 )}
-              </div>
+              </section>
 
-              {aiResult.extracted_scope?.suggested_line_items && (
-                <div className="p-6 rounded-lg border border-gray-200 dark:border-gray-800 bg-white dark:bg-gray-900 space-y-4">
-                  <div className="text-base font-semibold text-gray-900 dark:text-white">
-                    Pre-Populated Quotation Line Items (Strict USD Billing S-08)
-                  </div>
-                  <DataTable
-                    data={aiResult.extracted_scope.suggested_line_items}
-                    keyField="item_code"
-                    columns={[
-                      { key: "item_code", label: "Item Code" },
-                      { key: "description", label: "Description" },
-                      { key: "quantity", label: "Quantity" },
-                      { key: "unit_of_measure", label: "UOM" },
-                      {
-                        key: "unit_price",
-                        label: "Unit Price",
-                        render: (val) => formatCurrency(val)
-                      },
-                      {
-                        key: "total_price",
-                        label: "Total Price",
-                        render: (val) => formatCurrency(val)
-                      }
-                    ]}
-                  />
-                </div>
+              {user?.role !== "Client Viewer" && (
+                <section aria-labelledby="survey-notes-heading" className="space-y-3 rounded-xl border border-orac-border-default bg-orac-surface p-4 sm:p-5">
+                  <h3 id="survey-notes-heading" className="text-ux-title font-semibold text-orac-text-primary">Survey notes</h3>
+                  {legacyEstimate && <p className="text-ux-body text-orac-text-secondary">This survey has an older estimate with unverified measurements. Enter only measurements you took or verified.</p>}
+                  {canEditNotes ? (
+                    <form onSubmit={handleSaveNotes} className="space-y-4">
+                      <Field id="survey-observation-notes" label="Observations" required>
+                        <Textarea id="survey-observation-notes" required minLength={3} rows={4} value={notesForm.wear_assessment_notes}
+                          onChange={(event) => updateEvidence({ notes: { ...notesForm, wear_assessment_notes: event.target.value } })} />
+                      </Field>
+                      <Field id="survey-wear-depth" label="Measured wear depth (mm)" hint="Leave blank if you did not take a measurement.">
+                        <Input id="survey-wear-depth" type="number" step="any" min="0" value={notesForm.wear_depth_mm}
+                          onChange={(event) => updateEvidence({ notes: { ...notesForm, wear_depth_mm: event.target.value } })} />
+                      </Field>
+                      <Field id="survey-lining-spec" label="Recommended lining specification">
+                        <Input id="survey-lining-spec" value={notesForm.recommended_lining_spec}
+                          onChange={(event) => updateEvidence({ notes: { ...notesForm, recommended_lining_spec: event.target.value } })} />
+                      </Field>
+                      <div className="flex flex-wrap gap-2">
+                        <Button type="submit" variant="primary" disabled={surveyBusy}>Save notes</Button>
+                        {selectedSurvey.status !== "COMPLETED" && (
+                          <Button type="submit" name="survey-action" value="complete" disabled={surveyBusy}>Save and complete survey</Button>
+                        )}
+                      </div>
+                    </form>
+                  ) : (
+                    <p className="whitespace-pre-wrap text-ux-body text-orac-text-secondary">{savedNotes.wear_assessment_notes || "No notes were recorded."}</p>
+                  )}
+                  {selectedSurvey.ai_minutes_transcript && (
+                    <details className="border-t border-orac-border-default pt-3 text-ux-body text-orac-text-secondary">
+                      <summary className="cursor-pointer font-semibold">Previously saved transcript</summary>
+                      <p className="mt-2 whitespace-pre-wrap break-words">{selectedSurvey.ai_minutes_transcript}</p>
+                    </details>
+                  )}
+                </section>
               )}
             </div>
+          ) : (
+            <p className="text-ux-body text-orac-text-secondary">No survey selected.</p>
           )}
         </div>
       )}
@@ -671,7 +506,7 @@ export default function VirtualSurveysPage({ user }) {
                   onChange={(value) => setBookForm((f) => selectClient(f, bookOptions, value))}
                   placeholder="Select..."
                   emptyLabel={emptyMessage(bookOptions, bookForm, "client") || "No matches"}
-                  disabled={optionsState !== "ready" || !true}
+                  disabled={optionsState !== "ready"}
                 />
               </Field>
               <Field id="survey-site" label="Site" required hint={emptyMessage(bookOptions, bookForm, "site") || "Sites of the chosen client"} error={fieldError("mine_site_id")}>
@@ -726,10 +561,10 @@ export default function VirtualSurveysPage({ user }) {
         </Modal>
       )}
 
-      {meetingLink?.surveyId === selectedSurvey?.id && meetingLink && (
+      {meetingLink && (
         <Modal isOpen title="Join private consultation" onClose={() => setMeetingLink(null)}>
           <div className="space-y-4">
-            <p>Open Daily to check your camera and microphone and join the consultation.</p>
+            <p>Open Daily to check your camera and microphone before joining {meetingLink.surveyNumber || "the survey"}.</p>
             <a
               className="inline-flex rounded-md bg-orac-blue px-4 py-2 font-medium text-white"
               href={meetingLink.url}

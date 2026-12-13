@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { normaliseOptions, clientChoices, siteChoices, equipmentChoices, selectClient, selectSite, selectEquipment, reconcileSelection, emptyMessage, validateBooking, toPayload } from "../src/pages/surveyBookingModel.js";
+import { normaliseOptions, clientChoices, siteChoices, equipmentChoices, selectClient, selectSite, selectEquipment, reconcileSelection, emptyMessage, validateBooking, toPayload, surveyStartMs, nextScheduledSurvey, canRequestSurveyRoom } from "../src/pages/surveyBookingModel.js";
 
 const options = normaliseOptions({ success: true, data: {
   clients: [{ id: "c1", name: "Training Client A" }, { id: "c2", name: "Training Client B" }],
@@ -66,4 +66,37 @@ test("payload trims the engineer name and omits an empty email", () => {
   const p = toPayload({ ...blank, client_engineer_name: "  Ann  ", client_engineer_email: " " });
   assert.equal(p.client_engineer_name, "Ann"); assert.ok(!("client_engineer_email" in p));
   assert.equal(toPayload({ ...blank, client_engineer_name: "A", client_engineer_email: " a@fixture.invalid " }).client_engineer_email, "a@fixture.invalid");
+});
+
+
+test("next survey considers Zimbabwe slots, skips finished or invalid records and keeps the original order", () => {
+  const now = Date.parse("2026-12-13T10:00:00Z");
+  const future = { id: "future", status: "SCHEDULED", scheduled_at: "2026-12-13T13:30:00Z", duration_minutes: 60 };
+  const current = { id: "current", status: "SCHEDULED", scheduled_at: "2026-12-13T11:45:00", duration_minutes: 45 };
+  const records = [
+    future,
+    { ...current, id: "past", scheduled_at: "2026-12-13T09:00" },
+    { ...current, id: "done", status: "COMPLETED" },
+    { ...current, id: "cancelled", status: "CANCELLED" },
+    { ...current, id: "invalid", scheduled_at: "invalid" },
+    current,
+  ];
+  assert.equal(surveyStartMs(current.scheduled_at), Date.parse("2026-12-13T09:45:00Z"));
+  assert.equal(nextScheduledSurvey(records, now), current);
+  assert.equal(nextScheduledSurvey(records, Date.parse("2026-12-13T10:30:00Z")), future);
+  assert.equal(nextScheduledSurvey(records, Date.parse("2026-12-13T15:00:00Z")), null);
+  assert.equal(records[0], future);
+});
+
+test("displayed calendar slots can exist without an available video room", () => {
+  const survey = { status: "SCHEDULED", scheduled_at: "2026-12-13T14:00:00", duration_minutes: 60 };
+  const now = Date.parse("2026-12-13T10:00:00Z");
+  assert.equal(canRequestSurveyRoom(survey, now), true);
+  assert.equal(canRequestSurveyRoom(survey, Date.parse("2026-12-13T13:29:59Z")), true);
+  assert.equal(canRequestSurveyRoom(survey, Date.parse("2026-12-13T13:30:00Z")), false);
+  assert.equal(canRequestSurveyRoom({ ...survey, status: "COMPLETED" }, now), false);
+  assert.equal(canRequestSurveyRoom({ ...survey, status: "CANCELLED" }, now), false);
+  const mock = { ...survey, meeting_is_mock: true };
+  assert.equal(nextScheduledSurvey([mock], now), mock);
+  assert.equal(canRequestSurveyRoom(mock, now), false);
 });

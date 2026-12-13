@@ -1,3 +1,4 @@
+import PaymentAllocationPreview from "../components/PaymentAllocationPreview.jsx";
 import React, { useCallback, useEffect, useMemo, useState } from "react";
 import { Link } from "react-router-dom";
 import { assistant, collections, purchaseOrders as poApi, quotes as quotesApi, reports } from "../api/client.js";
@@ -7,6 +8,7 @@ import StatusBadge from "../components/StatusBadge.jsx";
 import { ICONS } from "../components/icons.jsx";
 import { ErrorBanner, PageEmptyState, PageLoadingSkeleton } from "../components/PageStates.jsx";
 import RecordAnalysisModal from "../components/RecordAnalysisModal.jsx";
+import Button from "../components/ui/Button.jsx";
 import ReasonDialog from "../components/ui/ReasonDialog.jsx";
 import { formatAmount } from "../quoteModel.js";
 import V5BillingReadinessPanel from "../components/V5BillingReadinessPanel.jsx";
@@ -67,6 +69,7 @@ export default function FinanceCommercialPage({ user }) {
   const [invoiceList, setInvoiceList] = useState([]);
   const [bankProposals, setBankProposals] = useState([]);
   const [openOrdersRefreshKey, setOpenOrdersRefreshKey] = useState(0);
+  const [workView, setWorkView] = useState("open-orders");
   const isAdmin = user?.role === ROLES.ADMIN;
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
@@ -121,6 +124,17 @@ export default function FinanceCommercialPage({ user }) {
 
   const pending = useMemo(() => pos.filter((po) => po.status === "pending"), [pos]);
   const amendments = useMemo(() => pos.filter(canApproveAmendment), [pos]);
+
+  const workViews = [
+    { key: "open-orders", label: "Open orders", controls: "finance-open-orders" },
+    { key: "purchase-orders", label: "Purchase orders", controls: "finance-po-verification finance-po-amendments" },
+    { key: "invoice-ready", label: "Ready to invoice", controls: "finance-invoice-ready", count: ready.length },
+    { key: "settlement", label: "Invoices & payments", controls: "finance-settlement", count: invoiceList.length },
+    { key: "pastel", label: "Sage Pastel", controls: "finance-pastel" },
+    { key: "rates", label: "Rates & costing", controls: "finance-rates" },
+    ...(isAdmin ? [{ key: "bank-changes", label: "Bank detail changes", controls: "finance-bank-changes" }] : []),
+  ];
+  const currentView = workViews.some(({ key }) => key === workView) ? workView : "open-orders";
 
   function openVerify(po) {
     setOpenKey(`verify:${po.id}`);
@@ -200,22 +214,42 @@ export default function FinanceCommercialPage({ user }) {
       <PageHeaderBanner
         eyebrow="Finance"
         title="PO & Invoicing"
-        subtitle="Verify client purchase orders, approve PO amendments and invoice completed work. The server enforces every rule; a blocked action shows its reason."
+        subtitle="Verify purchase orders, invoice completed work, and reconcile payments."
         iconPath={ICONS.money}
       />
+
+      <div role="group" aria-label="Finance work views" className="flex flex-wrap gap-2 rounded-xl border border-orac-border-default bg-orac-surface p-3">
+        {workViews.map(({ key, label, controls, count }) => (
+          <Button
+            key={key}
+            type="button"
+            size="sm"
+            className="min-h-11"
+            variant={currentView === key ? "primary" : "secondary"}
+            aria-pressed={currentView === key}
+            aria-controls={key === "open-orders" || !loading ? controls : undefined}
+            onClick={() => setWorkView(key)}
+          >
+            {label}{!loading && !error && count !== undefined ? ` (${count})` : ""}
+          </Button>
+        ))}
+      </div>
 
       {error && <ErrorBanner message={error} />}
       {analysisError && <ErrorBanner message={analysisError} />}
       {notice && <p role="status" className="rounded-lg border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-800">{notice}</p>}
 
-      <FinanceOpenOrdersPanel user={user} refreshKey={openOrdersRefreshKey} />
+      {/* Keep visited work in place when switching views, including any draft form or batch selection. */}
+      <div id="finance-open-orders" hidden={currentView !== "open-orders"}>
+        <FinanceOpenOrdersPanel user={user} refreshKey={openOrdersRefreshKey} />
+      </div>
 
       {loading ? (
-        <PageLoadingSkeleton label="Loading finance work" />
+        currentView !== "open-orders" && <PageLoadingSkeleton label="Loading finance work" />
       ) : (
         <>
-          <section className="rounded-xl border border-gray-200 bg-white p-4 shadow-sm sm:p-5">
-            <h2 className="text-base font-semibold text-gray-800">Purchase orders awaiting verification</h2>
+          <section id="finance-po-verification" hidden={currentView !== "purchase-orders"} aria-labelledby="finance-po-verification-heading" className="rounded-xl border border-gray-200 bg-white p-4 shadow-sm sm:p-5">
+            <h2 id="finance-po-verification-heading" className="text-base font-semibold text-gray-800">Purchase orders awaiting verification</h2>
             {pending.length === 0 ? (
               <PageEmptyState compact iconPath={ICONS.document} title="Nothing to verify" subtitle="Client-submitted purchase orders appear here." />
             ) : (
@@ -263,8 +297,8 @@ export default function FinanceCommercialPage({ user }) {
             )}
           </section>
 
-          <section className="rounded-xl border border-gray-200 bg-white p-4 shadow-sm sm:p-5">
-            <h2 className="text-base font-semibold text-gray-800">PO amendments required</h2>
+          <section id="finance-po-amendments" hidden={currentView !== "purchase-orders"} aria-labelledby="finance-po-amendments-heading" className="rounded-xl border border-gray-200 bg-white p-4 shadow-sm sm:p-5">
+            <h2 id="finance-po-amendments-heading" className="text-base font-semibold text-gray-800">PO amendments required</h2>
             {amendments.length === 0 ? (
               <PageEmptyState compact iconPath={ICONS.document} title="No amendments needed" subtitle="A PO appears here when logged work exceeds its approved amount." />
             ) : (
@@ -302,8 +336,8 @@ export default function FinanceCommercialPage({ user }) {
             )}
           </section>
 
-          <section className="rounded-xl border border-gray-200 bg-white p-4 shadow-sm sm:p-5">
-            <h2 className="text-base font-semibold text-gray-800">Ready to invoice</h2>
+          <section id="finance-invoice-ready" hidden={currentView !== "invoice-ready"} aria-labelledby="finance-invoice-ready-heading" className="rounded-xl border border-gray-200 bg-white p-4 shadow-sm sm:p-5">
+            <h2 id="finance-invoice-ready-heading" className="text-base font-semibold text-gray-800">Ready to invoice</h2>
             {ready.length === 0 ? (
               <PageEmptyState compact iconPath={ICONS.money} title="Nothing ready to invoice" subtitle="Work appears here once its PO is verified, no amendment is outstanding and a supervisor has approved a worksheet." />
             ) : (
@@ -318,27 +352,34 @@ export default function FinanceCommercialPage({ user }) {
               </ul>
             )}
           </section>
-          <section className="rounded-xl border border-gray-200 bg-white p-4 shadow-sm sm:p-5">
-            <h2 className="text-base font-semibold text-gray-800">Issued invoices and settlement</h2>
+          <section id="finance-settlement" hidden={currentView !== "settlement"} aria-labelledby="finance-settlement-heading" className="rounded-xl border border-gray-200 bg-white p-4 shadow-sm sm:p-5">
+            <h2 id="finance-settlement-heading" className="text-base font-semibold text-gray-800">Issued invoices and settlement</h2>
+            {(isAdmin || user?.role === ROLES.FINANCE) && invoiceList.length > 0 && <PaymentAllocationPreview invoiceList={invoiceList} clientName={clientName} />}
             {invoiceList.length === 0 ? <PageEmptyState iconPath={ICONS.money} title="No issued invoices" subtitle="Issued invoices will appear here for controlled payment settlement." /> : <div className="mt-3 space-y-3">{invoiceList.map((invoice) => <InvoiceSettlementPanel key={invoice.id} invoice={invoice} user={user} onChanged={load} />)}</div>}
           </section>
 
           {/* S-02: Maker-Checker Bank & EcoCash Change Proposals (Admin only) */}
           {isAdmin && (
-            <BankChangeProposalsPanel
-              proposals={bankProposals}
-              user={user}
-              onReload={load}
-              setNotice={setNotice}
-              setError={setError}
-            />
+            <div id="finance-bank-changes" hidden={currentView !== "bank-changes"}>
+              <BankChangeProposalsPanel
+                proposals={bankProposals}
+                user={user}
+                onReload={load}
+                setNotice={setNotice}
+                setError={setError}
+              />
+            </div>
           )}
 
           {/* Wave 3: Versioned Commercial Rates, Internal Costing & Wage Schedules */}
-          <RateBooksPanel user={user} clients={clients} />
+          <div id="finance-rates" hidden={currentView !== "rates"}>
+            <RateBooksPanel user={user} clients={clients} />
+          </div>
 
           {/* GAP 5: Sage Pastel Parallel Mode Review & Non-Posting Exports */}
-          <PastelParallelReviewPanel invoices={invoiceList} user={user} />
+          <div id="finance-pastel" hidden={currentView !== "pastel"}>
+            <PastelParallelReviewPanel invoices={invoiceList} user={user} />
+          </div>
         </>
       )}
       <RecordAnalysisModal title="Purchase order evidence analysis" analysis={analysis} onClose={() => setAnalysis(null)} />

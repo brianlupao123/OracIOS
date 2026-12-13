@@ -4,6 +4,7 @@ import { createClientRecord, createCatalogItemRecord, MasterDataRuleError } from
 import { AssignCommercialOwnershipSchema } from "../schemas.js";
 import bcrypt from "bcrypt";
 import { toAdminManagedUser, toPublicUser } from "../accountTokens.js";
+import { assignStaffId, isStaffIdEligible, findDuplicateWorkerRefs } from "../workerRef.js";
 import { revokeSessions } from "../middleware/auth.js";
 import {
   validateParentAssignment,
@@ -99,6 +100,7 @@ export const createUser = (req, res) => {
     created_at: new Date().toISOString()
   };
   if (pay.envelope) user.payment_details = { ...pay.envelope, updated_by: actor.id, updated_at: new Date().toISOString() };
+  assignStaffId(req.db, user); // every approved employee role gets a stable Staff ID; Client Viewer (portal) never does
   req.db.users.push(user);
   req.store.audit(req.db, actor, "user", user.id, "ADMIN_USER_CREATED", null, safeUser(user));
   if (pay.fields.length) req.store.audit(req.db, actor, "user", user.id, "ADMIN_USER_PAYMENT_DETAILS_CHANGED", null, { fields_changed: pay.fields });
@@ -139,7 +141,13 @@ export const updateUser = (req, res) => {
   ["name", "email", "role", "is_active", "client_id", "trade", "national_id", "employee_code"].forEach((k) => {
     if (req.body[k] !== undefined) target[k] = req.body[k];
   });
-  if (target.role !== "Technician") { target.trade = null; target.national_id = null; target.employee_code = null; delete target.payment_details; }
+  // A user promoted into a staff-eligible role needs the same stable reference as one created
+  // directly in that role. Existing references are never reassigned (see assignStaffId).
+  if (isStaffIdEligible(target)) assignStaffId(req.db, target);
+  // employee_code is the legacy payroll key: it is kept on role change away from Technician (it
+  // predates and outlives any single role, same as the new worker_ref/Staff ID), while trade,
+  // national_id and payment_details remain Technician-only fields and are still cleared here.
+  if (target.role !== "Technician") { target.trade = null; target.national_id = null; delete target.payment_details; }
   if (pay.envelope) target.payment_details = { ...pay.envelope, updated_by: actor.id, updated_at: new Date().toISOString() };
   if (req.body.password !== undefined) {
     target.password_hash = bcrypt.hashSync(req.body.password, 10);
@@ -155,6 +163,15 @@ export const updateUser = (req, res) => {
   req.store.audit(req.db, actor, "user", target.id, "ADMIN_USER_UPDATED", before, safeUser(target));
   if (pay.fields.length) req.store.audit(req.db, actor, "user", target.id, "ADMIN_USER_PAYMENT_DETAILS_CHANGED", null, { fields_changed: pay.fields });
   res.json({ success: true, data: toAdminManagedUser(target) });
+};
+
+// Read-only: reports any worker_ref shared by more than one user (e.g. data that predates this
+// uniqueness guarantee). Admin-only, same permission as the rest of user administration — this
+// is staff-record data, not a public report. Never mutates anything.
+export const getStaffIdDuplicates = (req, res) => {
+  const actor = getActor(req);
+  requirePermission(actor, "manageUsers");
+  res.json({ success: true, data: findDuplicateWorkerRefs(req.db) });
 };
 
 // ── Clients (top of the master-data hierarchy; no parent of their own) ──

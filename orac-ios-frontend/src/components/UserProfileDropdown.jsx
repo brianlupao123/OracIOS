@@ -1,4 +1,6 @@
 import React, { useEffect, useRef, useState } from "react";
+import { useNavigate } from "react-router-dom";
+import Button from "./ui/Button.jsx";
 
 /**
  * User profile dropdown with avatar, role badge, and sign-out.
@@ -8,6 +10,10 @@ import React, { useEffect, useRef, useState } from "react";
 export default function UserProfileDropdown({ user, onSignOut }) {
   const [open, setOpen] = useState(false);
   const ref = useRef(null);
+  const navigate = useNavigate();
+  // Client Viewer is the one customer portal role and never holds a Staff ID — every other
+  // role is isStaffIdEligible-covered server-side, so the link is safe to always show them.
+  const canViewOwnStaffIdCard = user.role !== "Client Viewer";
 
   useEffect(() => {
     function handleClick(e) {
@@ -56,6 +62,16 @@ export default function UserProfileDropdown({ user, onSignOut }) {
               {user.role}
             </div>
           </div>
+          {canViewOwnStaffIdCard && (
+            <Button
+              variant="bare"
+              onClick={() => { setOpen(false); navigate(`/staff-id-card/${user.id}`); }}
+              role="menuitem"
+              className="w-full min-h-11 px-4 py-2.5 text-left text-ux-body text-orac-slate transition-colors hover:bg-orac-surface-muted border-b border-orac-border"
+            >
+              View my Staff ID card
+            </Button>
+          )}
           {/* Sign out */}
           <button
             onClick={() => { setOpen(false); onSignOut(); }}

@@ -1,3 +1,4 @@
+import { bookingNoticeVisible } from "../modules/internal-meetings/notices.js";
 import { resolveDestination } from "../notificationDestinations.js";
 
 const MAX_NOTIFICATIONS_RETURNED = 100;
@@ -14,13 +15,14 @@ function resolveUser(db, jwtUser) {
  * Filter notifications based on role visibility rules and client-scoped isolation.
  * Server-side enforcement — frontend filtering is only UX.
  */
-export function getVisibleNotifications(db, jwtUser) {
+export function getVisibleNotifications(db, jwtUser, now = Date.now()) {
   if (!db.notifications) return [];
 
   const user = resolveUser(db, jwtUser);
   if (user.is_active === false) return [];
 
   return db.notifications.filter(notif => {
+    if (notif.booking_notice) return bookingNoticeVisible(db, user, notif, now);
     const targetRoles = Array.isArray(notif.target_roles) ? notif.target_roles : [];
 
     // Curated and legacy notifications can target one specific user. Keep this

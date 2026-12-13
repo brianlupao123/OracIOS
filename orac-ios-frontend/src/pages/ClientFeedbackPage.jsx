@@ -597,7 +597,7 @@ export default function ClientFeedbackPage({ user }) {
         <form className="space-y-4" onSubmit={handleSubmitFeedback}>
           <div className="grid grid-cols-2 gap-3">
             <div>
-              <label className="block text-xs font-medium text-gray-700 dark:text-gray-300">Dispatch Card ID</label>
+              <label className="block text-xs font-medium text-gray-700 dark:text-gray-300">Job Card ID</label>
               <input
                 className="mt-1 w-full rounded border border-gray-300 dark:border-gray-700 bg-white dark:bg-gray-800 p-2 text-xs text-gray-900 dark:text-white"
                 onChange={(e) => setFeedbackForm({ ...feedbackForm, dispatch_card_id: e.target.value })}

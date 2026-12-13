@@ -89,7 +89,7 @@ test("Reports: categorical summaries lead with the status; numeric measures use 
   assert.match(page, /<p role="note" className="text-sm text-red-800">Legacy records only: work started before PO verification\./);
   assert.match(page, /Legacy Exceptions: Dispatch Started Before PO Verification/);
   assert.match(page, /Exception - PO unverified/);
-  assert.match(page, /label: "Dispatches ready for pricing review"/);
+  assert.match(page, /label: "Job cards ready for pricing review"/);
   for (const id of ["pipeline-summary-title", "po-summary-title", "timesheet-summary-title", "invoice-ready-summary-title"]) assert.match(page, new RegExp(`id="${id}"`));
   assert.match(page, /evidenceAction\("quotes", row\.id\)/);
   assert.match(page, /actionLabel="Evidence"/);

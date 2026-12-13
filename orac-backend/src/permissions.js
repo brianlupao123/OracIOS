@@ -174,6 +174,15 @@ export const permissions = {
 // environment flag unset, effectivePermissionRoles() returns the base list unchanged.
 const S = roles.SALES, F = roles.FINANCE, A = roles.ADMIN, M = roles.MANAGEMENT, O = roles.OPERATIONS, V = roles.SUPERVISOR, T = roles.TECHNICIAN;
 const NEW_PERMISSIONS = {
+  // Artisan document storage (/artisan/*), 6 Dec 2026 docsys patch 0003. Deny by default:
+  // before this, any signed-in user (Client Viewer included) could read or verify worker documents.
+  // Full documents (numbers, file metadata) are HR/HSE/Admin only; compliance status is a redacted,
+  // work-assignment view; registering and verifying stay with HR/Admin, and the verifier must differ
+  // from the uploader and from the worker the document belongs to.
+  viewArtisanDocuments: [A, roles.HR, roles.HSE],
+  viewArtisanCompliance: [A, M, O, V, roles.HR, roles.HSE],
+  registerArtisanDocument: [A, roles.HR],
+  verifyArtisanDocument: [A, roles.HR],
   // Always-defined but only reachable through flag-guarded endpoints.
   viewTimesheetsRateFree: [A, M, S, O, V, F],
   viewV5BillingReadiness: [A, M, S, F],

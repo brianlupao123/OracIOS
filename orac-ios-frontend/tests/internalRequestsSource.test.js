@@ -245,10 +245,13 @@ test("the browser holds no role matrix: no request-type codes or role names outs
   assert.deepEqual(narrowing[0].match(new RegExp(TYPE_CODES.source, "g")), ["STOCK_FULFILMENT"]);
 });
 
-test("the page reads the signed-in role only to pass it to the presentation rule, and never to filter data", () => {
+test("the page reads the signed-in identity only to reset page state and reads the role for presentation", () => {
   const body = stripComments(page);
-  assert.deepEqual(body.match(/\buser\b\??\.?\w*/g).filter((token) => token !== "user"), ["user?.role"]);
-  assert.doesNotMatch(body, /getCachedUser|\.client_id|created_by_user_id|assigned_to_user_id/);
+  const resetKey = /<InternalRequestsWorkspace key=\{JSON\.stringify\(\[user\?\.id, user\?\.role, user\?\.client_id\]\)\} user=\{user\} \/>/;
+  assert.match(body, resetKey);
+  const workspace = body.replace(resetKey, "");
+  assert.deepEqual(workspace.match(/\buser\b\??\.?\w*/g).filter((token) => token !== "user"), ["user?.role"]);
+  assert.doesNotMatch(workspace, /getCachedUser|\.client_id|created_by_user_id|assigned_to_user_id/);
   for (const [name, code] of Object.entries({ card, form })) assert.doesNotMatch(stripComments(code), /\buser\b/, `${name}: reads the user`);
 });
 

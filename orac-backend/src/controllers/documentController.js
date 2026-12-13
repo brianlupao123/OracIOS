@@ -798,8 +798,25 @@ export const getWorksheetPdf = (req, res) => {
       : (doc.v5_paper_signature
         ? ["Client Supervisor (Paper)", doc.v5_paper_signature.client_supervisor_contact?.name || "Named contact", `Paper attested (${doc.v5_paper_signature.evidence_reference || "Recorded"})`]
         : ["Client Representative", "Pending acknowledgement", "Pending"]),
-    ["ORAC Supervisor", doc.approved_by_user?.name || "Pending", doc.worksheet.status || "Pending"]
+    ["ORAC Supervisor", doc.approved_by_user?.name || "Pending", doc.worksheet.approved_at ? `${doc.worksheet.status || "Pending"} (${humanizeTimestamp(doc.worksheet.approved_at)})` : (doc.worksheet.status || "Pending")]
   ];
+
+  // B7: revision provenance. Each revision is its own field_worksheets row
+  // (see reviseWorksheet in timesheetAcknowledgementController.js), linked by
+  // revises_worksheet_id / superseded_by / root_worksheet_id. Access control
+  // already scopes every revision row identically (technician_id and
+  // dispatch_card_id carry over unchanged), so no new authorization is needed
+  // here -- this only makes the existing chain visible on the document itself.
+  const revisionNumber = doc.worksheet.revision_number || 1;
+  const supersededByRevision = doc.worksheet.superseded_by
+    ? req.db.field_worksheets.find((w) => w.id === doc.worksheet.superseded_by)
+    : null;
+  const revisesWorksheet = doc.worksheet.revises_worksheet_id
+    ? req.db.field_worksheets.find((w) => w.id === doc.worksheet.revises_worksheet_id)
+    : null;
+  const revisionStatusText = supersededByRevision
+    ? `Superseded by revision ${supersededByRevision.revision_number || revisionNumber + 1}`
+    : (doc.worksheet.pending_revision_id ? "Revision pending cutover" : "Current revision");
 
   const model = {
     documentType: "FIELD_WORKSHEET",
@@ -874,6 +891,20 @@ export const getWorksheetPdf = (req, res) => {
           { label: "Recorded Status", weight: 2.2 }
         ],
         rows: historyRows
+      },
+      {
+        type: "keyvalue",
+        heading: "Document Revision",
+        items: [
+          { label: "Revision Number", value: String(revisionNumber) },
+          { label: "Revision Status", value: revisionStatusText },
+          revisesWorksheet
+            ? { label: "Supersedes", value: `Revision ${revisesWorksheet.revision_number || revisionNumber - 1} (${revisesWorksheet.worksheet_reference || revisesWorksheet.id})` }
+            : { label: "Supersedes", value: "None — original revision", placeholder: true },
+          doc.worksheet.revision_reason
+            ? { label: "Revision Reason", value: doc.worksheet.revision_reason }
+            : null
+        ].filter(Boolean)
       },
       { type: "signoff", boxes: [{ label: "Technician Signature" }, { label: "Client / Supervisor Signature" }] }
     ].filter(Boolean)

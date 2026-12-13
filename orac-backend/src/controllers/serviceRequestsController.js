@@ -1,3 +1,4 @@
+import { canManageBooking } from "../modules/surveys/assignments.js";
 import { hasPermission } from "../permissions.js";
 import { isClientViewer, scopeByClient } from "../middleware/clientScope.js";
 import {
@@ -10,6 +11,7 @@ import {
   isRealCalendarDate,
   resolveOwnedReferences,
   serviceRequestLocations,
+  surveyRequestView,
   toClientView,
   toTriageView
 } from "../serviceRequestRules.js";
@@ -38,9 +40,12 @@ export const listServiceRequestLocations = (req, res) => {
   return res.json({ success: true, data: serviceRequestLocations(req.db, actor.client_id) });
 };
 
-export const createServiceRequest = (req, res) => {
+export const createServiceRequest = (req, res) => submitServiceRequest(req, res);
+
+// Only the separately validated survey route can supply booking metadata.
+export function submitServiceRequest(req, res, survey = null) {
   const actor = actorFor(req);
-  if (!hasPermission(actor, "createServiceRequest")) return deny(res, actor, "create service requests");
+  if (actor?.is_active === false || !hasPermission(actor, "createServiceRequest")) return deny(res, actor, "create service requests");
   // A Client Viewer without a client fails closed before anything is read.
   if (!isClientViewer(actor) || !actor.client_id) return fail(res, 403, "Your account is not linked to a client.");
 
@@ -65,8 +70,29 @@ export const createServiceRequest = (req, res) => {
   const references = resolveOwnedReferences(req.db, actor.client_id, { mine_site_id: mineSiteId, equipment_tag_id: equipmentTagId });
   if (!references.ok) return fail(res, 400, references.message);
 
+  if (survey) {
+    const previous = requests(req.db).find((item) => item.created_by_user_id === actor.id
+      && item.client_id === actor.client_id && item.survey_request_key === survey.key);
+    if (previous) {
+      if (previous.title !== title || previous.service_need !== serviceNeed || previous.urgency !== urgency
+        || previous.mine_site_id !== mineSiteId || previous.equipment_tag_id !== equipmentTagId
+        || previous.survey_requested_at !== survey.start) {
+        return fail(res, 409, "This submission reference was used for another request.");
+      }
+      return res.json({ success: true, data: toClientView(previous, req.db) });
+    }
+    if (Date.parse(survey.start) <= Date.now()) return fail(res, 400, "Choose a future survey time.");
+    if (requests(req.db).some((item) => item.client_id === actor.client_id
+      && item.equipment_tag_id === equipmentTagId && item.survey_requested_at
+      && ["PENDING", "SCHEDULED"].includes(surveyRequestView(req.db, item).survey.status)
+      && (surveyRequestView(req.db, item).survey.scheduled_at || item.survey_requested_at) === survey.start)) {
+      return fail(res, 409, "There is already a survey request for this equipment at that time.");
+    }
+  }
+
   const timestamp = new Date().toISOString();
   const record = {
+    ...(survey ? { survey_request_key: survey.key, survey_requested_at: survey.start } : {}),
     id: req.store.id("sr"),
     client_id: actor.client_id,
     created_by_user_id: actor.id,
@@ -90,7 +116,7 @@ export const createServiceRequest = (req, res) => {
   requests(req.db).push(record);
   req.store.audit(req.db, actor, "service_request", record.id, "SERVICE_REQUEST_CREATED", null, record);
   return res.status(201).json({ success: true, data: toClientView(record, req.db) });
-};
+}
 
 export const listOwnServiceRequests = (req, res) => {
   const actor = actorFor(req);
@@ -112,7 +138,11 @@ export const listServiceRequestTriageQueue = (req, res) => {
     return fail(res, 400, `Status must be one of: ${SERVICE_REQUEST_STATUSES.join(", ")}.`);
   }
 
+  const type = req.query?.type;
+  if (type !== undefined && type !== "survey") return fail(res, 400, "Unknown service request type.");
   const queue = (req.db.service_requests || [])
+    .filter((item) => !type || item.survey_requested_at)
+    .filter((item) => !item.survey_requested_at || canManageBooking(req.db, actor, item))
     .filter((item) => status === undefined || item.status === status)
     .sort((a, b) => String(a.created_at).localeCompare(String(b.created_at)) || String(a.id).localeCompare(String(b.id)));
   return res.json({ success: true, data: queue.map((item) => toTriageView(item, req.db)) });
@@ -131,6 +161,7 @@ export const triageServiceRequest = (req, res) => {
 
   const record = (req.db.service_requests || []).find((item) => item.id === req.params.id);
   if (!record) return fail(res, 404, "Service request not found.");
+  if (record.survey_requested_at && !canManageBooking(req.db, actor, record)) return fail(res, 404, "Service request not found.");
   if (!decision.from.includes(record.status)) {
     return fail(res, 409, `A request that is ${record.status} cannot be moved to ${decision.to}.`);
   }
@@ -153,6 +184,7 @@ export const convertServiceRequestToLead = (req, res) => {
 
   const record = (req.db.service_requests || []).find((item) => item.id === req.params.id);
   if (!record) return fail(res, 404, "Service request not found.");
+  if (record.survey_requested_at && !canManageBooking(req.db, actor, record)) return fail(res, 404, "Service request not found.");
   if (record.converted_lead_id || record.status === SERVICE_REQUEST_STATUS.CONVERTED) {
     return fail(res, 409, "This service request has already been converted to a lead.");
   }

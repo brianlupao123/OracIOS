@@ -12,6 +12,7 @@ import {
   toAuditSnapshot
 } from "../internalWorkRequestRules.js";
 import { NOT_FOUND, actorFor, deny, fail, historyEntry, readOnlyAuditor, requests, toView } from "./internalWorkRequestsController.js";
+import { assignStaffId } from "../workerRef.js";
 
 // Technician registration: the one Internal Work Request that changes another
 // record. An Admin approving a Supervisor's NEW_TECHNICIAN_REGISTRATION request
@@ -96,6 +97,7 @@ export const approveTechnicianRegistration = (req, res) => {
   const auditCount = auditLogs ? auditLogs.length : 0;
   const notificationCount = notifications ? notifications.length : 0;
   try {
+    assignStaffId(req.db, user); // stable Staff ID for ID card and profile prints
     users.push(user);
     record.status = TECHNICIAN_APPROVAL.to;
     record.assigned_to_user_id = record.assigned_to_user_id || actor.id;

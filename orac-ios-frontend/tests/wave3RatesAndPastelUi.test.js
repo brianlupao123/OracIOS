@@ -37,4 +37,11 @@ test("PastelParallelReviewPanel preserves legacy review CSVs while isolating pos
   assert.match(panel, /pastelBatches\.reconcile\(/);
   assert.match(panel, /pastel_document_number/);
   assert.match(panel, /orac_reference/);
+  assert.match(panel, /inv\.sage_due_date/);
+  assert.match(panel, /line\.sage_due_date/);
+  assert.match(panel, /payment due date,/);
+  const settings = read("src/components/PastelMappingSettings.jsx");
+  assert.match(settings, /payload\.customer_terms/);
+  assert.match(settings, /value="month_end"/);
+  assert.match(settings, /value="invoice_date"/);
 });

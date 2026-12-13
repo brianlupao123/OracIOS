@@ -1,13 +1,11 @@
 // backend/src/controllers/surveyController.js
 //
-// Controller for Subsystem 10: Virtual Technical Surveys & AI Scope Extraction.
-// Integrates MediVital WebRTC video rooms and Dash AI transcript analysis.
+// Virtual technical survey booking, video access and survey notes.
 
 import {
   BookVirtualSurveySchema,
   ConvertBookingToSurveySchema,
-  CompleteSurveyWithNotesSchema,
-  ExtractSurveyAiScopeSchema
+  CompleteSurveyWithNotesSchema
 } from "../schemas.js";
 
 import {
@@ -20,6 +18,8 @@ import {
   validateEquipmentTagForClient
 } from "../services/entityHierarchy.js";
 import { scopeOperationalData } from "./coreController.js";
+import { canReadSurvey, surveyView, updateSurveyNotices } from "../modules/surveys/assignments.js";
+import { hasMeetingConflict } from "../modules/internal-meetings/schedule.js";
 
 import {
   provisionDailyRoom,
@@ -27,11 +27,6 @@ import {
   meetingEndMs,
   surveyStartMs
 } from "../services/videoMeetingService.js";
-
-import {
-  extractWearScopeFromTranscript,
-  generateDraftQuoteFromSurvey
-} from "../services/meetingAiService.js";
 
 function resolveActor(req) {
   if (!req.user?.id) return null;
@@ -57,6 +52,28 @@ function checkSurveyClient(actor, clientId = actor.client_id) {
     err.statusCode = 403;
     throw err;
   }
+}
+
+// Keep the existing display format without deriving references from a clock
+// that repeats every 1,000 seconds. Existing invoice and survey IDs stay intact.
+export function nextSurveyNumber(db) {
+  let highest = 0;
+  for (const row of db.virtual_technical_surveys || []) {
+    const match = /^VTS-([0-9]{6,})$/.exec(row.survey_number);
+    if (match && Number.isSafeInteger(Number(match[1]))) highest = Math.max(highest, Number(match[1]));
+  }
+  return "VTS-" + String(highest + 1).padStart(6, "0");
+}
+
+export function equipmentBusy(surveys, clientId, tagId, start, duration, excludeId) {
+  if (!clientId || !tagId || tagId === "TAG-GENERAL") return false;
+  const end = start + (duration || 60) * 60_000;
+  return (surveys || []).some(row => {
+    if (row.id === excludeId || row.status !== "SCHEDULED" ||
+        row.client_id !== clientId || row.equipment_tag_id !== tagId) return false;
+    const existing = surveyStartMs(row.scheduled_at);
+    return existing < end && existing + (row.duration_minutes || 60) * 60_000 > start;
+  });
 }
 
 export function checkSpecialistConflict(surveys = [], specialistId, startsAtMs, durationMinutes = 60, excludeSurveyId = null) {
@@ -191,6 +208,9 @@ export const bookSurvey = async (req, res) => {
 
     const val = parseResult.data;
     checkSurveyClient(actor, val.client_id);
+    if (actor.role === "Client Viewer") {
+      return res.status(403).json({ success: false, message: "Request a technical survey from your client portal for staff confirmation." });
+    }
     const startsAt = surveyStartMs(val.scheduled_at);
     if (!Number.isFinite(startsAt) || startsAt <= Date.now()) {
       return res.status(400).json({ success: false, message: "Enter a future survey date and time." });
@@ -205,6 +225,12 @@ export const bookSurvey = async (req, res) => {
     }
     Object.assign(val, relation.derived);
 
+    if (hasMeetingConflict(req.db.internal_meetings, val.host_specialist_id, startsAt, startsAt + (val.duration_minutes || 60) * 60_000)) {
+      return res.status(409).json({ success: false, code: "SPECIALIST_SCHEDULE_CONFLICT", message: "The specialist is already booked at that time." });
+    }
+    if (equipmentBusy(req.db.virtual_technical_surveys, val.client_id, val.equipment_tag_id, startsAt, val.duration_minutes)) {
+      return res.status(409).json({ success: false, message: "Equipment already booked for that time." });
+    }
     const conflict = checkSpecialistConflict(req.db.virtual_technical_surveys, val.host_specialist_id, startsAt, val.duration_minutes);
     if (conflict) {
       return res.status(409).json({
@@ -216,14 +242,14 @@ export const bookSurvey = async (req, res) => {
     }
 
     const surveyId = req.store.id("srv");
-    const surveyNumber = `VTS-${Date.now().toString().slice(-6)}`;
+
 
     // Provision Daily.co WebRTC video room
     const room = await provisionDailyRoom(surveyId, `orac-${surveyId}`, val.duration_minutes, scheduledAt);
 
     const record = {
       id: surveyId,
-      survey_number: surveyNumber,
+      survey_number: nextSurveyNumber(req.db),
       client_id: val.client_id,
       client_name: val.client_name,
       equipment_tag_id: val.equipment_tag_id,
@@ -320,6 +346,12 @@ export const convertBookingToSurvey = async (req, res) => {
     const scheduledAt = new Date(startsAt).toISOString();
     const durationMinutes = val.duration_minutes || 60;
 
+    if (hasMeetingConflict(req.db.internal_meetings, val.host_specialist_id, startsAt, startsAt + durationMinutes * 60_000)) {
+      return res.status(409).json({ success: false, code: "SPECIALIST_SCHEDULE_CONFLICT", message: "The specialist is already booked at that time." });
+    }
+    if (equipmentBusy(req.db.virtual_technical_surveys, val.client_id, val.equipment_tag_id, startsAt, durationMinutes)) {
+      return res.status(409).json({ success: false, message: "Equipment already booked for that time." });
+    }
     const conflict = checkSpecialistConflict(req.db.virtual_technical_surveys, val.host_specialist_id, startsAt, durationMinutes);
     if (conflict) {
       return res.status(409).json({
@@ -331,7 +363,7 @@ export const convertBookingToSurvey = async (req, res) => {
     }
 
     const surveyId = req.store.id("srv");
-    const surveyNumber = `VTS-${Date.now().toString().slice(-6)}`;
+
     const room = await provisionDailyRoom(surveyId, `orac-${surveyId}`, durationMinutes, scheduledAt);
 
     const lead = req.db.leads.find((l) => l.id === booking.lead_id || (l.booking_reference && l.booking_reference === booking.reference));
@@ -340,7 +372,7 @@ export const convertBookingToSurvey = async (req, res) => {
 
     const survey = {
       id: surveyId,
-      survey_number: surveyNumber,
+      survey_number: nextSurveyNumber(req.db),
       client_id: val.client_id,
       client_name: val.client_name || client.name || client.company_name || booking.company_name || "Client",
       equipment_tag_id: val.equipment_tag_id || "TAG-GENERAL",
@@ -409,7 +441,7 @@ export const listSurveys = (req, res) => {
     checkPermission(actor, ["Admin", "Management", "Operations", "Supervisor", "Sales", "Client Viewer"]);
 
     req.db.virtual_technical_surveys = req.db.virtual_technical_surveys || [];
-    let list = [...req.db.virtual_technical_surveys];
+    let list = req.db.virtual_technical_surveys.filter((survey) => canReadSurvey(req.db, actor, survey));
 
     // Scoping for Client Viewer
     checkSurveyClient(actor);
@@ -423,7 +455,7 @@ export const listSurveys = (req, res) => {
       list = list.filter((s) => s.status === req.query.status);
     }
 
-    return res.json({ success: true, data: list });
+    return res.json({ success: true, data: list.map((survey) => surveyView(survey, actor)) });
   } catch (err) {
     return res.status(err.statusCode || 500).json({ success: false, message: err.message });
   }
@@ -442,6 +474,7 @@ export const getSurveyMeetingAccess = async (req, res) => {
     }
 
     checkSurveyClient(actor, survey.client_id ?? "");
+    if (!canReadSurvey(req.db, actor, survey)) return res.status(404).json({ success: false, message: "Survey not found" });
     const endsAt = meetingEndMs(survey.scheduled_at, survey.duration_minutes);
     if (survey.meeting_is_mock || (survey.status && survey.status !== "SCHEDULED")
         || (Number.isFinite(endsAt) && endsAt <= Date.now())) {
@@ -483,6 +516,7 @@ export const completeSurveyWithNotes = (req, res) => {
       return res.status(404).json({ success: false, message: "Survey not found" });
     }
 
+    if (!canReadSurvey(req.db, actor, survey)) return res.status(404).json({ success: false, message: "Survey not found" });
     const parseResult = CompleteSurveyWithNotesSchema.safeParse(req.body);
     if (!parseResult.success) {
       return res.status(400).json({
@@ -492,73 +526,30 @@ export const completeSurveyWithNotes = (req, res) => {
       });
     }
 
+    if (survey.status === "CANCELLED") {
+      return res.status(409).json({ success: false, message: "This survey was cancelled. Its notes are read-only." });
+    }
+
+    const completing = survey.status !== "COMPLETED";
     const val = parseResult.data;
     survey.wear_assessment_notes = val.wear_assessment_notes;
-    survey.wear_depth_mm = val.wear_depth_mm;
-    survey.recommended_lining_spec = val.recommended_lining_spec;
-    survey.status = "COMPLETED";
+    if (val.wear_depth_mm !== undefined) survey.wear_depth_mm = val.wear_depth_mm;
+    if (val.recommended_lining_spec !== undefined) survey.recommended_lining_spec = val.recommended_lining_spec;
+    if (val.mark_complete) survey.status = "COMPLETED";
     survey.updated_at = new Date().toISOString();
+    survey.notes_reviewed_at = survey.updated_at;
+    if (val.mark_complete && completing && survey.service_request_id) {
+      updateSurveyNotices(req, survey, "completed");
+    }
 
-    req.store.audit(req.db, actor, "virtual_technical_survey", survey.id, "SURVEY_COMPLETED_WITH_NOTES", null, {
+    const action = val.mark_complete ? "SURVEY_COMPLETED_WITH_NOTES" : "SURVEY_NOTES_SAVED";
+    req.store.audit(req.db, actor, "virtual_technical_survey", survey.id, action, null, {
+      status: survey.status,
       wear_depth_mm: survey.wear_depth_mm,
       spec: survey.recommended_lining_spec
     });
 
     return res.json({ success: true, data: survey });
-  } catch (err) {
-    return res.status(err.statusCode || 500).json({ success: false, message: err.message });
-  }
-};
-
-export const extractSurveyAiScopeAndDraftQuote = (req, res) => {
-  try {
-    const actor = resolveActor(req);
-    checkPermission(actor, ["Admin", "Management", "Operations", "Supervisor", "Sales"]);
-
-    req.db.virtual_technical_surveys = req.db.virtual_technical_surveys || [];
-    const survey = req.db.virtual_technical_surveys.find((s) => s.id === req.params.id);
-
-    if (!survey) {
-      return res.status(404).json({ success: false, message: "Survey not found" });
-    }
-
-    const parseResult = ExtractSurveyAiScopeSchema.safeParse(req.body);
-    if (!parseResult.success) {
-      return res.status(400).json({
-        success: false,
-        message: parseResult.error.issues[0]?.message || "Invalid transcript data",
-        errors: parseResult.error.issues
-      });
-    }
-
-    const { transcript_text, auto_create_quote } = parseResult.data;
-    survey.ai_minutes_transcript = transcript_text;
-
-    // Run AI Scope Extractor
-    const extractedScope = extractWearScopeFromTranscript(transcript_text, {
-      equipment_tag_id: survey.equipment_tag_id,
-      equipment_tag_name: survey.equipment_tag_name
-    });
-
-    survey.ai_extracted_scope = extractedScope;
-    survey.wear_depth_mm = extractedScope.measured_wear_depth_mm;
-    survey.recommended_lining_spec = extractedScope.recommended_lining_spec;
-    survey.status = "COMPLETED";
-    survey.updated_at = new Date().toISOString();
-
-    let quoteResult = null;
-    if (auto_create_quote) {
-      quoteResult = generateDraftQuoteFromSurvey(survey, extractedScope, req.db, req.store, actor);
-    }
-
-    return res.json({
-      success: true,
-      data: {
-        survey,
-        extracted_scope: extractedScope,
-        created_quote: quoteResult ? quoteResult.quote : null
-      }
-    });
   } catch (err) {
     return res.status(err.statusCode || 500).json({ success: false, message: err.message });
   }
@@ -570,7 +561,7 @@ export const getSurveySummary = (req, res) => {
     checkPermission(actor, ["Admin", "Management", "Operations", "Supervisor", "Sales"]);
 
     req.db.virtual_technical_surveys = req.db.virtual_technical_surveys || [];
-    const list = req.db.virtual_technical_surveys;
+    const list = req.db.virtual_technical_surveys.filter((survey) => canReadSurvey(req.db, actor, survey));
 
     const summary = {
       total_surveys: list.length,

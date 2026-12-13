@@ -171,11 +171,11 @@ export default function ReportsPage({ user }) {
       const startedBeforePoCount = data.filter((row) => row.started_before_po).length;
       return <div className="space-y-5 py-2">
         <StatusSummary label="Dispatch overview" items={[
-          { key: "all", label: "Dispatches", meaning: "All dispatch cards in this report.", count: data.length, tone: "info" },
+          { key: "all", label: "Job Cards", meaning: "All job cards in this report.", count: data.length, tone: "info" },
           { key: "early", label: "Started Before PO", meaning: "Work began before a purchase order was verified.", count: startedBeforePoCount, tone: startedBeforePoCount ? "warning" : "neutral" },
           { key: "approved", label: "Fully Approved", meaning: "Every timesheet on the card is approved.", count: data.filter((row) => row.worksheet_count > 0 && row.approved_worksheet_count === row.worksheet_count).length, tone: "success" },
         ]} />
-        <DataTable title="Dispatch Cards" columns={["Dispatch", "Status", "Scheduled Start", "Timesheets", "PO Risk"]} rows={data} renderActions={(row) => <div className="flex flex-wrap items-center gap-2">{canJobCards && <RecordLink user={user} path="/job-cards" param="id" id={row.id} what="job card" name={row.dispatch_number} />}{evidenceAction("dispatch_cards", row.id)}</div>} emptyStateClassName="px-5 py-6 flex flex-col items-center justify-center text-center" emptyText="No dispatch cards found." renderRow={(row) => <tr key={row.id} className="hover:bg-gray-50">
+        <DataTable title="Job Cards" columns={["Job Card", "Status", "Scheduled Start", "Timesheets", "PO Risk"]} rows={data} renderActions={(row) => <div className="flex flex-wrap items-center gap-2">{canJobCards && <RecordLink user={user} path="/job-cards" param="id" id={row.id} what="job card" name={row.dispatch_number} />}{evidenceAction("dispatch_cards", row.id)}</div>} emptyStateClassName="px-5 py-6 flex flex-col items-center justify-center text-center" emptyText="No job cards found." renderRow={(row) => <tr key={row.id} className="hover:bg-gray-50">
           <td className="px-5 py-3.5 font-medium">{row.dispatch_number || row.id}</td>
           <td className="px-5 py-3.5"><StatusBadge status={row.status} /></td>
           <td className="px-5 py-3.5">{row.scheduled_start || "-"}</td>
@@ -188,9 +188,9 @@ export default function ReportsPage({ user }) {
       return <div className="space-y-5 py-2">
         <section aria-labelledby="invoice-ready-summary-title" className="space-y-3">
           <h2 id="invoice-ready-summary-title" className="text-sm font-semibold text-gray-700">Billing handoff</h2>
-          <StatusSummary label="Billing handoff summary" items={[{ key: "ready", label: "Dispatches ready for pricing review", count: data.length, tone: data.length ? "success" : "neutral" }]} />
+          <StatusSummary label="Billing handoff summary" items={[{ key: "ready", label: "Job cards ready for pricing review", count: data.length, tone: data.length ? "success" : "neutral" }]} />
         </section>
-        <DataTable title="Dispatches Ready to Invoice" columns={["Dispatch", "Quotation"]} rows={data} actionLabel="Evidence" renderActions={(row) => <div className="flex flex-wrap items-center gap-2">{canInvoiceReadiness && <RecordLink user={user} path="/invoice-readiness" param="id" id={row.id} what="invoice readiness" name={row.dispatch_number} />}{canJobCards && <RecordLink user={user} path="/job-cards" param="id" id={row.id} what="job card" name={row.dispatch_number} />}{evidenceAction("dispatch_cards", row.id, "Job card PDF")}</div>} emptyStateClassName="px-5 py-6 flex flex-col items-center justify-center text-center" emptyText="No dispatches are ready for pricing review." renderRow={(row) => <tr key={row.id} className="hover:bg-gray-50"><td className="px-5 py-3.5 font-medium">{row.dispatch_number || row.id}</td><td className="px-5 py-3.5">{row.quotation_id || "-"}</td></tr>} />
+        <DataTable title="Job Cards Ready to Invoice" columns={["Job Card", "Quotation"]} rows={data} actionLabel="Evidence" renderActions={(row) => <div className="flex flex-wrap items-center gap-2">{canInvoiceReadiness && <RecordLink user={user} path="/invoice-readiness" param="id" id={row.id} what="invoice readiness" name={row.dispatch_number} />}{canJobCards && <RecordLink user={user} path="/job-cards" param="id" id={row.id} what="job card" name={row.dispatch_number} />}{evidenceAction("dispatch_cards", row.id, "Job card PDF")}</div>} emptyStateClassName="px-5 py-6 flex flex-col items-center justify-center text-center" emptyText="No job cards are ready for pricing review." renderRow={(row) => <tr key={row.id} className="hover:bg-gray-50"><td className="px-5 py-3.5 font-medium">{row.dispatch_number || row.id}</td><td className="px-5 py-3.5">{row.quotation_id || "-"}</td></tr>} />
       </div>;
     }
     if (active === "variance" && Array.isArray(data)) {

@@ -108,12 +108,32 @@ export function isRealCalendarDate(value) {
 
 const lookup = (list, id) => (id ? (list || []).find((item) => item.id === id) || null : null);
 
+export function linkedSurvey(db, request) {
+  return db.virtual_technical_surveys?.find((survey) => survey.id === request.survey_id
+    && survey.service_request_id === request.id && survey.client_id === request.client_id);
+}
+
+export function surveyRequestView(db, request, staff = false) {
+  if (!request.survey_requested_at) return {};
+  const survey = linkedSurvey(db, request);
+  return {
+    survey: {
+      requested_at: request.survey_requested_at,
+      status: survey?.status || (request.status === "Declined" ? "DECLINED" : "PENDING"),
+      id: survey?.id, survey_number: survey?.survey_number, scheduled_at: survey?.scheduled_at,
+      ...(staff && survey ? { host_specialist_id: survey.host_specialist_id,
+        host_specialist_name: survey.host_specialist_name, revision: survey.revision } : {})
+    }
+  };
+}
+
 // What a Client Viewer may see about their own request. Internal identities,
 // the triage note and lead linkage are deliberately not included.
 export function toClientView(record, db) {
   const mineSite = lookup(db.mine_sites, record.mine_site_id);
   const equipment = lookup(db.equipment_tags, record.equipment_tag_id);
   return {
+    ...surveyRequestView(db, record),
     id: record.id,
     title: record.title,
     service_need: record.service_need,
@@ -134,6 +154,7 @@ export function toClientView(record, db) {
 export function toTriageView(record, db) {
   return {
     ...record,
+    ...surveyRequestView(db, record, true),
     client_name: lookup(db.clients, record.client_id)?.name || null,
     mine_site_name: lookup(db.mine_sites, record.mine_site_id)?.name || null,
     equipment_tag_code: lookup(db.equipment_tags, record.equipment_tag_id)?.tag_code || null,

@@ -1,18 +1,19 @@
 // backend/tests/virtualSurveyMeeting.test.js
 //
-// Subsystem 10: Virtual Technical Surveys & AI Minutes
-// Tests remote consultation booking, WebRTC Daily.co room provisioning,
-// technical wear assessments, and Dash AI automated quotation scope extraction.
+// Virtual Surveys booking, video access, and manual notes.
 
 import test from "node:test";
 import assert from "node:assert/strict";
+import { once } from "node:events";
+import express from "express";
+import surveysRouter from "../src/modules/surveys/routes.js";
+import { assertQuoteReadyToSend } from "../src/stateMachine.js";
 
 import {
   bookSurvey,
   listSurveys,
   getSurveyMeetingAccess,
   completeSurveyWithNotes,
-  extractSurveyAiScopeAndDraftQuote,
   getSurveySummary
 } from "../src/controllers/surveyController.js";
 
@@ -20,11 +21,6 @@ import {
   provisionDailyRoom,
   generateMeetingToken
 } from "../src/services/videoMeetingService.js";
-
-import {
-  extractWearScopeFromTranscript,
-  generateDraftQuoteFromSurvey
-} from "../src/services/meetingAiService.js";
 
 function createMockReqRes({ user, body = {}, params = {}, query = {}, db = {} }) {
   let statusCode = 200;
@@ -167,59 +163,88 @@ test("Virtual Surveys: records technical wear depth and relining assessment note
   assert.equal(req.db.audit_logs.length, 1);
 });
 
-test("AI Scope Extractor: parses industrial transcript into structured quotation items in USD", () => {
-  const transcript = `
-    Specialist: We reviewed the CAD drawings for Primary Slurry Pump PU-101.
-    Engineer: The slurry casing shell is worn down to 5.2mm thickness from the original 12mm.
-    Specialist: Understood. We recommend cold vulcanized rubber relining with 15mm 40-Shore wear rubber.
-    We will include Chemlok bonding primer kits and 16 hours of certified specialist artisan labour.
-  `;
-
-  const scope = extractWearScopeFromTranscript(transcript, {
-    equipment_tag_id: "TAG-PU-101",
-    equipment_tag_name: "Primary Slurry Pump PU-101"
-  });
-
-  assert.equal(scope.measured_wear_depth_mm, 5.2);
-  assert.equal(scope.currency, "USD");
-  assert.ok(scope.suggested_line_items.length >= 3);
-  assert.ok(scope.total_estimated_usd > 0);
-  assert.equal(scope.suggested_line_items[0].currency || "USD", "USD");
-});
-
-test("AI Scope Extractor: automatically creates a pre-populated Draft Quotation linked to survey", () => {
+test("Virtual Surveys: saves observations without a measurement, completion or quotation", () => {
+  const survey = { id: "review-fixture", status: "SCHEDULED" };
   const { req, res } = createMockReqRes({
-    db: {
-      virtual_technical_surveys: [
-        {
-          id: "srv-103",
-          survey_number: "VTS-000103",
-          client_id: "c-zimplats",
-          client_name: "Zimplats SMC",
-          equipment_tag_id: "TAG-PU-101",
-          equipment_tag_name: "Primary Slurry Pump PU-101",
-          status: "IN_PROGRESS"
-        }
-      ]
-    },
-    params: { id: "srv-103" },
+    db: { virtual_technical_surveys: [survey] },
+    params: { id: survey.id },
     body: {
-      transcript_text: "Inspected cyclone chute. Worn down to 4.5mm. Relining with natural wear rubber required.",
-      auto_create_quote: true
+      wear_assessment_notes: "No conveyor or belt problem was found. No measurements were taken.",
+      wear_depth_mm: null,
+      recommended_lining_spec: null,
+      mark_complete: false
     }
   });
-
-  extractSurveyAiScopeAndDraftQuote(req, res);
-
+  completeSurveyWithNotes(req, res);
   assert.equal(res.getStatus(), 200);
-  const data = res.getData();
-  assert.equal(data.success, true);
-  assert.ok(data.data.created_quote);
-  assert.equal(data.data.created_quote.status, "Draft");
-  assert.equal(data.data.created_quote.currency, "USD"); // S-08 USD invariant
-  assert.equal(req.db.quotes.length, 1);
-  assert.ok(req.db.quote_lines.length > 0);
-  assert.equal(req.db.virtual_technical_surveys[0].linked_quote_id, data.data.created_quote.id);
+  assert.equal(survey.wear_depth_mm, null);
+  assert.equal(survey.recommended_lining_spec, null);
+  assert.equal(survey.status, "SCHEDULED");
+  assert.deepEqual(req.db.quotes, []);
+  assert.equal(req.db.audit_logs.at(-1).action, "SURVEY_NOTES_SAVED");
+
+  req.body.mark_complete = true;
+  completeSurveyWithNotes(req, res);
+  assert.equal(res.getStatus(), 200);
+  assert.equal(survey.status, "COMPLETED");
+  assert.deepEqual(req.db.quotes, []);
+});
+
+test("Virtual Surveys: cancelled surveys keep their existing findings", () => {
+  const original = { id: "cancelled-fixture", status: "CANCELLED", wear_assessment_notes: "Earlier notes" };
+  const survey = { ...original };
+  const { req, res } = createMockReqRes({
+    db: { virtual_technical_surveys: [survey] },
+    params: { id: survey.id },
+    body: { wear_assessment_notes: "This change must be refused.", mark_complete: true }
+  });
+  completeSurveyWithNotes(req, res);
+  assert.equal(res.getStatus(), 409);
+  assert.deepEqual(survey, original);
+  assert.deepEqual(req.db.audit_logs, []);
+});
+
+test("Virtual Surveys: an old browser cannot generate a quotation or modify a survey", async (t) => {
+  const input = {
+    db: {
+      virtual_technical_surveys: [{ id: "old-browser-fixture", status: "SCHEDULED" }],
+      quotes: [], quote_lines: [], audit_logs: []
+    }
+  };
+  const original = structuredClone(input.db);
+  const app = express();
+  app.use(express.json());
+  app.use((req, _res, next) => {
+    req.db = input.db;
+    req.user = { id: "test-sales", role: "Sales" };
+    next();
+  });
+  app.use(surveysRouter);
+  const server = app.listen(0, "127.0.0.1");
+  t.after(() => new Promise((resolve) => server.close(resolve)));
+  await once(server, "listening");
+  const url = "http://127.0.0.1:" + server.address().port + "/surveys/old-browser-fixture/extract-ai-scope";
+  for (const _attempt of [1, 2]) {
+    const response = await fetch(url, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        auto_create_quote: true,
+        transcript_text: "No measurement was taken and no work was requested."
+      })
+    });
+    assert.equal(response.status, 410);
+    assert.match((await response.json()).message, /retired.*Refresh/);
+  }
+  assert.deepEqual(input.db, original);
+});
+
+test("Virtual Surveys: a legacy generated estimate cannot be issued, even with complete pricing", () => {
+  const quote = { id: "legacy-survey-estimate", client_id: "training-client", survey_id: "training-survey", tax_approved: true };
+  const db = { quote_lines: [{ quotation_id: quote.id, quantity: 1, unit_price: 100 }] };
+  assert.throws(() => assertQuoteReadyToSend(db, quote), { code: "SURVEY_ESTIMATE_REQUIRES_REPLACEMENT", status: 409 });
+  const { survey_id, ...reviewedQuote } = quote;
+  assert.doesNotThrow(() => assertQuoteReadyToSend(db, reviewedQuote));
 });
 
 test("Virtual Surveys: unlinked viewers are denied for list and join", async () => {

@@ -81,6 +81,35 @@ export const FIELD_IDS = {
   client_engineer_name: "survey-engineer-name"
 };
 
+// Legacy dates without an offset were booked in Zimbabwe time.
+export function surveyStartMs(value) {
+  if (typeof value !== "string") return NaN;
+  const localTime = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2})?$/.test(value);
+  return Date.parse(localTime ? value + "+02:00" : value);
+}
+
+export function nextScheduledSurvey(records, now = Date.now()) {
+  let next = null;
+  let earliestStart = Infinity;
+  for (const survey of records) {
+    if (survey.status !== "SCHEDULED") continue;
+    const start = surveyStartMs(survey.scheduled_at);
+    const duration = Number(survey.duration_minutes) || 60;
+    if (!Number.isFinite(start) || start >= earliestStart || start + duration * 60_000 <= now) continue;
+    next = survey;
+    earliestStart = start;
+  }
+  return next;
+}
+
+// Match the room endpoint's expiry window for display. The server decides access.
+export function canRequestSurveyRoom(survey, now = Date.now()) {
+  if (!survey || survey.meeting_is_mock || (survey.status && survey.status !== "SCHEDULED")) return false;
+  const expiry = surveyStartMs(survey.scheduled_at) + (Number(survey.duration_minutes) + 30) * 60_000;
+  return !Number.isFinite(expiry) || expiry > now;
+}
+
+
 export function validateBooking(form, now = Date.now()) {
   const errors = [];
   if (!form.client_id) errors.push({ field: "client_id", message: "Choose a client." });
@@ -89,7 +118,7 @@ export function validateBooking(form, now = Date.now()) {
   if (!form.scheduled_at) {
     errors.push({ field: "scheduled_at", message: "Enter a date and time in Zimbabwe time." });
   } else {
-    const ms = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/.test(form.scheduled_at) ? Date.parse(form.scheduled_at + "+02:00") : Date.parse(form.scheduled_at);
+    const ms = surveyStartMs(form.scheduled_at);
     if (!Number.isFinite(ms)) errors.push({ field: "scheduled_at", message: "Enter a valid date and time." });
     else if (ms <= now) errors.push({ field: "scheduled_at", message: "Choose a time in the future (Zimbabwe time)." });
   }

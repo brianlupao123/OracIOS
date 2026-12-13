@@ -1,7 +1,7 @@
 import { requirePermission } from "../permissions.js";
 import { getActor } from "./coreController.js";
 import {
-  listPastelBatchesOverview,
+  listPastelBatchesOverview, previewPastelImportBatch,
   updatePastelMappingConfig,
   createPastelExportBatch,
   reconcilePastelExportBatch,
@@ -44,11 +44,21 @@ export function updatePastelMappings(req, res) {
   const actor = getActor(req);
   requirePermission(actor, "exportPastel");
   try {
-    if (["home_currency", "gl_accounts", "tax_codes", "tax_rates"].some((field) => req.body?.[field] !== undefined)) {
+    if (["home_currency", "gl_accounts", "tax_codes", "tax_rates", "customer_terms"].some((field) => req.body?.[field] !== undefined)) {
       requirePermission(actor, "manageCompanyProfile");
     }
     const updated = updatePastelMappingConfig(req.db, req.store, actor, req.body);
     return res.json({ success: true, data: updated });
+  } catch (err) {
+    return handleError(res, err);
+  }
+}
+
+export function checkPastelBatch(req, res) {
+  const actor = getActor(req);
+  requirePermission(actor, "exportPastel");
+  try {
+    return res.json({ success: true, data: previewPastelImportBatch(req.db, req.body) });
   } catch (err) {
     return handleError(res, err);
   }
@@ -85,7 +95,7 @@ export function downloadPastelBatchCsv(req, res) {
     return res.status(409).json({
       success: false,
       code: "PASTEL_BATCH_FORMAT_SUPERSEDED",
-      message: "This batch uses a superseded import format. If it is still unposted and unreconciled, record it as failed and create a new export."
+      message: "This export used an older format. Check the Sage register for an existing import and verify the payment due date. Only replace a file after confirming it was never imported."
     });
   }
   req.store.audit(req.db, actor, "pastel_export_batch", batch.id, "PASTEL_POSITIONAL_BATCH_DOWNLOADED", null, {

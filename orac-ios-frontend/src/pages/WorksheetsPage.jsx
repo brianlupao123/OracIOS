@@ -2,8 +2,10 @@ import React, { useEffect, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { assistant, collections, worksheets, dispatch, documents } from "../api/client.js";
 import { canAccessRoute, canEnterPaperTimesheet } from "../accessPolicy.js";
-import StatCard from "../components/StatCard.jsx";
-import { ICONS } from "../components/icons.jsx";
+import { TIMESHEET_STATUS_FILTERS } from "../navModel.js";
+import Button from "../components/ui/Button.jsx";
+import Field from "../components/ui/Field.jsx";
+import Select from "../components/ui/Select.jsx";
 import Modal from "../components/Modal.jsx";
 import SignaturePad from "../components/SignaturePad.jsx";
 import WorksheetEvidence, { StatusPill } from "../components/WorksheetEvidence.jsx";
@@ -13,7 +15,7 @@ import PeriodPackPanel from "../components/PeriodPackPanel.jsx";
 import RecordAnalysisModal from "../components/RecordAnalysisModal.jsx";
 import { recordAnalysisVisible } from "../recordAnalysisFlags.js";
 import { displayTrade } from "../constants/trades.js";
-import { canEditWorksheet, canReviewWorksheet, canReviseWorksheet, worksheetStatusLabel } from "../fieldStatusModel.js";
+import { canEditWorksheet, canReviewWorksheet, canReviseWorksheet } from "../fieldStatusModel.js";
 import TimesheetFormModal from "../components/TimesheetFormModal.jsx";
 import TimesheetBulkImportModal from "../components/TimesheetBulkImportModal.jsx";
 import { PaperEvidenceBadge, PaperEvidenceModal } from "../components/PaperEvidence.jsx";
@@ -24,7 +26,7 @@ import { cacheDispatchOptions } from "../offlineTimesheetOutbox.js";
 import { hoursSummary, signoffProgress, isTimesheetV2 } from "../lib/timesheetFormLogic.js";
 import V5SignaturePanel from "../components/V5SignaturePanel.jsx";
 import V5BillingReadinessPanel from "../components/V5BillingReadinessPanel.jsx";
-import { PageLoadingSkeleton } from "../components/PageStates.jsx";
+import { ErrorBanner, PageLoadingSkeleton } from "../components/PageStates.jsx";
 import { v5ReadinessVisible, v5SheetEligibleForPanel, v5SignatureVisible } from "../v5SignatureModel.js";
 
 const SUBMIT_ROLES = ["Admin", "Operations", "Technician", "Supervisor"];
@@ -32,6 +34,8 @@ const BULK_IMPORT_ROLES = ["Admin", "Operations", "Supervisor", "Sales"];
 const KIOSK_REVIEW_ROLES = ["Admin", "Operations", "Supervisor"];
 const MATERIAL_ROLES = ["Admin", "Operations", "Technician", "Supervisor"];
 const PERIOD_PACK_ROLES = ["Admin", "Operations"];
+const TIMESHEET_PAGE_SIZE = 8;
+const SUBMISSION_QUEUE = { key: "to-submit", label: "To submit or correct" };
 function localStore() { try { return window.localStorage; } catch { return null; } }
 
 // Read-only verified-hours view for the commercial roles. Choose a dispatch, then load it.
@@ -55,8 +59,8 @@ export default function WorksheetsPage({ user }) {
   const [dispatches, setDispatches] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
+  const [loadError, setLoadError] = useState("");
   const [comment, setComment] = useState({});
-  const [tradeFilter, setTradeFilter] = useState("all");
 
   // Timesheet form (create or edit) and the offline outbox panel
   const [formOpen, setFormOpen] = useState(false);
@@ -66,13 +70,27 @@ export default function WorksheetsPage({ user }) {
   const [bulkImportOpen, setBulkImportOpen] = useState(false);
   const [paperView, setPaperView] = useState(null); // the Timesheet whose signed paper copy is open
   const [searchParams, setSearchParams] = useSearchParams();
-  // The status filter lives in the URL (?status=Draft) so the sidebar sub-items and this page stay in step.
-  const STATUS_KEYS = ["Draft", "Submitted", "Client_Acknowledged", "Supervisor_Approved", "Returned_For_Correction"];
+  // Status links from the sidebar use the same filter as the register.
+  const technician = user.role === "Technician";
+  const statusChoices = technician ? [...TIMESHEET_STATUS_FILTERS, SUBMISSION_QUEUE] : TIMESHEET_STATUS_FILTERS;
   const urlStatus = searchParams.get("status");
-  const filter = STATUS_KEYS.includes(urlStatus) ? urlStatus : "all";
+  const filter = statusChoices.some(({ key }) => key === urlStatus) ? urlStatus : "all";
   const setFilter = (key) => {
+    setError("");
     const next = new URLSearchParams(searchParams);
     if (key === "all") next.delete("status"); else next.set("status", key);
+    next.delete("page");
+    setSearchParams(next, { replace: true });
+  };
+  const setTrade = (key) => {
+    const next = new URLSearchParams(searchParams);
+    if (key === "all") next.delete("trade"); else next.set("trade", key);
+    next.delete("page");
+    setSearchParams(next, { replace: true });
+  };
+  const setPage = (page) => {
+    const next = new URLSearchParams(searchParams);
+    if (page === 1) next.delete("page"); else next.set("page", String(page));
     setSearchParams(next, { replace: true });
   };
   const [notice, setNotice] = useState("");
@@ -124,6 +142,7 @@ export default function WorksheetsPage({ user }) {
   async function load() {
     setLoading(true);
     setError("");
+    setLoadError("");
     try {
       const [wsData, dcData] = await Promise.all([
         collections.list("field_worksheets"),
@@ -132,7 +151,7 @@ export default function WorksheetsPage({ user }) {
       setItems(wsData || []);
       if (dcData) { setDispatches(dcData); cacheDispatchOptions(localStore(), user.id, dcData); }
     } catch (err) {
-      setError(err.message);
+      setLoadError(err.message || "Unable to load timesheets.");
     } finally {
       setLoading(false);
     }
@@ -196,16 +215,34 @@ export default function WorksheetsPage({ user }) {
     }
   }
 
-  const statusFiltered = filter === "all" ? items : items.filter((ws) => ws.status === filter);
   const tradeOptions = [...new Set(items.map((ws) => displayTrade(ws.technician_trade)))].sort();
-  const filtered = tradeFilter === "all" ? statusFiltered : statusFiltered.filter((ws) => displayTrade(ws.technician_trade) === tradeFilter);
-  const counts = {
-    total: items.length,
-    draft: items.filter((w) => w.status === "Draft").length,
-    awaitingClient: items.filter((w) => w.status === "Submitted").length,
-    awaitingSupervisor: items.filter((w) => w.status === "Client_Acknowledged").length,
-    approved: items.filter((w) => w.status === "Supervisor_Approved").length,
-  };
+  const urlTrade = searchParams.get("trade");
+  const tradeFilter = tradeOptions.includes(urlTrade) ? urlTrade : "all";
+  const tradeItems = tradeFilter === "all" ? items : items.filter((ws) => displayTrade(ws.technician_trade) === tradeFilter);
+  const submissionQueue = technician
+    ? tradeItems.filter((ws) => ws.technician_id === user.id && !ws.superseded_by && canEditWorksheet(user.role, ws))
+    : [];
+  const counts = new Map([["all", tradeItems.length], [SUBMISSION_QUEUE.key, submissionQueue.length]]);
+  for (const ws of tradeItems) counts.set(ws.status, (counts.get(ws.status) || 0) + 1);
+  const filtered = filter === SUBMISSION_QUEUE.key
+    ? submissionQueue
+    : filter === "all" ? tradeItems : tradeItems.filter((ws) => ws.status === filter);
+  const pageCount = Math.max(1, Math.ceil(filtered.length / TIMESHEET_PAGE_SIZE));
+  const requestedPage = Number(searchParams.get("page"));
+  const pageNumber = Number.isSafeInteger(requestedPage) && requestedPage > 0 ? Math.min(requestedPage, pageCount) : 1;
+  const offset = (pageNumber - 1) * TIMESHEET_PAGE_SIZE;
+  const pageItems = filtered.slice(offset, offset + TIMESHEET_PAGE_SIZE);
+  const showCounts = !loading && !loadError;
+  const statusLabel = ({ key, label }) => showCounts ? `${label} (${counts.get(key) || 0})` : label;
+  const workShortcut = technician
+    ? SUBMISSION_QUEUE
+    : user.role === "Supervisor" ? statusChoices.find(({ key }) => key === "Client_Acknowledged") : null;
+  const showKiosk = KIOSK_REVIEW_ROLES.includes(user.role);
+  const showCrewEntry = ["Admin", "Operations"].includes(user.role);
+  const showHistory = ["Admin", "Management", "Operations", "Supervisor"].includes(user.role);
+  const showMaterials = MATERIAL_ROLES.includes(user.role);
+  const showReadiness = v5ReadinessVisible(user.role);
+  const showPeriodPacks = PERIOD_PACK_ROLES.includes(user.role);
 
   return (
     <div className="space-y-8 animate-in fade-in duration-500">
@@ -214,9 +251,8 @@ export default function WorksheetsPage({ user }) {
         <div>
           <h1 className="text-2xl font-semibold text-orac-text-primary sm:text-3xl mb-2">Timesheets</h1>
           <p className="text-sm text-orac-text-secondary max-w-3xl leading-relaxed">
-            <strong>Timesheets</strong> record skilled labour, hours, field activity and outcomes against a dispatch card.
-            The technical system record remains a field worksheet. The client representative acknowledges a submitted timesheet first, then an ORAC Supervisor reviews and approves it.
-            This is separate from an <strong>Internal Request</strong>, which only coordinates between teams and never logs field hours.
+            Record hours and work completed on a Job Card. The client acknowledges submitted time before Supervisor review.
+            This is separate from an <strong>Internal Request</strong>.
           </p>
         </div>
         <div className="flex shrink-0 flex-col gap-2 self-start sm:flex-row sm:self-auto">
@@ -249,44 +285,67 @@ export default function WorksheetsPage({ user }) {
         </div>
       </div>
 
-      {/* KPI cards */}
-      <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-5">
-        <StatCard label="Total Timesheets" value={counts.total} tone="slate" iconPath={ICONS.clipboard} />
-        <StatCard label="In Draft" value={counts.draft} tone="slate" iconPath={ICONS.document} />
-        <StatCard label="Awaiting Client" value={counts.awaitingClient} tone="amber" iconPath={ICONS.clock} />
-        <StatCard label="Awaiting Supervisor" value={counts.awaitingSupervisor} tone="amber" iconPath={ICONS.search} />
-        <StatCard label="Approved" value={counts.approved} tone="green" iconPath={ICONS.check} />
-      </div>
-
       <TimesheetOutboxPanel user={user} refreshKey={outboxKey} onSynced={load} />
 
-      {/* Filters */}
-      <div className="flex flex-wrap gap-2 pb-2 border-b border-orac-border-default">
-        {[["all", "All Timesheets"], ["Draft", "Draft"], ["Submitted", "Awaiting client"], ["Client_Acknowledged", "Awaiting Supervisor"], ["Supervisor_Approved", "Approved"], ["Returned_For_Correction", "Returned"]].map(([key, label]) => (
-          <button
-            key={key}
-            onClick={() => setFilter(key)}
-            className={`min-h-[44px] rounded-full px-4 py-1.5 text-sm font-semibold transition-all ${
-              filter === key 
-                ? "bg-gray-900 text-white shadow-md" 
-                : "bg-orac-surface-muted text-orac-text-secondary hover:bg-orac-surface"
-            }`}
-          >
-            {label}
-          </button>
-        ))}
-        {tradeOptions.length > 1 && (
-          <select
-            aria-label="Filter timesheets by trade"
-            value={tradeFilter}
-            onChange={(event) => setTradeFilter(event.target.value)}
-            className="ml-auto min-h-11 rounded-full border border-orac-border-default bg-orac-surface px-3 py-1.5 text-sm font-semibold text-orac-text-secondary"
-          >
-            <option value="all">All trades</option>
-            {tradeOptions.map((trade) => <option key={trade} value={trade}>{trade}</option>)}
-          </select>
+      <div className="space-y-3 rounded-xl border border-orac-border-default bg-orac-surface p-3">
+        {workShortcut && (
+          <div role="group" aria-label="Timesheet shortcuts" className="flex flex-wrap gap-2">
+            <Button size="sm" className="!min-h-11 !px-3" variant={filter === workShortcut.key ? "primary" : "secondary"} aria-pressed={filter === workShortcut.key} onClick={() => setFilter(workShortcut.key)}>
+              {statusLabel(workShortcut)}
+            </Button>
+            <Button size="sm" className="!min-h-11 !px-3" variant={filter === "all" ? "primary" : "secondary"} aria-pressed={filter === "all"} onClick={() => setFilter("all")}>
+              {statusLabel(TIMESHEET_STATUS_FILTERS[0])}
+            </Button>
+          </div>
         )}
+        <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+          <Field id="timesheet-status" label="Status">
+            <Select id="timesheet-status" value={filter} onChange={(event) => setFilter(event.target.value)}>
+              {statusChoices.map((choice) => <option key={choice.key} value={choice.key}>{statusLabel(choice)}</option>)}
+            </Select>
+          </Field>
+          {tradeOptions.length > 1 && (
+            <Field id="timesheet-trade" label="Trade">
+              <Select id="timesheet-trade" aria-label="Filter timesheets by trade" value={tradeFilter} onChange={(event) => setTrade(event.target.value)}>
+                <option value="all">All trades</option>
+                {tradeOptions.map((trade) => <option key={trade} value={trade}>{trade}</option>)}
+              </Select>
+            </Field>
+          )}
+        </div>
       </div>
+
+      {showCounts && pageCount > 1 && (
+        <nav aria-label="Timesheet pages" className="flex flex-wrap items-center justify-between gap-3">
+          <p role="status" className="text-ux-secondary text-orac-text-secondary">
+            {offset + 1}–{Math.min(offset + TIMESHEET_PAGE_SIZE, filtered.length)} of {filtered.length} timesheets
+          </p>
+          <div className="flex items-center gap-2">
+            <Button size="sm" disabled={pageNumber === 1} onClick={() => setPage(pageNumber - 1)}>Previous</Button>
+            <Button size="sm" disabled={pageNumber === pageCount} onClick={() => setPage(pageNumber + 1)}>Next</Button>
+          </div>
+        </nav>
+      )}
+
+      {showKiosk || showCrewEntry || showHistory || showMaterials || showReadiness || showPeriodPacks ? (
+        <details className="rounded-xl border border-orac-border-default bg-orac-surface">
+          <summary className="min-h-11 cursor-pointer rounded-xl px-4 py-2.5 text-ux-label text-orac-text-primary">Timesheet tools</summary>
+          <div className="space-y-4 px-3 pb-3">
+            {showKiosk && <KioskReviewPanel user={user} />}
+            {showCrewEntry && <Link to="/kiosk" className="block text-ux-label text-orac-accent underline">Kiosk Mode: Crew Time Entry</Link>}
+            {showHistory && (
+              <div className="flex flex-wrap gap-3 text-ux-label">
+                <Link to="/legacy-history" className="text-orac-accent underline">Earlier timesheet records</Link>
+                <Link to="/monthly-worksheets" className="text-orac-accent underline">Monthly worksheets</Link>
+              </div>
+            )}
+            {showMaterials && <AssignedMaterialsPanel dispatches={dispatches} />}
+            {v5ReadinessVisible(user.role) && <V5ReadinessByDispatch user={user} dispatches={dispatches} />}
+            {showPeriodPacks && <PeriodPackPanel worksheets={items} />}
+          </div>
+        </details>
+      ) : null}
+
 
       {error && (
         <div role="alert" className="rounded-xl border border-red-100 bg-red-50/80 px-4 py-3 text-sm text-red-600 shadow-sm backdrop-blur-sm">
@@ -301,13 +360,18 @@ export default function WorksheetsPage({ user }) {
 
       {loading ? (
         <PageLoadingSkeleton label="Loading timesheets" />
+      ) : loadError ? (
+        <div className="space-y-3">
+          <ErrorBanner message={loadError} />
+          <Button onClick={load}>Retry loading timesheets</Button>
+        </div>
       ) : filtered.length === 0 ? (
         <div className="rounded-xl border border-orac-border-default bg-orac-surface px-4 py-16 flex flex-col items-center justify-center shadow-sm">
           <div className="h-12 w-12 rounded-full bg-orac-surface-muted flex items-center justify-center text-orac-text-muted mb-4">
             <svg className="w-6 h-6" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.5} d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z" /></svg>
           </div>
-          <p className="text-sm font-medium text-orac-text-muted">No timesheets found.</p>
-          <p className="mt-1 text-xs text-orac-text-muted">Adjust your filters or create a new timesheet from a dispatch card.</p>
+          <p className="text-sm font-medium text-orac-text-muted">{filter === SUBMISSION_QUEUE.key ? "No timesheets to submit or correct." : "No timesheets found."}</p>
+          <p className="mt-1 text-xs text-orac-text-muted">{canSubmit ? "Change the filters or create a timesheet for a Job Card." : "Change the filters to see other timesheets."}</p>
           {canSubmit && (
             <button
               onClick={openCreate}
@@ -319,7 +383,7 @@ export default function WorksheetsPage({ user }) {
         </div>
       ) : (
         <div className="space-y-4">
-          {filtered.map((ws) => (
+          {pageItems.map((ws) => (
             <div key={ws.id} className="group rounded-xl border border-orac-border-default bg-orac-surface p-5 shadow-sm transition-all hover:shadow-md hover:border-orac-accent">
               <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-4">
                 <div className="min-w-0 flex-1">
@@ -446,17 +510,6 @@ export default function WorksheetsPage({ user }) {
           ))}
         </div>
       )}
-
-      {KIOSK_REVIEW_ROLES.includes(user.role) && <KioskReviewPanel user={user} />}
-      {["Admin", "Operations"].includes(user.role) && (
-        <p className="text-sm text-gray-500">Entering crew hours for a whole crew? Use <Link to="/kiosk" className="font-semibold text-orac-blue underline">Kiosk Mode: Crew Time Entry</Link>. Those hours wait for Supervisor review.</p>
-      )}
-      {["Admin", "Management", "Operations", "Supervisor"].includes(user.role) && (
-        <p className="text-sm text-gray-500">Looking for an older Daily Time Sheet, Contractor Log or a Timesheet without Normal / 1.5 / 2.0? See <Link to="/legacy-history" className="font-semibold text-orac-blue underline">earlier records (read-only)</Link>. The monthly register is under <Link to="/monthly-worksheets" className="font-semibold text-orac-blue underline">Worksheets</Link>.</p>
-      )}
-      {MATERIAL_ROLES.includes(user.role) && <AssignedMaterialsPanel dispatches={dispatches} />}
-      {v5ReadinessVisible(user.role) && <V5ReadinessByDispatch user={user} dispatches={dispatches} />}
-      {PERIOD_PACK_ROLES.includes(user.role) && <PeriodPackPanel worksheets={items} />}
 
       {/* Revise Modal */}
       <Modal

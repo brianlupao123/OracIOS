@@ -1,3 +1,4 @@
+import CorrectiveActionsPanel from "../components/CorrectiveActionsPanel.jsx";
 import React, { useEffect, useState } from "react";
 import { hse, documents } from "../api/client.js";
 import RegisterTable from "../components/RegisterTable.jsx";
@@ -24,7 +25,8 @@ const TABS = [
   { id: "overview", label: "Overview & Safety Metrics" },
   { id: "ppe", label: "Pre-Dispatch PPE Gate (S-11)" },
   { id: "toolbox", label: "Daily Toolbox Talks" },
-  { id: "incidents", label: "Incidents & Near-Misses" }
+  { id: "incidents", label: "Incidents & Near-Misses" },
+  { id: "actions", label: "Corrective actions" }
 ];
 
 export default function HseCompliancePage({ user }) {
@@ -100,7 +102,7 @@ export default function HseCompliancePage({ user }) {
         hse.getSummary().catch(() => null),
         hse.listPpeChecklists().catch(() => []),
         hse.listToolboxTalks().catch(() => []),
-        hse.listIncidents().catch(() => [])
+        hse.listIncidents().catch(() => { setError("Incidents could not be loaded. Refresh before assigning an action."); return []; })
       ]);
       setSummary(sumRes);
       setPpeList(ppeRes || []);
@@ -343,6 +345,7 @@ export default function HseCompliancePage({ user }) {
         </div>
       )}
 
+      {activeTab === "actions" && <CorrectiveActionsPanel key={user.id} user={user} incidents={incidents} />}
       {activeTab === "incidents" && (
         <div role="tabpanel" aria-labelledby="tab-incidents" className="space-y-4">
           <div className="flex justify-between items-center">
@@ -414,7 +417,7 @@ export default function HseCompliancePage({ user }) {
 
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
               <div>
-                <label htmlFor="hse-dispatch-card-id" className="block text-sm font-medium text-gray-700 dark:text-gray-300">Dispatch Card ID</label>
+                <label htmlFor="hse-dispatch-card-id" className="block text-sm font-medium text-gray-700 dark:text-gray-300">Job Card ID</label>
                 <input id="hse-dispatch-card-id"
                   type="text"
                   required

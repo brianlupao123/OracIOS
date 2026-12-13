@@ -41,6 +41,8 @@ export default function PastelMappingSettings({ clients }) {
   const [clientId, setClientId] = useState("");
   const [customerCode, setCustomerCode] = useState("");
   const [savedCustomerCode, setSavedCustomerCode] = useState("");
+  const [termsBasis, setTermsBasis] = useState("");
+  const [termsDays, setTermsDays] = useState("");
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
@@ -53,6 +55,8 @@ export default function PastelMappingSettings({ clients }) {
     setClientId("");
     setCustomerCode("");
     setSavedCustomerCode("");
+    setTermsBasis("");
+    setTermsDays("");
     pastelBatches.overview(mode).then((data) => {
       if (!current) return;
       setMapping(data.mapping);
@@ -72,6 +76,9 @@ export default function PastelMappingSettings({ clients }) {
     setClientId(id);
     setCustomerCode(code);
     setSavedCustomerCode(code);
+    const terms = mapping.customer_terms?.[id];
+    setTermsBasis(terms?.basis || "");
+    setTermsDays(String(terms?.days ?? ""));
   }
 
   async function saveSettings(event) {
@@ -109,6 +116,10 @@ export default function PastelMappingSettings({ clients }) {
     if (currency !== mapping.home_currency) payload.home_currency = currency;
     if (clientId && customerCode !== savedCustomerCode) {
       payload.customer_codes = { [clientId]: customerCode };
+    }
+    const prior = mapping.customer_terms?.[clientId];
+    if (clientId && (termsBasis !== (prior?.basis || "") || (termsBasis && Number(termsDays) !== prior?.days))) {
+      payload.customer_terms = { [clientId]: termsBasis ? { basis: termsBasis, days: Number(termsDays) } : null };
     }
 
     setSaving(true);
@@ -169,7 +180,7 @@ export default function PastelMappingSettings({ clients }) {
               </Field>
               <Field id="pastel-settings-client" label="ORAC customer">
                 <Select id="pastel-settings-client" value={clientId} onChange={(event) => selectClient(event.target.value)}>
-                  <option value="">Choose a customer to edit its code</option>
+                  <option value="">Choose a customer to edit its code and terms</option>
                   {clients.map((client) => <option key={client.id} value={client.id}>{client.name}</option>)}
                 </Select>
               </Field>
@@ -177,6 +188,21 @@ export default function PastelMappingSettings({ clients }) {
                 <Field id="pastel-settings-customer-code" label="Pastel customer code" required>
                   <Input id="pastel-settings-customer-code" required maxLength={6} value={customerCode}
                     onChange={(event) => setCustomerCode(event.target.value.toUpperCase())} />
+                </Field>
+              )}
+              {clientId && (
+                <Field id="pastel-terms-basis" label="Payment terms if the invoice has no due date">
+                  <Select id="pastel-terms-basis" value={termsBasis} onChange={(event) => setTermsBasis(event.target.value)}>
+                    <option value="">Require a recorded due date</option>
+                    <option value="invoice_date">Days after the invoice date</option>
+                    <option value="month_end">Days after the end of the invoice month</option>
+                  </Select>
+                </Field>
+              )}
+              {clientId && termsBasis && (
+                <Field id="pastel-terms-days" label="Calendar days (0 for the selected day)" required>
+                  <Input id="pastel-terms-days" type="number" min="0" max="9999" step="1" required
+                    value={termsDays} onChange={(event) => setTermsDays(event.target.value)} />
                 </Field>
               )}
             </div>

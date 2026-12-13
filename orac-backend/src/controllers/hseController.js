@@ -1,12 +1,27 @@
+import { z } from "zod";
 import {
   PreDispatchPpeChecklistSchema,
   CreateToolboxTalkSchema,
-  CreateIncidentReportSchema
+  CreateIncidentReportSchema,
+  CreateCorrectiveActionSchema,
+  RecordCorrectiveActionProgressSchema
 } from "../schemas.js";
+
+const CORRECTIVE_ACTION_ELEVATED_ROLES = ["Admin", "Management", "Operations", "Supervisor", "HSE & Quality"];
+const ACTION_ROLES = [...CORRECTIVE_ACTION_ELEVATED_ROLES, "Technician"];
+const canReceiveAction = (user) => user.is_active === true && ACTION_ROLES.includes(user.role);
+const assignmentSchema = CreateCorrectiveActionSchema.extend({
+  due_date: z.iso.date("Enter a valid due date."),
+  action_required: z.string().trim().min(1, "Describe the work required.").max(2000)
+}).strict();
+const progressSchema = RecordCorrectiveActionProgressSchema.extend({
+  note: z.string().trim().min(1, "Enter a progress note.").max(2000),
+  evidence_reference: z.string().trim().max(250).optional()
+}).strict();
 
 function resolveActor(req) {
   if (!req.user?.id) return null;
-  return (req.db?.users || []).find((user) => user.id === req.user.id) || null;
+  return (req.db?.users || []).find((user) => user.id === req.user.id && user.is_active !== false) || null;
 }
 
 function checkPermission(actor, allowedRoles = ["Admin", "Management", "Operations", "Supervisor", "HSE & Quality"]) {
@@ -82,6 +97,8 @@ export const recordPreDispatchPpe = (req, res) => {
     req.store.audit(req.db, actor, "pre_dispatch_ppe", checklist.id, allPassed ? "PPE_PASSED" : "PPE_FAILED_BLOCKED", null, checklist);
 
     if (!allPassed) {
+      // A failed inspection is a recorded result, even though the gate refuses it.
+      req.persistOnFailure = true;
       return res.status(400).json({
         success: false,
         code: "PPE_INSPECTION_FAILED",
@@ -100,8 +117,9 @@ export const listPpeChecklists = (req, res) => {
   try {
     const actor = resolveActor(req);
     checkPermission(actor, ["Admin", "Management", "Operations", "Supervisor", "Technician", "HSE & Quality"]);
-    req.db.pre_dispatch_ppe_checklists = req.db.pre_dispatch_ppe_checklists || [];
-    return res.json({ success: true, data: req.db.pre_dispatch_ppe_checklists });
+    const checks = req.db.pre_dispatch_ppe_checklists || [];
+    const data = actor.role === "Technician" ? checks.filter((check) => check.technician_id === actor.id) : checks;
+    return res.json({ success: true, data });
   } catch (err) {
     return res.status(err.statusCode || 500).json({ success: false, message: err.message });
   }
@@ -156,8 +174,12 @@ export const listToolboxTalks = (req, res) => {
   try {
     const actor = resolveActor(req);
     checkPermission(actor, ["Admin", "Management", "Operations", "Supervisor", "Technician", "HSE & Quality"]);
-    req.db.toolbox_talks = req.db.toolbox_talks || [];
-    return res.json({ success: true, data: req.db.toolbox_talks });
+    const talks = req.db.toolbox_talks || [];
+    const data = actor.role === "Technician"
+      ? talks.map((talk) => ({ ...talk, attendees: talk.attendees.filter((person) => person.technician_id === actor.id) }))
+        .filter((talk) => talk.attendees.length)
+      : talks;
+    return res.json({ success: true, data });
   } catch (err) {
     return res.status(err.statusCode || 500).json({ success: false, message: err.message });
   }
@@ -214,11 +236,8 @@ export const listIncidents = (req, res) => {
   try {
     const actor = resolveActor(req);
     checkPermission(actor, ["Admin", "Management", "Operations", "Supervisor", "Technician", "HSE & Quality"]);
-    req.db.hse_incident_reports = req.db.hse_incident_reports || [];
-    const isElevated = ["Admin", "Management", "Operations", "Supervisor", "HSE & Quality"].includes(actor.role);
-    const incidents = isElevated
-      ? req.db.hse_incident_reports
-      : req.db.hse_incident_reports.filter((i) => i.reported_by === actor.id);
+    const reports = req.db.hse_incident_reports || [];
+    const incidents = actor.role === "Technician" ? reports.filter((i) => i.reported_by === actor.id) : reports;
     return res.json({ success: true, data: incidents });
   } catch (err) {
     return res.status(err.statusCode || 500).json({ success: false, message: err.message });
@@ -244,6 +263,139 @@ export const getHseSummary = (req, res) => {
     };
 
     return res.json({ success: true, data: summary });
+  } catch (err) {
+    return res.status(err.statusCode || 500).json({ success: false, message: err.message });
+  }
+};
+
+// ── B8: HSE Corrective Actions ───────────────────────────────────────────────
+//
+// Tracks responsible person, due date, status and evidence against an
+// existing incident's free-text corrective_preventative_action field. There
+// is deliberately no "close"/"verify" action here: who may formally close a
+// corrective action is an open HSE ownership decision (see the handoff and
+// ORAC_B7_B8_B9_CLAUDE_RETURN_20261213.md). The furthest status reachable
+// through this code is Completed_Pending_Verification.
+
+export const listCorrectiveActionAssignees = (req, res) => {
+  try {
+    checkPermission(resolveActor(req), CORRECTIVE_ACTION_ELEVATED_ROLES);
+    const data = req.db.users.filter(canReceiveAction).map(({ id, name, role }) => ({ id, name, role }));
+    return res.json({ success: true, data });
+  } catch (err) {
+    return res.status(err.statusCode || 500).json({ success: false, message: err.message });
+  }
+};
+
+export const createCorrectiveAction = (req, res) => {
+  try {
+    const actor = resolveActor(req);
+    checkPermission(actor, CORRECTIVE_ACTION_ELEVATED_ROLES);
+
+    const parseResult = assignmentSchema.safeParse(req.body);
+    if (!parseResult.success) {
+      return res.status(400).json({
+        success: false,
+        message: parseResult.error.issues[0]?.message || "Invalid corrective action data",
+        errors: parseResult.error.issues
+      });
+    }
+    const val = parseResult.data;
+
+    const incident = (req.db.hse_incident_reports || []).find((i) => i.id === val.incident_id);
+    if (!incident) return res.status(404).json({ success: false, message: "Incident not found." });
+
+    const responsible = (req.db.users || []).find((u) => u.id === val.responsible_person_id && canReceiveAction(u));
+    if (!responsible) return res.status(400).json({ success: false, message: "Choose an active user with access to HSE." });
+
+    req.db.hse_corrective_actions = req.db.hse_corrective_actions || [];
+
+    const actionId = req.store.id("cact");
+    const action = {
+      id: actionId,
+      action_number: `CACT-${actionId.replace(/^cact[_-]/i, "").toUpperCase()}`,
+      incident_number: incident.incident_number || incident.id,
+      incident_id: val.incident_id,
+      responsible_person_id: val.responsible_person_id,
+      responsible_person_name: responsible.name || responsible.id,
+      due_date: val.due_date,
+      action_required: val.action_required,
+      status: "Open",
+      evidence: [],
+      assigned_by: actor.id,
+      assigned_by_name: actor.name,
+      created_at: new Date().toISOString(),
+      updated_at: new Date().toISOString()
+    };
+
+    req.db.hse_corrective_actions.push(action);
+    req.store.audit(req.db, actor, "hse_corrective_action", action.id, "CORRECTIVE_ACTION_ASSIGNED", null, action);
+
+    return res.status(201).json({ success: true, data: action });
+  } catch (err) {
+    return res.status(err.statusCode || 500).json({ success: false, message: err.message });
+  }
+};
+
+export const recordCorrectiveActionProgress = (req, res) => {
+  try {
+    const actor = resolveActor(req);
+    checkPermission(actor, ACTION_ROLES);
+    const actions = req.db.hse_corrective_actions || [];
+    const index = actions.findIndex((a) => a.id === req.params.id);
+    const action = actions[index];
+    if (!action) return res.status(404).json({ success: false, message: "Corrective action not found." });
+
+    const isElevated = CORRECTIVE_ACTION_ELEVATED_ROLES.includes(actor.role);
+    const isResponsiblePerson = action.responsible_person_id === actor.id;
+    if (!isElevated && !isResponsiblePerson) {
+      return res.status(403).json({ success: false, message: "Only the responsible person or an elevated HSE role may record progress on this corrective action." });
+    }
+
+    const parseResult = progressSchema.safeParse(req.body);
+    if (!parseResult.success) {
+      return res.status(400).json({
+        success: false,
+        message: parseResult.error.issues[0]?.message || "Invalid corrective action progress data",
+        errors: parseResult.error.issues
+      });
+    }
+    const val = parseResult.data;
+    const statuses = progressSchema.shape.status.options;
+    if (!statuses.includes(action.status) || statuses.indexOf(val.status) < statuses.indexOf(action.status)) {
+      return res.status(409).json({ success: false, message: "Progress cannot move backwards. Refresh to see the latest status." });
+    }
+
+    const now = new Date().toISOString();
+    const entry = {
+      id: req.store.id("cacte"),
+      note: val.note,
+      evidence_reference: val.evidence_reference || null,
+      status_recorded: val.status,
+      recorded_by: actor.id,
+      recorded_by_name: actor.name,
+      recorded_at: now
+    };
+    // The store retains object references in audit entries until serialization.
+    const updated = { ...action, status: val.status, updated_at: now, evidence: [...(action.evidence || []), entry] };
+    actions[index] = updated;
+    req.store.audit(req.db, actor, "hse_corrective_action", action.id, "CORRECTIVE_ACTION_PROGRESS_RECORDED", action, updated);
+
+    return res.json({ success: true, data: updated });
+  } catch (err) {
+    return res.status(err.statusCode || 500).json({ success: false, message: err.message });
+  }
+};
+
+export const listCorrectiveActions = (req, res) => {
+  try {
+    const actor = resolveActor(req);
+    checkPermission(actor, ACTION_ROLES);
+    const records = req.db.hse_corrective_actions || [];
+    const actions = CORRECTIVE_ACTION_ELEVATED_ROLES.includes(actor.role)
+      ? records
+      : records.filter((a) => a.responsible_person_id === actor.id);
+    return res.json({ success: true, data: actions });
   } catch (err) {
     return res.status(err.statusCode || 500).json({ success: false, message: err.message });
   }

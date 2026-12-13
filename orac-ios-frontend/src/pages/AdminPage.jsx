@@ -7,6 +7,7 @@ import StatusBadge from "../components/StatusBadge.jsx";
 import IconStatCard from "../components/IconStatCard.jsx";
 import AdminAccessRequestsPage from "./AdminAccessRequestsPage.jsx";
 import AdminAnalyticsPage from "./AdminAnalyticsPage.jsx";
+import RetentionPreviewPanel from "../components/RetentionPreviewPanel.jsx";
 import AdminAttendanceTab from "./AdminAttendanceTab.jsx";
 import AdminEntitiesTab from "./AdminEntitiesTab.jsx";
 import Modal from "../components/Modal.jsx";
@@ -86,12 +87,41 @@ export default function AdminPage({ user }) {
   useEffect(() => { if (clientModal.open) { setClientProblems([]); setClientServerError(""); } }, [clientModal.open]);
   const [showInactiveUsers, setShowInactiveUsers] = useState(false);
   const [showInactiveClients, setShowInactiveClients] = useState(false);
+  const [staffIdBusyId, setStaffIdBusyId] = useState(null);
+  const [staffIdMessage, setStaffIdMessage] = useState({ id: null, text: "", isError: false });
 
   const canManageUsers = user.role === "Admin";
   const canManageClients = user.role === "Admin" || user.role === "Management";
   const canManageProfile = user.role === "Admin" || user.role === "Management";
   const canManageEntities = user.role === "Admin" || user.role === "Management" || user.role === "Operations";
   const canManageAttendance = user.role === "Admin" || user.role === "Operations";
+
+  async function handleIssueStaffIdCard(targetUser) {
+    setStaffIdBusyId(targetUser.id);
+    setStaffIdMessage({ id: null, text: "", isError: false });
+    try {
+      const result = await admin.issueStaffIdCard(targetUser.id);
+      setUsers((previous) => previous.map((row) => row.id === targetUser.id ? { ...row, staff_id_card_issued: true } : row));
+      setStaffIdMessage({ id: targetUser.id, text: `Staff ID card issued (${result.worker_ref}).`, isError: false });
+    } catch (err) {
+      setStaffIdMessage({ id: targetUser.id, text: err.message, isError: true });
+    } finally {
+      setStaffIdBusyId(null);
+    }
+  }
+
+  async function handleReissueStaffIdCard(targetUser) {
+    setStaffIdBusyId(targetUser.id);
+    setStaffIdMessage({ id: null, text: "", isError: false });
+    try {
+      const result = await admin.reissueStaffIdCard(targetUser.id);
+      setStaffIdMessage({ id: targetUser.id, text: `Reissued (now ${result.staff_id_card_reissue_count}).`, isError: false });
+    } catch (err) {
+      setStaffIdMessage({ id: targetUser.id, text: err.message, isError: true });
+    } finally {
+      setStaffIdBusyId(null);
+    }
+  }
 
   async function load() {
     setLoading(true);
@@ -212,6 +242,7 @@ export default function AdminPage({ user }) {
     canManageClients && { id: "clients", label: "Client directory" },
     canManageUsers && { id: "access-requests", label: "Access requests" },
     (canManageUsers || canManageProfile) && { id: "analytics", label: "Analytics" },
+    canManageUsers && { id: "retention", label: "Retention preview" },
     canManageEntities && { id: "entities", label: "Entity management" },
     canManageAttendance && { id: "attendance", label: "Attendance Badges & PINs" },
     canManageProfile && { id: "profile", label: "Company profile" },
@@ -304,7 +335,7 @@ export default function AdminPage({ user }) {
                       <StatusBadge status={u.is_active ? "Active" : "Inactive"} />
                     </td>
                     <td className="px-6 py-4 text-right whitespace-nowrap">
-                      <div className="inline-flex items-center gap-2">
+                      <div className="inline-flex items-center gap-2 flex-wrap justify-end">
                         <Button
                           variant="link"
                           onClick={() => setUserModal({ open: true, data: u })}
@@ -321,6 +352,36 @@ export default function AdminPage({ user }) {
                             Issue ticket
                           </Button>
                         )}
+                        {canManageUsers && u.staff_id_eligible && (
+                          u.staff_id_card_issued ? (
+                            <>
+                              <Button
+                                variant="secondary"
+                                onClick={() => navigate("/staff-id-card/" + encodeURIComponent(u.id))}
+                                className="text-ux-caption font-semibold"
+                              >
+                                View card
+                              </Button>
+                              <Button
+                                variant="secondary"
+                                disabled={staffIdBusyId === u.id}
+                                onClick={() => handleReissueStaffIdCard(u)}
+                                className="text-ux-caption font-semibold"
+                              >
+                                Reissue card
+                              </Button>
+                            </>
+                          ) : u.worker_ref ? (
+                            <Button
+                              variant="secondary"
+                              disabled={staffIdBusyId === u.id}
+                              onClick={() => handleIssueStaffIdCard(u)}
+                              className="text-ux-caption font-semibold"
+                            >
+                              Issue card
+                            </Button>
+                          ) : <span className="text-ux-caption text-orac-text-secondary">Staff ID pending</span>
+                        )}
                         <Button
                           variant="link"
                           onClick={() => {
@@ -336,6 +397,11 @@ export default function AdminPage({ user }) {
                           {u.is_active ? "Disable" : "Enable"}
                         </Button>
                       </div>
+                      {staffIdMessage.id === u.id && staffIdMessage.text && (
+                        <div className={`mt-1 text-ux-caption ${staffIdMessage.isError ? "text-orac-danger-text" : "text-orac-success-text"}`}>
+                          {staffIdMessage.text}
+                        </div>
+                      )}
                     </td>
                   </tr>
                 )}
@@ -584,6 +650,8 @@ export default function AdminPage({ user }) {
           </div>
         )}
 
+
+        {activeTab === "retention" && canManageUsers && <RetentionPreviewPanel />}
 
         {activeTab === "analytics" && (canManageUsers || canManageProfile) && (
           <div className="pt-4 animate-in fade-in">

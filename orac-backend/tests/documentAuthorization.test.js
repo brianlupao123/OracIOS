@@ -200,6 +200,45 @@ test("worksheet PDF prints the fields the worksheet actually stores (current and
   assert.match(legacy, /Legacy text/); assert.match(legacy, /WS-LEGACY/); assert.match(legacy, /2026-09-19/);
 });
 
+test("worksheet PDF makes revision history and supervisor sign-off time visible to authorised readers, and leaks none of it to an unauthorised one", () => {
+  const db = fixture();
+  const original = {
+    id: "w5", dispatch_card_id: "d1", technician_id: "technician", status: "Supervisor_Approved",
+    activity: "Replaced bearing", hours: 4, work_date: "2026-09-18",
+    approved_by: "supervisor", approved_at: "2026-09-18T15:00:00Z"
+  };
+  const revision = {
+    id: "w4", dispatch_card_id: "d1", technician_id: "technician", status: "Supervisor_Approved",
+    activity: "Replaced bearing (corrected hours)", hours: 4.5, work_date: "2026-09-18",
+    approved_by: "supervisor", approved_at: "2026-09-19T09:00:00Z",
+    revision_number: 2, revises_worksheet_id: "w5", root_worksheet_id: "w5",
+    revision_reason: "Corrected hours"
+  };
+  original.superseded_by = "w4";
+  db.field_worksheets.push(original, revision);
+
+  const current = run(docs.getWorksheetPdf, db, "admin", "w4").body.toString("latin1");
+  assert.match(current, /Revision Number/);
+  assert.match(current, /Current revision/);
+  assert.match(current, /Supersedes/);
+  assert.match(current, /Revision 1/);
+  assert.match(current, /Corrected hours/);
+  assert.match(current, /2026-09-19/); // supervisor sign-off time is now visible, not just status
+
+  const legacy = run(docs.getWorksheetPdf, db, "admin", "w5").body.toString("latin1");
+  assert.match(legacy, /Revision Number/);
+  assert.match(legacy, /Superseded by revision 2/);
+  assert.match(legacy, /2026-09-18/); // the legacy record keeps its own supervisor sign-off time
+
+  // Unauthorised reader: a different Technician, not assigned to this worksheet's
+  // dispatch. The existing scope check (assertWorksheetAccess) already refuses this;
+  // confirm the denial carries none of the revision/signature evidence above.
+  const denied = run(docs.getWorksheetPdf, db, "technician2", "w4");
+  assert.equal(denied.statusCode, 403);
+  assert.equal(JSON.stringify(denied.body).includes("Corrected recorded hours"), false);
+  assert.equal(JSON.stringify(denied.body).includes("Revision"), false);
+});
+
 test("job card PDF falls back to dispatch_number then id when dispatch_reference is absent", () => {
   const db = fixture(); delete db.dispatch_cards[0].dispatch_reference; db.dispatch_cards[0].dispatch_number = "DN-9";
   assert.match(run(docs.getJobCardPdf, db, "admin", "d1").body.toString("latin1"), /DN-9/);

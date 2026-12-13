@@ -1011,6 +1011,22 @@ export const CreateIncidentReportSchema = z.object({
   corrective_preventative_action: z.string().optional()
 });
 
+// B8: structured corrective action on an HSE incident. Tracking only --
+// closure/sign-off authority is deliberately not modelled here pending an
+// HSE ownership decision (see ORAC_B7_B8_B9_CLAUDE_RETURN_20261213.md).
+export const CreateCorrectiveActionSchema = z.object({
+  incident_id: z.string().min(1, "Incident ID is required"),
+  responsible_person_id: z.string().min(1, "Responsible person is required"),
+  due_date: z.string().min(1, "Due date is required"),
+  action_required: z.string().min(1, "Action required is required")
+});
+
+export const RecordCorrectiveActionProgressSchema = z.object({
+  note: z.string().min(1, "Note is required"),
+  evidence_reference: z.string().optional(),
+  status: z.enum(["Open", "In_Progress", "Completed_Pending_Verification"])
+});
+
 // ── Subsystem 6: HR Artisan Qualifications Vault & Mine Inductions ─────────
 
 export const CreateArtisanQualificationSchema = z.object({
@@ -1097,14 +1113,10 @@ export const ConvertBookingToSurveySchema = z.object({
 });
 
 export const CompleteSurveyWithNotesSchema = z.object({
-  wear_assessment_notes: z.string().min(3, "Wear assessment notes are required"),
-  wear_depth_mm: z.number().nonnegative("Wear depth cannot be negative"),
-  recommended_lining_spec: z.string().min(1, "Recommended lining specification is required")
-});
-
-export const ExtractSurveyAiScopeSchema = z.object({
-  transcript_text: z.string().min(5, "Transcript text is required for AI extraction"),
-  auto_create_quote: z.boolean().default(true)
+  wear_assessment_notes: z.string().trim().min(3, "Enter your survey notes"),
+  wear_depth_mm: z.number().nonnegative("Wear depth cannot be negative").nullable().optional(),
+  recommended_lining_spec: z.string().trim().min(1).nullable().optional(),
+  mark_complete: z.boolean().default(true)
 });
 
 // ── Subsystems 8 & 11: Client Feedback, NPS & Universal QR Code Optical Engine ──

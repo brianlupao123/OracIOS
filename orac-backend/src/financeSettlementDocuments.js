@@ -412,20 +412,66 @@ export function buildClientStatementPdfModel(doc) {
 }
 
 // ===========================================================================
-// D12. REMITTANCE / PAYMENT RECEIPT ADVICE
+// D12. CUSTOMER RECEIPT AND PAYMENT ALLOCATION ADVICE
 // ===========================================================================
-export function buildPaymentReceiptData(db, paymentId) {
-  const payment = (db.invoice_payments || []).find((p) => p.id === paymentId) || null;
-  if (!payment) return null;
+function currencyCode(value) {
+  const code = String(value ?? "").trim().toUpperCase();
+  return /^[A-Z]{3}$/.test(code) ? code : null;
+}
 
+// A stored payment belongs to exactly one invoice. Its bank reference can be
+// reused after reversal, so never group receipts or reconstruct a bank deposit
+// by reference. All balances are current, including later receipts and credits.
+function allocationProblem(ctx, payment, currency) {
+  if (!ctx) return "The linked invoice could not be verified.";
+  const invoiceCurrency = currencyCode(ctx.invoice.currency || ctx.quote?.currency);
+  const entries = [...ctx.activePayments, ...ctx.issuedCredits];
+  if (!currency || !invoiceCurrency || invoiceCurrency !== currency ||
+      entries.some((entry) => currencyCode(entry.currency) !== currency)) {
+    return "Check the currency on the invoice, receipts and issued credits before using these balances.";
+  }
+  const amounts = [payment, ...entries];
+  if (amounts.some(({ amount }) => !Number.isSafeInteger(toCents(amount)) ||
+      toCents(amount) <= 0 || Number(amount) !== fromCents(toCents(amount))) ||
+      !Number.isSafeInteger(ctx.totalCents) || ctx.totalCents <= 0 ||
+      ctx.creditedCents + ctx.paidCents > ctx.totalCents) {
+    return "Check the recorded amounts before using these balances.";
+  }
+  return null;
+}
+
+export function buildPaymentReceiptData(db, paymentId) {
+  const matches = (db.invoice_payments || []).filter((p) => p.id === paymentId);
+  if (!paymentId || matches.length !== 1) return null;
+
+  const [payment] = matches;
   const ctx = resolveInvoiceContext(db, payment.invoice_id);
-  const currency = String(payment.currency || ctx?.currency || "USD").trim().toUpperCase() || "USD";
+  // Conflicting ownership must not grant either client access to a receipt.
+  if (ctx) {
+    const owners = [ctx.invoice, ctx.po, ctx.job, ctx.quote].map((row) => row?.client_id).filter(Boolean);
+    if (new Set(owners).size > 1) return null;
+  }
+  const currency = currencyCode(payment.currency);
   const amountCents = toCents(payment.amount);
   const isReversed = Boolean(payment.voided_at);
+  const appliedCents = isReversed ? 0 : amountCents;
+  const problem = allocationProblem(ctx, payment, currency);
 
   return {
     receipt_id: payment.id,
-    receipt_number: payment.reference || payment.id,
+    receipt_number: String(payment.reference || "").trim() || payment.id,
+    allocation_unavailable: problem,
+    allocation: problem ? null : {
+      invoice_id: ctx.invoice.id,
+      invoice_number: ctx.invoice.invoice_number || ctx.invoice.id,
+      currency,
+      applied_amount: fromCents(appliedCents),
+      // Only the amount on this row is known. A reversal creates no customer credit.
+      unallocated_amount: isReversed ? null : fromCents(amountCents - appliedCents),
+      other_active_receipts: fromCents(ctx.paidCents - appliedCents),
+      balance_excluding_receipt: fromCents(ctx.outstandingCents + appliedCents),
+      remaining_balance: fromCents(ctx.outstandingCents)
+    },
     status: isReversed ? "REVERSED" : "RECORDED",
     is_reversed: isReversed,
     currency,
@@ -450,7 +496,7 @@ export function buildPaymentReceiptData(db, paymentId) {
     } : null,
     po: ctx?.po ? { id: ctx.po.id, po_reference: ctx.po.po_reference || ctx.po.id } : null,
     quote: ctx?.quote ? { id: ctx.quote.id, quote_number: ctx.quote.quote_number } : null,
-    settlement: ctx ? {
+    settlement: !problem ? {
       currency: ctx.currency,
       invoice_total: fromCents(ctx.totalCents),
       credited_amount: fromCents(ctx.creditedCents),
@@ -466,6 +512,8 @@ export function shapePaymentReceiptForClient(doc) {
   return {
     receipt_id: doc.receipt_id,
     receipt_number: doc.receipt_number,
+    allocation: doc.allocation,
+    allocation_unavailable: doc.allocation_unavailable,
     status: doc.status,
     is_reversed: doc.is_reversed,
     currency: doc.currency,
@@ -489,18 +537,20 @@ export function shapePaymentReceiptForClient(doc) {
 
 export function buildPaymentReceiptPdfModel(doc, { clientSafe = false } = {}) {
   const company = doc.company_profile;
-  const invCur = doc.settlement?.currency || doc.currency;
-  const rows = doc.settlement ? [
-    ["Original Invoice Total", formatMoneyCurrency(doc.settlement.invoice_total, invCur)],
-    ["Issued Credit Notes", `-${formatMoneyCurrency(doc.settlement.credited_amount, invCur)}`],
-    ["This Payment Allocation", doc.is_reversed ? `${formatMoneyCurrency(doc.amount, doc.currency)} (Reversed)` : formatMoneyCurrency(doc.amount, doc.currency)],
-    ["Total Active Receipts on Invoice", formatMoneyCurrency(doc.settlement.paid_amount, invCur)]
+  const { allocation, settlement } = doc;
+  const money = (value) => formatMoneyCurrency(value, doc.currency);
+  const rows = allocation ? [
+    ["Original Invoice Total", money(settlement.invoice_total)],
+    ["Less issued credit notes", money(settlement.credited_amount)],
+    ["Less other active receipts", money(allocation.other_active_receipts)],
+    ["Balance excluding this receipt", money(allocation.balance_excluding_receipt)],
+    [doc.is_reversed ? "This Payment Allocation (Reversed)" : "This Payment Allocation", money(allocation.applied_amount)]
   ] : [];
 
   const detailItems = [
     { label: "Receipt Reference", value: doc.receipt_number },
     { label: "Payment Method", value: doc.payment_method_label },
-    { label: "Amount Received", value: formatMoneyCurrency(doc.amount, doc.currency) },
+    { label: "Amount Recorded", value: doc.currency ? money(doc.amount) : "Currency missing" },
     { label: "Received Date", value: humanizeTimestamp(doc.received_on) || "Not recorded", placeholder: !doc.received_on },
     {
       label: clientSafe ? "Verified By" : "Recorded By",
@@ -509,21 +559,36 @@ export function buildPaymentReceiptPdfModel(doc, { clientSafe = false } = {}) {
     },
     { label: "Record ID", value: doc.receipt_id }
   ];
+  if (allocation) {
+    detailItems.push(
+      { label: "Applied to Invoice", value: allocation.invoice_number },
+      { label: "Unallocated", value: doc.is_reversed ? "N/A (reversed)" : money(allocation.unallocated_amount) }
+    );
+  }
 
   const sections = [
-    { type: "keyvalue", heading: "Receipt Allocation Details", items: detailItems },
-    {
+    { type: "keyvalue", heading: "Customer Receipt - Payment Allocation Advice", items: detailItems },
+    allocation ? {
       type: "table",
-      heading: "Invoice Settlement Summary",
+      heading: "Current invoice balance",
       columns: [
-        { label: "Allocation Item", weight: 3.2 },
-        { label: `Amount (${invCur})`, weight: 1.5, align: "right" }
+        { label: "Allocation item", weight: 3.2 },
+        { label: "Amount", weight: 1.5, align: "right" }
       ],
       rows,
-      totalsRow: doc.settlement ? ["Remaining Invoice Balance", formatMoneyCurrency(doc.settlement.outstanding_amount, invCur)] : null,
-      emptyMessage: "Linked invoice settlement summary unavailable."
+      totalsRow: ["Remaining Invoice Balance", money(allocation.remaining_balance)]
+    } : {
+      type: "notice",
+      tone: "warning",
+      text: doc.allocation_unavailable
     }
   ];
+  if (allocation && !doc.is_reversed) {
+    sections.push({
+      type: "paragraph",
+      text: "Unallocated covers only this recorded receipt. ORAC does not track any separate on-account amount."
+    });
+  }
 
   if (!clientSafe && doc.notes) {
     sections.push({ type: "paragraph", heading: "Finance Receipt Notes", text: doc.notes });
@@ -540,7 +605,7 @@ export function buildPaymentReceiptPdfModel(doc, { clientSafe = false } = {}) {
 
   return {
     documentType: "PAYMENT_RECEIPT",
-    documentTypeLabel: "Remittance & Payment Receipt",
+    documentTypeLabel: "Customer Receipt",
     documentNumber: doc.receipt_number,
     status: doc.status,
     watermark: doc.is_reversed ? "REVERSED PAYMENT RECEIPT" : null,

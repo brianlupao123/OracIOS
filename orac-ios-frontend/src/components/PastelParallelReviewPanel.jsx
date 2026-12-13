@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
+import { ImportCheck, ReconciliationReport } from "./PastelReviewReports.jsx";
 import Button from "./ui/Button.jsx";
 import Badge from "./ui/Badge.jsx";
 import Field from "./ui/Field.jsx";
@@ -20,7 +21,8 @@ const TOTAL_FIELDS = {
 };
 
 function readyToReconcile(batch, form) {
-  return batch.lines?.length > 0 && batch.lines.every(line => form.documents?.[line.invoice_id]?.trim()) &&
+  return batch.lines?.length > 0 && batch.lines.every(line => form.documents?.[line.invoice_id]?.trim() &&
+      (batch.lines.length === 1 || form.lineTotals?.[line.invoice_id]?.trim())) &&
     Object.keys(TOTAL_FIELDS).every(key => form[key]?.trim()) && form.codes_verified;
 }
 
@@ -42,6 +44,9 @@ export default function PastelParallelReviewPanel({ invoices = [], user }) {
   const [mappingClientCode, setMappingClientCode] = useState({ clientId: "", code: "" });
   const [reconcileForms, setReconcileForms] = useState({});
 
+  const [check, setCheck] = useState(null);
+  const [invoiceSearch, setInvoiceSearch] = useState("");
+  const [visibleInvoices, setVisibleInvoices] = useState(8);
   const period = Number(batchPeriod);
   const validBatchPeriod = Number.isInteger(period) && period >= 1 && period <= 13;
   const canExport = ["Admin", "Finance"].includes(user?.role);
@@ -50,13 +55,22 @@ export default function PastelParallelReviewPanel({ invoices = [], user }) {
   const selectedInvoices = eligibleInvoices.filter(inv => selectedInvoiceIds.includes(inv.invoice_id));
   const requiresCurrency = selectedInvoices.some(inv => inv.requires_rehearsal_currency);
   const homeCurrency = batchOverview?.mapping?.home_currency;
-  const readyToCreate = isCurrentTarget && validBatchPeriod && !batchBusy &&
+  const pending = eligibleInvoices.filter(inv => !inv.already_batched);
+  const filtered = eligibleInvoices.filter(inv =>
+    [inv.invoice_number, inv.client_name, inv.customer_account_code].some(value =>
+      String(value || "").toLowerCase().includes(invoiceSearch.trim().toLowerCase())));
+  const checkIds = selectedInvoiceIds.length ? selectedInvoiceIds : pending.map(inv => inv.invoice_id);
+  const checkKey = JSON.stringify([batchMode, batchPeriod, testCurrency, checkIds, selectedInvoiceIds.length]);
+  const currentCheck = check?.key === checkKey && check?.overview === batchOverview ? check.report : null;
+  const readyToCreate = currentCheck?.rejected_count === 0 &&
+    currentCheck.valid_count === selectedInvoiceIds.length && isCurrentTarget && validBatchPeriod && !batchBusy &&
     selectedInvoices.length > 0 && selectedInvoices.length === selectedInvoiceIds.length &&
     selectedInvoices.every(inv => inv.eligible_for_batch) &&
     (!requiresCurrency || (homeCurrency && testCurrency === homeCurrency));
 
   const loadBatches = useCallback(async () => {
     if (!canExport) return;
+    setCheck(null);
     const requestNumber = ++latestOverview.current;
     try {
       const res = await pastelBatches.overview(batchMode);
@@ -115,12 +129,32 @@ export default function PastelParallelReviewPanel({ invoices = [], user }) {
     }
   }
 
+  async function handleCheck() {
+    if (!canExport || !isCurrentTarget || batchBusy || !checkIds.length) return;
+    setBatchBusy("check");
+    setCheck(null);
+    setExportError("");
+    setExportNotice("");
+    try {
+      const report = await pastelBatches.check({
+        mode: batchMode, period: batchPeriod || null, invoice_ids: checkIds,
+        ...(testCurrency ? { rehearsal_currency: testCurrency } : {})
+      });
+      setCheck({ report, key: checkKey, overview: batchOverview });
+    } catch (error) {
+      setExportError(error.message || "Unable to check these invoices.");
+    } finally {
+      setBatchBusy("");
+    }
+  }
+
   async function handleCreateBatch() {
     if (!canExport || !readyToCreate) return;
     setBatchBusy("create-batch");
     setExportError("");
     setExportNotice("");
     try {
+      setCheck(null);
       const res = await pastelBatches.createBatch({
         invoice_ids: selectedInvoiceIds,
         ...(requiresCurrency ? { rehearsal_currency: testCurrency } : {}),
@@ -154,6 +188,7 @@ export default function PastelParallelReviewPanel({ invoices = [], user }) {
           outcome: "reconciled",
           pastel_document_number: form.documents[batch.lines[0].invoice_id],
           line_document_numbers: form.documents,
+          line_inclusive_totals: form.lineTotals,
           confirmed_exclusive_total: form.confirmed_exclusive_total,
           confirmed_tax_total: form.confirmed_tax_total,
           confirmed_inclusive_total: form.confirmed_inclusive_total,
@@ -207,6 +242,8 @@ export default function PastelParallelReviewPanel({ invoices = [], user }) {
         </div>
       )}
 
+      <details className="mt-3">
+        <summary className="cursor-pointer text-ux-body font-semibold text-orac-text-primary">Review CSV downloads</summary>
       <div className="mt-4 grid gap-3 sm:grid-cols-3">
         <div className="rounded-lg border border-orac-border bg-orac-surface-muted p-4">
           <div className="font-semibold text-ux-body text-orac-text-primary">Invoices Export</div>
@@ -268,6 +305,7 @@ export default function PastelParallelReviewPanel({ invoices = [], user }) {
         </div>
       </div>
 
+      </details>
       {canExport && <Button size="sm" variant="outline" disabled={Boolean(batchBusy)} onClick={() => {
         setExportError("");
         loadBatches();
@@ -290,6 +328,7 @@ export default function PastelParallelReviewPanel({ invoices = [], user }) {
             </Badge>
           </div>
 
+          {isCurrentTarget && <ReconciliationReport key={batchMode} report={batchOverview.reconciliation_report} />}
           {isCurrentTarget && <p className="text-ux-body text-orac-text-secondary">
             Target currency {homeCurrency || "missing · ask Admin to enter it in Sage Pastel settings"}.
             General ledger lines export the full amount. Item lines keep the quantity and unit price.
@@ -332,6 +371,10 @@ export default function PastelParallelReviewPanel({ invoices = [], user }) {
                     setMappingClientCode({ clientId: "", code: "" });
                     setExportError("");
                     setExportNotice("");
+                    setInvoiceSearch("");
+                    setVisibleInvoices(8);
+                    setTestCurrency("");
+                    setCheck(null);
                     setBatchMode(e.target.value);
                   }}>
                     <option value="test_company_rehearsal">Pastel Test Company Rehearsal</option>
@@ -341,9 +384,13 @@ export default function PastelParallelReviewPanel({ invoices = [], user }) {
                   </Select>
                 </Field>
                 <Field id="pb-period" label="Sage Period (1-13)">
-                  <Input id="pb-period" type="number" min="1" max="13" value={batchPeriod} onChange={(e) => setBatchPeriod(e.target.value)} className="w-28" />
+                  <Input id="pb-period" disabled={Boolean(batchBusy)} type="number" min="1" max="13" value={batchPeriod} onChange={(e) => setBatchPeriod(e.target.value)} className="w-28" />
                 </Field>
               </div>
+              <Button variant="outline" size="sm" onClick={handleCheck}
+                disabled={!isCurrentTarget || !checkIds.length || Boolean(batchBusy)}>
+                {batchBusy === "check" ? "Checking…" : selectedInvoiceIds.length ? "Check selected invoices" : "Check all unbatched invoices"}
+              </Button>
               <Button
                 variant="primary"
                 size="sm"
@@ -356,8 +403,12 @@ export default function PastelParallelReviewPanel({ invoices = [], user }) {
               </Button>
             </div>
 
+            <p className="text-ux-caption text-orac-text-secondary">
+              Choose a period and select invoices. Check the selection before creating a file. With no selection, the check covers all unbatched invoices.
+            </p>
+            <ImportCheck report={currentCheck} />
             {requiresCurrency && homeCurrency && <label className="flex gap-2 text-ux-body text-orac-text-primary">
-              <Input type="checkbox" className="!w-5 !min-h-0 h-5 shrink-0" checked={testCurrency === homeCurrency}
+              <Input type="checkbox" className="!w-5 !min-h-0 h-5 shrink-0" disabled={Boolean(batchBusy)} checked={testCurrency === homeCurrency}
                 onChange={event => setTestCurrency(event.target.checked ? homeCurrency : "")} />
               Use {homeCurrency} for this rehearsal only on invoices with no recorded currency. No conversion will be made.
             </label>}
@@ -366,8 +417,12 @@ export default function PastelParallelReviewPanel({ invoices = [], user }) {
             ) : eligibleInvoices.length === 0 ? (
               <p className="text-ux-caption text-orac-text-muted">No active issued invoices found for positional batching.</p>
             ) : (
+              <>
+              <Input aria-label="Find invoices for Pastel" placeholder="Find invoice, customer or account code"
+                value={invoiceSearch} onChange={event => { setInvoiceSearch(event.target.value); setVisibleInvoices(8); }} />
+              {!filtered.length && <p>No invoices match this search.</p>}
               <ul className="space-y-2">
-                {eligibleInvoices.map((inv) => {
+                {filtered.slice(0, visibleInvoices).map((inv) => {
                   const selected = selectedInvoiceIds.includes(inv.invoice_id);
                   return (
                     <li key={inv.invoice_id} className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-orac-border bg-orac-surface px-3 py-2">
@@ -381,6 +436,8 @@ export default function PastelParallelReviewPanel({ invoices = [], user }) {
                         </div>
                         <div className="text-ux-caption text-orac-text-muted">
                           {inv.sage_date || "Invalid date"} · {inv.currency || "Source currency missing"} · Excl {amount(inv.exclusive_amount)} · Tax {amount(inv.tax_amount)} · Incl {amount(inv.inclusive_amount)}
+                          {inv.sage_due_date && <span className="block">Payment due {inv.sage_due_date} · {inv.due_date_basis === "recorded" ? "Recorded on invoice" :
+                            `${inv.payment_days} days from ${inv.due_date_basis === "month_end" ? "month end" : "invoice date"}`}</span>}
                         </div>
                         {inv.blockers?.length > 0 && (
                           inv.blockers.map(blocker => <div key={blocker.code} className="text-ux-caption text-orac-danger-text">{blocker.message}</div>)
@@ -398,6 +455,11 @@ export default function PastelParallelReviewPanel({ invoices = [], user }) {
                   );
                 })}
               </ul>
+              {filtered.length > visibleInvoices &&
+                <Button size="sm" variant="outline" onClick={() => setVisibleInvoices(visibleInvoices + 8)}>
+                  Show more invoices ({filtered.length - visibleInvoices})
+                </Button>}
+              </>
             )}
           </div>
 
@@ -421,7 +483,10 @@ export default function PastelParallelReviewPanel({ invoices = [], user }) {
                         </div>
                         <div className="text-ux-caption text-orac-text-muted">
                           {batch.currency || "Currency unrecorded"} · Excl {amount(batch.control_totals.exclusive_total)} · Tax {amount(batch.control_totals.tax_total)} · Incl {amount(batch.control_totals.inclusive_total)}
-                          {batch.lines.map(line => <div key={line.id}>{line.invoice_number} · {line.customer_account_code} · Period {line.period} · Pastel {line.pastel_document_number || "unassigned"}{line.rehearsal_currency && " · Test currency only"}</div>)}
+                          {batch.lines.map(line => <div key={line.id}>
+                            {line.invoice_number} · {line.customer_account_code} · Period {line.period} · Pastel {line.pastel_document_number || "unassigned"}
+                            {line.rehearsal_currency && " · Test currency only"} · {line.sage_due_date ? "Payment due " + line.sage_due_date : "Earlier format. Check the due date in Sage."}
+                          </div>)}
                         </div>
                       </div>
                       <Button
@@ -446,6 +511,13 @@ export default function PastelParallelReviewPanel({ invoices = [], user }) {
                           ))}
                         </div>
                         <div className="grid gap-3 sm:grid-cols-3">
+                          {batch.lines.length > 1 && batch.lines.map(line => (
+                            <Field key={line.id} id={`rec-total-${line.id}`} label={`Sage inclusive for ${line.invoice_number}`} required>
+                              <Input id={`rec-total-${line.id}`} type="number" min="0" step="0.01"
+                                value={form.lineTotals?.[line.invoice_id] ?? ""}
+                                onChange={event => updateForm({ lineTotals: { ...form.lineTotals, [line.invoice_id]: event.target.value } })} />
+                            </Field>
+                          ))}
                           {Object.entries(TOTAL_FIELDS).map(([key, label]) => (
                             <Field key={key} id={`rec-${key}-${batch.id}`} label={`${label} (${batch.currency || "check currency"})`} required>
                               <Input id={`rec-${key}-${batch.id}`} type="number" min="0" step="0.01"
@@ -456,7 +528,7 @@ export default function PastelParallelReviewPanel({ invoices = [], user }) {
                         <label className="flex gap-2 text-ux-body text-orac-text-primary">
                           <Input type="checkbox" className="!w-5 !min-h-0 h-5 shrink-0" checked={Boolean(form.codes_verified)}
                             onChange={event => updateForm({ codes_verified: event.target.checked })} />
-                          I checked the company, customer, currency basis, period, account or item and tax codes in Sage.
+                          I checked the company, customer, currency basis, period, payment due date, account or item and tax codes in Sage.
                         </label>
                         <Button size="sm" variant="primary" disabled={!readyToReconcile(batch, form) || Boolean(batchBusy)}
                           onClick={() => handleReconcile(batch, "reconciled")}>Confirm Tie-Out</Button>
@@ -488,7 +560,7 @@ export default function PastelParallelReviewPanel({ invoices = [], user }) {
 
       <div className="mt-5 border-t border-orac-border pt-4">
         <h3 className="text-ux-body font-semibold text-orac-text-primary">
-          Recent Reconciliation Entries ({invoices.length} Invoices On File)
+          Recent issued invoices ({invoices.length} on file)
         </h3>
         {invoices.length === 0 ? (
           <p className="mt-2 text-ux-caption text-orac-text-muted">No issued invoices available for parallel comparison.</p>

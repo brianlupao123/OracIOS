@@ -32,7 +32,7 @@ export const DEFAULT_PASTEL_CODE_MAPPING = Object.freeze({
   home_currency: ""
 });
 
-export const SAGE_PARTNER_FORMAT_VERSION = "sage-partner-customer-v2";
+export const SAGE_PARTNER_FORMAT_VERSION = "sage-partner-customer-v3";
 
 export const SAGE_PARTNER_HEADER_COLUMNS = Object.freeze([
   "RecordType", "DocumentNumber", "Deleted", "PrintStatus", "CustomerCode",
@@ -70,6 +70,41 @@ function sageDateDDMMYYYY(isoValue) {
   return `${d}/${m}/${y}`;
 }
 
+function validTerms(rule) {
+  return ["invoice_date", "month_end"].includes(rule?.basis) &&
+    Number.isSafeInteger(rule.days) && rule.days >= 0 && rule.days <= 9999;
+}
+
+// Partner's header column U is Payment Due on customer invoices. Column T
+// is a settlement code, not a count of days. Calculate using calendar days.
+function paymentSchedule(inv, mapping) {
+  const issued = formatBusinessDate(inv.date_iso);
+  const recorded = inv.raw_invoice.due_date;
+  const invalid = () => fail(409, "PASTEL_DUE_DATE_INVALID",
+    `Check the payment due date on invoice ${inv.invoice_number}. It must be a valid date on or after issue.`);
+  let due, basis, days = null;
+  if (recorded != null && recorded !== "") {
+    if (typeof recorded !== "string" || !/^\d{4}-\d{2}-\d{2}(?:$|T)/.test(recorded) ||
+        !formatBusinessDate(recorded.slice(0, 10))) throw invalid();
+    due = formatBusinessDate(recorded);
+    basis = "recorded";
+  } else {
+    const rule = mapping.customer_terms[inv.client_id];
+    if (!validTerms(rule)) {
+      throw fail(409, "PASTEL_PAYMENT_TERMS_REQUIRED",
+        "No payment due date on the invoice. Ask Admin to set this customer's payment terms in Sage Pastel settings.");
+    }
+    ({ basis, days } = rule);
+    const date = new Date(issued + "T00:00:00Z");
+    if (!Number.isFinite(date.valueOf())) throw invalid();
+    if (basis === "month_end") date.setUTCMonth(date.getUTCMonth() + 1, 0);
+    date.setUTCDate(date.getUTCDate() + days);
+    due = date.toISOString().slice(0, 10);
+  }
+  if (!issued || !due || due < issued || !sageDateDDMMYYYY(due)) throw invalid();
+  return { sage_due_date: sageDateDDMMYYYY(due), due_date_basis: basis, payment_days: days };
+}
+
 function parseBatchMode(value, fallback = "test_company_rehearsal") {
   const mode = cleanText(value ?? fallback);
   if (!PASTEL_BATCH_MODES.includes(mode)) {
@@ -98,6 +133,7 @@ export function getPastelMappingConfig(db, mode = "production_staged") {
     tax_rates: { ...configured.tax_rates },
     gl_accounts: { ...DEFAULT_PASTEL_CODE_MAPPING.gl_accounts, ...configured.gl_accounts },
     customer_codes: { ...(custom.customer_codes || {}) },
+    customer_terms: { ...configured.customer_terms },
     default_cost_center: cleanText(custom.default_cost_center || DEFAULT_PASTEL_CODE_MAPPING.default_cost_center),
     home_currency: cleanText(configured.home_currency).toUpperCase()
   };
@@ -116,6 +152,20 @@ export function updatePastelMappingConfig(db, store, actor, payload) {
         throw fail(400, "PASTEL_CUSTOMER_CODE_INVALID", `Customer code '${accountCode}' must be 1–6 uppercase letters, digits, dashes, or underscores.`);
       }
       current.customer_codes[clientId] = trimmed;
+    }
+  }
+  if (payload?.customer_terms !== undefined) {
+    if (!payload.customer_terms || typeof payload.customer_terms !== "object" || Array.isArray(payload.customer_terms)) {
+      throw fail(400, "PASTEL_PAYMENT_TERMS_INVALID", "Provide payment terms by customer.");
+    }
+    for (const [id, rule] of Object.entries(payload.customer_terms)) {
+      if (!(db.clients || []).some(client => client.id === id)) throw fail(404, "CLIENT_NOT_FOUND", "Unknown customer for payment terms.");
+      if (rule === null) delete current.customer_terms[id];
+      else {
+        if (!validTerms(rule)) throw fail(400, "PASTEL_PAYMENT_TERMS_INVALID",
+          "Choose invoice date or month end and enter a whole number of days from 0 to 9999.");
+        current.customer_terms[id] = { basis: rule.basis, days: rule.days };
+      }
     }
   }
   if (payload?.gl_accounts && typeof payload.gl_accounts === "object") {
@@ -207,7 +257,7 @@ function collectUnifiedIssuedInvoices(db) {
       invoice_source: "legacy",
       invoice_id: inv.id,
       invoice_number: inv.invoice_number || inv.id,
-      date_iso: inv.generated_at || inv.created_at || "",
+      date_iso: inv.invoice_date || inv.generated_at || inv.created_at || "",
       client_id: quote?.client_id || inv.client_id || null,
       po_reference: po?.po_reference || "",
       quote,
@@ -226,7 +276,7 @@ function collectUnifiedIssuedInvoices(db) {
       invoice_source: "v5",
       invoice_id: v5Inv.id,
       invoice_number: v5Inv.invoice_number || v5Inv.id,
-      date_iso: v5Inv.issued_at || "",
+      date_iso: v5Inv.invoice_date || v5Inv.issued_at || "",
       client_id: quote?.client_id || null,
       po_reference: po?.po_reference || "",
       quote,
@@ -444,6 +494,121 @@ function hasVerifiedRehearsal(db) {
     Boolean(batch.pastel_document_number));
 }
 
+function validateBatchTarget(db, mode, payload) {
+  if (mode === "production_staged" && !hasVerifiedRehearsal(db)) {
+    throw fail(
+      409,
+      "PASTEL_REHEARSAL_RECONCILIATION_REQUIRED",
+      "Finance must export and reconcile at least one fictional batch in a Pastel test company (including Pastel document number tie-out) before staging live batches."
+    );
+  }
+
+  const periodOverride = payload?.period == null ? null : Number(payload.period);
+  if (periodOverride === null) {
+    throw fail(400, "PASTEL_PERIOD_REQUIRED", "Select the Sage accounting period for this batch.");
+  }
+  if (!/^(?:[1-9]|1[0-3])$/.test(String(payload.period)) || !["number", "string"].includes(typeof payload.period)) {
+    throw fail(400, "PASTEL_PERIOD_INVALID", "Sage accounting period must be an integer between 1 and 13.");
+  }
+
+  return periodOverride;
+}
+
+function resolveBatchInvoice(db, byId, invId, mapping, mode, periodOverride, payload) {
+  const unified = byId.get(invId);
+  if (!unified) {
+    throw fail(404, "INVOICE_NOT_ELIGIBLE_OR_NOT_FOUND", `Issued invoice '${invId}' not found or voided/draft.`);
+  }
+  const existingLock = activeBatchLockForInvoice(db, invId);
+  if (existingLock) {
+    throw fail(
+      409,
+      "PASTEL_DUPLICATE_INVOICE_BLOCKED",
+      `Invoice ${unified.invoice_number} is already locked in batch ${existingLock.batch.orac_reference} (status: ${existingLock.batch.status}). Duplicate export is blocked.`,
+      {
+        invoice_id: invId,
+        existing_batch_id: existingLock.batch.id,
+        existing_orac_reference: existingLock.batch.orac_reference,
+        existing_pastel_document_number: existingLock.batch.pastel_document_number || null
+      }
+    );
+  }
+  const { client, code } = resolveClientCustomerCode(db, unified.client_id, mapping, mode);
+  if (!code) {
+    throw fail(
+      409,
+      "PASTEL_CUSTOMER_CODE_MISSING",
+      `Client '${client?.name || unified.client_id || "Unknown"}' lacks an approved Pastel customer account code.`,
+      { client_id: unified.client_id, invoice_id: invId }
+    );
+  }
+  const sageDate = sageDateDDMMYYYY(unified.date_iso);
+  const period = periodOverride;
+  if (!sageDate || !period) {
+    throw fail(409, "PASTEL_DATE_INVALID", `Invoice ${unified.invoice_number} has an invalid date for Pastel batch export.`);
+  }
+  const built = prepareInvoice(unified, db, mapping, code, mode);
+  if (!invoiceCurrency(unified) && payload.rehearsal_currency !== mapping.home_currency) {
+    throw fail(409, "PASTEL_REHEARSAL_CURRENCY_REQUIRED", "Confirm the test currency for the selected legacy invoices without a recorded currency.");
+  }
+  const schedule = paymentSchedule(unified, mapping);
+  return { unified, customer_account_code: code, client_name: client?.name || "", sage_date: sageDate, schedule, period, built };
+}
+
+const CHECK_FIELDS = {
+  PASTEL_CUSTOMER_CODE_MISSING: ["client.pastel_account_code", "Enter the approved customer code for this company."],
+  PASTEL_CUSTOMER_CODE_INVALID: ["client.pastel_account_code", "Check the customer code against this company."],
+  PASTEL_CURRENCY_MISMATCH: ["invoice.currency", "Check the invoice currency and company. No conversion is performed."],
+  PASTEL_INVOICE_CURRENCY_MISSING: ["invoice.currency", "Verify the original invoice currency."],
+  PASTEL_REHEARSAL_CURRENCY_REQUIRED: ["invoice.currency", "Confirm the currency for the rehearsal only."],
+  PASTEL_HOME_CURRENCY_MISSING: ["pastel_mapping.home_currency", "Ask Admin to confirm the company currency."],
+  PASTEL_DATE_INVALID: ["invoice.generated_at", "Check the issue date on the original invoice."],
+  PASTEL_PAYMENT_TERMS_REQUIRED: ["client.payment_terms", "Ask Admin to set terms for this customer and target."],
+  PASTEL_DUE_DATE_INVALID: ["invoice.due_date", "Correct the due date on the source invoice."],
+  PASTEL_PERIOD_REQUIRED: ["batch.period", "Select the matching Sage period."],
+  PASTEL_PERIOD_INVALID: ["batch.period", "Enter a whole number from 1 to 13."],
+  PASTEL_REHEARSAL_RECONCILIATION_REQUIRED: ["batch.mode", "Complete a verified test company rehearsal first."],
+  PASTEL_TAX_MAPPING_MISSING: ["line.tax_status", "Ask Admin to confirm the Sage tax code and rate."],
+  PASTEL_GL_CODE_MISSING: ["line.gl_account_code", "Ask Admin to confirm the sales account."],
+  PASTEL_LINE_MAPPING_INVALID: ["line.gl_account_code", "Check the item, store and account."],
+  PASTEL_LINE_PRICE_MISMATCH: ["line.unit_price", "Check the price, line amount and quantity."],
+  PASTEL_EMPTY_INVOICE: ["invoice.lines", "Verify the invoice lines."],
+  PASTEL_DUPLICATE_INVOICE_BLOCKED: ["invoice_id", "Review the existing batch before retrying."],
+  INVOICE_NOT_ELIGIBLE_OR_NOT_FOUND: ["invoice_id", "Refresh the list and select an issued invoice."]
+};
+
+// Use the same checks as batch creation, before assigning numbers or writing records.
+export function previewPastelImportBatch(db, payload) {
+  const mode = parseBatchMode(payload?.mode);
+  const ids = payload?.invoice_ids;
+  if (!Array.isArray(ids) || !ids.length) {
+    throw fail(400, "PASTEL_INVOICE_IDS_REQUIRED", "Select issued invoices to check.");
+  }
+  const mapping = getPastelMappingConfig(db, mode);
+  const byId = new Map(collectUnifiedIssuedInvoices(db).map(item => [item.invoice_id, item]));
+  const seen = new Set();
+  const rows = ids.map((id, index) => {
+    const key = typeof id === "string" ? id.trim() : "";
+    const ref = { row_number: index + 1, invoice_reference: byId.get(key)?.invoice_number || key };
+    try {
+      if (!key) throw fail(400, "INVOICE_NOT_ELIGIBLE_OR_NOT_FOUND", "Missing invoice reference.");
+      if (seen.has(key)) return { ...ref, valid: false, code: "PASTEL_DUPLICATE_INVOICE_BLOCKED",
+        field: "invoice_id", issue: "Invoice appears more than once.", next_action: "Remove the repeated row." };
+      seen.add(key);
+      const period = validateBatchTarget(db, mode, payload);
+      const { schedule, built } = resolveBatchInvoice(db, byId, key, mapping, mode, period, payload);
+      return { ...ref, valid: true, field: null, issue: null, code: null, next_action: null,
+        due_date: schedule.sage_due_date, inclusive_cents: built.inclusive_cents };
+    } catch (error) {
+      if (!error.status || !error.code) throw error;
+      const [field, next_action] = CHECK_FIELDS[error.code] || ["invoice.lines", "Check the source, then run the check again."];
+      return { ...ref, valid: false, field, issue: error.message, code: error.code, next_action };
+    }
+  });
+  const valid_count = rows.filter(row => row.valid).length;
+  return { mode, currency: mapping.home_currency, valid_count, rejected_count: rows.length - valid_count, rows };
+}
+
 export function listPastelBatchesOverview(db, requestedMode) {
   const mode = parseBatchMode(requestedMode);
   const mapping = getPastelMappingConfig(db, mode);
@@ -476,6 +641,14 @@ export function listPastelBatchesOverview(db, requestedMode) {
       });
     }
 
+    let schedule = {};
+    if (sageDate) {
+      try {
+        schedule = paymentSchedule(inv, mapping);
+      } catch (err) {
+        blockers.push({ code: err.code || "PASTEL_DUE_DATE_INVALID", message: err.message });
+      }
+    }
     let [exclusiveCents, taxCents, inclusiveCents] = sourceTotals(inv);
     try {
       const built = prepareInvoice(inv, db, mapping, code, mode);
@@ -497,6 +670,7 @@ export function listPastelBatchesOverview(db, requestedMode) {
       customer_account_code: code || null,
       po_reference: inv.po_reference,
       sage_date: sageDate || null,
+      ...schedule,
       exclusive_cents: exclusiveCents,
       tax_cents: taxCents,
       inclusive_cents: inclusiveCents,
@@ -523,6 +697,7 @@ export function listPastelBatchesOverview(db, requestedMode) {
     mode,
     rehearsal_reconciled: hasVerifiedRehearsal(db),
     live_posting_eligible: false,
+    reconciliation_report: buildPastelReconciliationReport(db, mode),
     mapping,
     eligible_invoices: readiness,
     batches
@@ -532,79 +707,41 @@ export function listPastelBatchesOverview(db, requestedMode) {
 export function createPastelExportBatch(db, store, actor, payload) {
   const mode = parseBatchMode(payload?.mode);
 
-  if (mode === "production_staged" && !hasVerifiedRehearsal(db)) {
-    throw fail(
-      409,
-      "PASTEL_REHEARSAL_RECONCILIATION_REQUIRED",
-      "Finance must export and reconcile at least one fictional batch in a Pastel test company (including Pastel document number tie-out) before staging live batches."
-    );
+  const periodOverride = validateBatchTarget(db, mode, payload);
+  const requestedIds = Array.isArray(payload?.invoice_ids)
+    ? payload.invoice_ids.map(id => typeof id === "string" ? id.trim() : "") : [];
+  if (requestedIds.some(id => !id)) throw fail(400, "INVOICE_NOT_ELIGIBLE_OR_NOT_FOUND", "Missing invoice reference.");
+  if (new Set(requestedIds).size !== requestedIds.length) {
+    throw fail(409, "PASTEL_DUPLICATE_INVOICE_BLOCKED", "Remove the repeated invoice and retry.");
   }
-
-  const idempotencyKey = payload?.idempotency_key ? cleanText(payload.idempotency_key) : null;
-  if (idempotencyKey) {
-    const existingBatch = (db.pastel_export_batches || []).find((b) => b.idempotency_key === idempotencyKey);
-    if (existingBatch) {
-      return { idempotent_replay: true, batch: JSON.parse(JSON.stringify(existingBatch)) };
-    }
-  }
-
-  const requestedIds = Array.isArray(payload?.invoice_ids) ? [...new Set(payload.invoice_ids.map((id) => cleanText(id)).filter(Boolean))] : [];
   if (requestedIds.length === 0) {
     throw fail(400, "PASTEL_INVOICE_IDS_REQUIRED", "Select at least one issued invoice to include in the Pastel batch.");
   }
 
-  const periodOverride = payload?.period == null ? null : Number(payload.period);
-  if (periodOverride === null) {
-    throw fail(400, "PASTEL_PERIOD_REQUIRED", "Select the Sage accounting period for this batch.");
-  }
-  if (!/^(?:[1-9]|1[0-3])$/.test(String(payload.period)) || !["number", "string"].includes(typeof payload.period)) {
-    throw fail(400, "PASTEL_PERIOD_INVALID", "Sage accounting period must be an integer between 1 and 13.");
+  // A retry can only recover the same export, including document order.
+  // Older batches without a request fingerprint cannot establish that match.
+  const idempotencyKey = cleanText(payload.idempotency_key) || null;
+  const requestHash = idempotencyKey ? hashCsv(JSON.stringify({
+    version: SAGE_PARTNER_FORMAT_VERSION, actor: actor.id, mode, period: periodOverride,
+    invoices: requestedIds, currency: payload.rehearsal_currency ?? null, notes: cleanText(payload.notes)
+  })) : null;
+  if (idempotencyKey) {
+    const prior = (db.pastel_export_batches || []).find(b => b.idempotency_key === idempotencyKey);
+    if (prior) {
+      if (prior.request_hash !== requestHash || prior.format_version !== SAGE_PARTNER_FORMAT_VERSION) {
+        throw fail(409, "PASTEL_IDEMPOTENCY_CONFLICT",
+          "This retry key belongs to a different export. Check the existing batch before requesting another file.");
+      }
+      return { idempotent_replay: true, batch: JSON.parse(JSON.stringify(prior)) };
+    }
   }
 
   const mapping = getPastelMappingConfig(db, mode);
   const allIssued = collectUnifiedIssuedInvoices(db);
   const byId = new Map(allIssued.map((item) => [item.invoice_id, item]));
 
-  const resolvedInvoices = [];
-  for (const invId of requestedIds) {
-    const unified = byId.get(invId);
-    if (!unified) {
-      throw fail(404, "INVOICE_NOT_ELIGIBLE_OR_NOT_FOUND", `Issued invoice '${invId}' not found or voided/draft.`);
-    }
-    const existingLock = activeBatchLockForInvoice(db, invId);
-    if (existingLock) {
-      throw fail(
-        409,
-        "PASTEL_DUPLICATE_INVOICE_BLOCKED",
-        `Invoice ${unified.invoice_number} is already locked in batch ${existingLock.batch.orac_reference} (status: ${existingLock.batch.status}). Duplicate export is blocked.`,
-        {
-          invoice_id: invId,
-          existing_batch_id: existingLock.batch.id,
-          existing_orac_reference: existingLock.batch.orac_reference,
-          existing_pastel_document_number: existingLock.batch.pastel_document_number || null
-        }
-      );
-    }
-    const { client, code } = resolveClientCustomerCode(db, unified.client_id, mapping, mode);
-    if (!code) {
-      throw fail(
-        409,
-        "PASTEL_CUSTOMER_CODE_MISSING",
-        `Client '${client?.name || unified.client_id || "Unknown"}' lacks an approved Pastel customer account code.`,
-        { client_id: unified.client_id, invoice_id: invId }
-      );
-    }
-    const sageDate = sageDateDDMMYYYY(unified.date_iso);
-    const period = periodOverride;
-    if (!sageDate || !period) {
-      throw fail(409, "PASTEL_DATE_INVALID", `Invoice ${unified.invoice_number} has an invalid date for Pastel batch export.`);
-    }
-    const built = prepareInvoice(unified, db, mapping, code, mode);
-    if (!invoiceCurrency(unified) && payload.rehearsal_currency !== mapping.home_currency) {
-      throw fail(409, "PASTEL_REHEARSAL_CURRENCY_REQUIRED", "Confirm the test currency for the selected legacy invoices without a recorded currency.");
-    }
-    resolvedInvoices.push({ unified, customer_account_code: code, client_name: client?.name || "", sage_date: sageDate, period, built });
-  }
+  const resolvedInvoices = requestedIds.map(invId =>
+    resolveBatchInvoice(db, byId, invId, mapping, mode, periodOverride, payload));
 
   const nextSeq = (db.pastel_export_batches || []).length + 1;
   const year = new Intl.DateTimeFormat("en", { timeZone: "Africa/Harare", year: "numeric" }).format(new Date());
@@ -638,7 +775,7 @@ export function createPastelExportBatch(db, store, actor, payload) {
       "", "", "", "", "",
       "",
       0,
-      item.sage_date, "", "", "",
+      item.schedule.sage_due_date, "", "", "",
       "1.000000",
       "", "", "", " "
     ]);
@@ -682,6 +819,7 @@ export function createPastelExportBatch(db, store, actor, payload) {
       client_name: item.client_name,
       customer_account_code: item.customer_account_code,
       sage_date: item.sage_date,
+      ...item.schedule,
       period: item.period,
       po_reference: item.unified.po_reference,
       tax_code: item.built.tax_code,
@@ -715,6 +853,7 @@ export function createPastelExportBatch(db, store, actor, payload) {
     reconciliation_notes: "",
     failure_reason: null,
     idempotency_key: idempotencyKey,
+    ...(requestHash ? { request_hash: requestHash } : {}),
     invoice_ids: resolvedInvoices.map((r) => r.unified.invoice_id),
     control_totals: {
       invoice_count: resolvedInvoices.length,
@@ -846,6 +985,22 @@ export function reconcilePastelExportBatch(db, store, actor, batchId, payload) {
   if (payload?.codes_verified !== true) {
     throw fail(400, "PASTEL_CODES_UNVERIFIED", "Confirm the customer, period, currency and line codes against Sage.");
   }
+  const confirmedLines = batchLines.map(line => {
+    if (batchLines.length === 1) return confirmedInclCents;
+    const raw = payload.line_inclusive_totals?.[line.invoice_id];
+    if (!["number", "string"].includes(typeof raw) || !/^\d+(?:\.\d{1,2})?$/.test(String(raw).trim())) {
+      throw fail(400, "PASTEL_LINE_TOTAL_REQUIRED", "Enter the Sage inclusive amount for " + line.invoice_number + ".");
+    }
+    const cents = toCents(raw);
+    if (!Number.isSafeInteger(cents) || cents !== line.inclusive_cents) {
+      throw fail(409, "PASTEL_LINE_TOTAL_MISMATCH", "Check the Sage inclusive amount for " + line.invoice_number + ".");
+    }
+    return cents;
+  });
+  if (confirmedLines.some((cents, index) => cents !== batchLines[index].inclusive_cents) ||
+      confirmedLines.reduce((sum, cents) => sum + cents, 0) !== confirmedInclCents) {
+    throw fail(409, "PASTEL_BATCH_INCOMPLETE", "Invoice amounts do not match the exported batch.");
+  }
   batch.status = "reconciled";
   batch.pastel_document_number = pastelDocNum;
   batch.reconciled_by = actor.id;
@@ -863,6 +1018,7 @@ export function reconcilePastelExportBatch(db, store, actor, batchId, payload) {
   for (const [index, line] of batchLines.entries()) {
     line.status = "reconciled";
     line.pastel_document_number = documents[index];
+    line.confirmed_inclusive_cents = confirmedLines[index];
   }
 
   store.audit(db, actor, "pastel_export_batch", batch.id, "PASTEL_BATCH_RECONCILED", before, {
@@ -876,4 +1032,57 @@ export function reconcilePastelExportBatch(db, store, actor, batchId, payload) {
   });
 
   return JSON.parse(JSON.stringify(batch));
+}
+
+// D15. Pastel export batch and reconciliation report.
+// Read-only: assembles existing pastel_export_batches/pastel_export_lines fields into the
+// row shape Finance needs — ORAC invoice number, Pastel document number, batch reference,
+// currency, subtotal/tax/total, variance and reconciliation status — without computing or
+// changing posting status. Flags unmatched (still awaiting reconciliation or failed) and
+// any ORAC invoice appearing in more than one non-cancelled batch line as a duplicate.
+export function buildPastelReconciliationReport(db, requestedMode) {
+  const mode = requestedMode == null ? null : parseBatchMode(requestedMode);
+  const batchesById = new Map((db.pastel_export_batches || []).map((b) => [b.id, b]));
+  const lines = (db.pastel_export_lines || []).filter(line => !mode || batchesById.get(line.batch_id)?.mode === mode);
+
+  const seenInvoiceIds = new Map();
+  for (const line of lines) {
+    const batch = batchesById.get(line.batch_id);
+    if (!batch || batch.status === "failed") continue;
+    seenInvoiceIds.set(line.invoice_id, (seenInvoiceIds.get(line.invoice_id) || 0) + 1);
+  }
+
+  const rows = lines.map((line) => {
+    const batch = batchesById.get(line.batch_id);
+    const reconciled = batch?.status === "reconciled" && Boolean(line.pastel_document_number);
+    const confirmed = reconciled && Number.isSafeInteger(line.confirmed_inclusive_cents);
+    const difference = confirmed && Number.isSafeInteger(line.inclusive_cents)
+      ? line.confirmed_inclusive_cents - line.inclusive_cents : null;
+    return {
+      orac_invoice_number: line.invoice_number,
+      pastel_document_number: line.pastel_document_number || null,
+      orac_reference: line.orac_reference,
+      batch_id: line.batch_id,
+      currency: line.source_currency || line.rehearsal_currency || batch?.currency || null,
+      subtotal: fromCents(line.exclusive_cents),
+      tax: fromCents(line.tax_cents),
+      total: fromCents(line.inclusive_cents),
+      confirmed_total: confirmed ? fromCents(line.confirmed_inclusive_cents) : null,
+      variance: difference === null ? null : fromCents(difference),
+      sage_due_date: line.sage_due_date || null,
+      rehearsal_currency: Boolean(line.rehearsal_currency),
+      reconciliation_status: batch ? batch.status : "unknown_batch",
+      is_unmatched: !reconciled || difference !== 0,
+      is_duplicate_reference: Boolean(batch && batch.status !== "failed") && (seenInvoiceIds.get(line.invoice_id) || 0) > 1,
+      posted_to_ledger: Boolean(batch?.accounting_posted)
+    };
+  });
+
+  return {
+    row_count: rows.length,
+    reconciled_count: rows.filter((r) => !r.is_unmatched).length,
+    unmatched_count: rows.filter((r) => r.is_unmatched).length,
+    duplicate_count: rows.filter((r) => r.is_duplicate_reference).length,
+    rows
+  };
 }

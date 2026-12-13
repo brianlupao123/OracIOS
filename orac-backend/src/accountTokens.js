@@ -1,4 +1,6 @@
 import crypto from "node:crypto";
+import { buildStaffIdCardModel } from "./staffIdCard.js";
+import { isStaffIdEligible } from "./workerRef.js";
 
 // Password-setup / reset tokens.
 //
@@ -47,7 +49,8 @@ export function clearResetToken(user) {
 // private even if a new field is added to the stored user record later.
 const PUBLIC_USER_FIELDS = [
   "id", "name", "email", "role", "is_active", "client_id", "trade",
-  "worker_type", "office",
+  "worker_type", "office", "worker_ref",
+  "staff_id_card_issued_at", "staff_id_card_reissue_count", "staff_id_card_last_issued_at",
   "registered_via_request_id", "created_at", "password_changed_at",
   "can_confirm_timesheets"
 ];
@@ -61,6 +64,8 @@ export function toPublicUser(user) {
 export function toAdminManagedUser(user) {
   const result = toPublicUser(user);
   if (user.role === "Technician") result.employee_code = user.employee_code ?? null;
+  result.staff_id_eligible = isStaffIdEligible(user);
+  result.staff_id_card_issued = Boolean(buildStaffIdCardModel(user));
   return result;
 }
 

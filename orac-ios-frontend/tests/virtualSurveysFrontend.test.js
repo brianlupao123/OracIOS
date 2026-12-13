@@ -29,7 +29,7 @@ test("virtual surveys route is accessible to commercial, operational, and client
 
 test("virtual surveys navigation item is visible only to authorized roles in flat and grouped nav", () => {
   for (const role of Object.values(ROLES)) {
-    const isAllowed = [ROLES.ADMIN, ROLES.MANAGEMENT, ROLES.OPERATIONS, ROLES.SUPERVISOR, ROLES.SALES, ROLES.CLIENT_VIEWER].includes(role);
+    const isAllowed = [ROLES.ADMIN, ROLES.MANAGEMENT, ROLES.SUPERVISOR].includes(role);
     const inFlat = visibleNavigation(role).some((i) => i.path === "/surveys");
     assert.equal(inFlat, isAllowed, `${role} flat navigation for /surveys mismatch`);
 
@@ -45,7 +45,8 @@ test("sidebar groups include virtual surveys under commercial category for autho
   assert.ok(adminItems.some((i) => i.path === "/surveys"), "Admin sidebar should include /surveys");
 
   const salesItems = sidebarGroups(ROLES.SALES).flatMap((g) => g.items);
-  assert.ok(salesItems.some((i) => i.path === "/surveys"), "Sales sidebar should include /surveys");
+  assert.ok(!salesItems.some((i) => i.path === "/surveys"), "Sales opens the schedule through service requests");
+  assert.ok(salesItems.some((i) => i.path === "/service-requests"));
 
   const techItems = sidebarGroups(ROLES.TECHNICIAN).flatMap((g) => g.items);
   assert.ok(!techItems.some((i) => i.path === "/surveys"), "Technician sidebar should NOT include /surveys");
@@ -56,11 +57,11 @@ test("api client exports all required virtual surveys methods", () => {
   assert.equal(typeof surveys.listSurveys, "function");
   assert.equal(typeof surveys.getMeetingAccess, "function");
   assert.equal(typeof surveys.completeSurvey, "function");
-  assert.equal(typeof surveys.extractAiScope, "function");
+  assert.equal(typeof surveys.extractAiScope, "undefined");
   assert.equal(typeof surveys.getSummary, "function");
 });
 
-test("VirtualSurveysPage source code adheres to ORAC tripwires, USD billing, and UX rules", () => {
+test("VirtualSurveysPage keeps video and notes while directing staff to standard Quotations", () => {
   const src = readFileSync(new URL("../src/pages/VirtualSurveysPage.jsx", import.meta.url), "utf8");
 
   // Zero banned direct sale terms
@@ -71,12 +72,10 @@ test("VirtualSurveysPage source code adheres to ORAC tripwires, USD billing, and
   assert.doesNotMatch(src, /\buppercase\b/, "VirtualSurveysPage must not contain uppercase class");
   assert.doesNotMatch(src, /\btracking-(?:tight|wide|wider|widest)\b/, "VirtualSurveysPage must not contain tracking-* class");
 
-  // WebRTC and Dash AI present
-  assert.match(src, /Daily\.co WebRTC/);
-  assert.match(src, /Dash AI/);
-
-  // Currency adheres strictly to USD (Sensitive Control S-08)
-  assert.match(src, /USD \$/);
+  assert.equal(src.includes("Join survey"), true);
+  assert.equal(src.includes("Save notes"), true);
+  assert.equal(src.includes('to="/quotations"'), true);
+  assert.doesNotMatch(src, /Dash AI|auto_create_quote|extractAiScope/);
 
   // Tabpanels accessible
   assert.match(src, /role="tabpanel"/);

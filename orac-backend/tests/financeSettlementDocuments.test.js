@@ -3,6 +3,7 @@ import test from "node:test";
 import express from "express";
 import documentsRouter from "../src/modules/documents/routes.js";
 import * as docs from "../src/controllers/financeSettlementDocumentsController.js";
+import { recordInvoicePayment, voidInvoicePayment } from "../src/controllers/invoiceSettlementController.js";
 
 function makeRes() {
   return {
@@ -369,12 +370,103 @@ test("D12 Payment Receipt renders settlement balances, watermarks reversals, and
   assert.equal(reversedClientPdf.statusCode, 200);
   const clientPdfStr = reversedClientPdf.body.toString("latin1");
   assert.match(clientPdfStr, /REVERSED PAYMENT RECEIPT/);
+  assert.match(clientPdfStr, /Customer Receipt/);
+  assert.equal(clientPdfStr.includes("Remittance"), false);
   assert.equal(clientPdfStr.includes("INTERNAL REVERSAL MEMO SECRET"), false);
   assert.equal(clientPdfStr.includes("Duplicate entry reversed"), false);
 
   const reversedFinancePdf = invokeHandler(docs.getPaymentReceiptPdf, db, "u_fin1", "pay_rev");
   assert.equal(reversedFinancePdf.statusCode, 200);
   assert.match(reversedFinancePdf.body.toString("latin1"), /INTERNAL REVERSAL MEMO SECRET/);
+});
+
+test("D12 current advice follows one stored payment through partial settlement, payoff, reversal and reference reuse", () => {
+  const db = makeFixture();
+  let sequence = 0;
+  const store = { id: () => `receipt-${++sequence}`, audit() {} };
+  const actor = { db, store, user: { id: "u_fin1" } };
+  const record = (amount, key) => {
+    const res = makeRes();
+    recordInvoicePayment({
+      ...actor, params: { id: "inv1" }, idempotencyKey: key,
+      body: { amount, payment_method: "cash", reference: "BANK-42", received_on: "2026-12-07" }
+    }, res);
+    assert.equal(res.statusCode, 201);
+    return res.body.data.id;
+  };
+  const read = (id) => invokeHandler(docs.getPaymentReceiptDocument, db, "u_client1", id).body.data;
+  const firstId = record(123.45, "first");
+  const snapshot = structuredClone(db);
+  assert.deepEqual(read(firstId).allocation, {
+    invoice_id: "inv1", invoice_number: "INV-2026-001", currency: "USD",
+    applied_amount: 123.45, unallocated_amount: 0, other_active_receipts: 400,
+    balance_excluding_receipt: 500, remaining_balance: 376.55
+  });
+  const pdf = invokeHandler(docs.getPaymentReceiptPdf, db, "u_client1", firstId).body.toString("latin1");
+  for (const text of ["Customer Receipt", "Payment Allocation Advice", "BANK-42", firstId,
+    "INV-2026-001", "USD 123.45", "USD 400.00", "USD 500.00", "USD 376.55", "Unallocated", "USD 0.00"]) {
+    assert.ok(pdf.includes(text), text);
+  }
+  assert.doesNotMatch(pdf, /bank trace memo|u_fin1|idempotency|request_hash|CASH-REV|CARD-C2/);
+  assert.deepEqual(db, snapshot);
+
+  const reversal = makeRes();
+  voidInvoicePayment({ ...actor, params: { id: "inv1", paymentId: firstId }, body: { reason: "internal only" } }, reversal);
+  assert.equal(reversal.statusCode, 200);
+  assert.equal(read(firstId).allocation.remaining_balance, 500);
+  assert.equal(read(firstId).allocation.applied_amount, 0);
+  assert.equal(read(firstId).allocation.unallocated_amount, null);
+  const replacementId = record(500, "replacement");
+  assert.notEqual(replacementId, firstId);
+  assert.equal(read(firstId).status, "REVERSED");
+  assert.equal(read(firstId).allocation.other_active_receipts, 900);
+  assert.equal(read(firstId).allocation.remaining_balance, 0);
+  assert.equal(read(replacementId).allocation.applied_amount, 500);
+  assert.equal(read(replacementId).allocation.remaining_balance, 0);
+  const reversedPdf = invokeHandler(docs.getPaymentReceiptPdf, db, "u_client1", firstId).body.toString("latin1");
+  assert.match(reversedPdf, /REVERSED PAYMENT RECEIPT/);
+  assert.match(reversedPdf, /USD 0\.00/);
+  assert.ok(reversedPdf.includes(firstId));
+  assert.ok(!reversedPdf.includes(replacementId));
+  assert.doesNotMatch(reversedPdf, /internal only/);
+});
+
+test("D12 does not invent a currency, silently mix currencies or display impossible allocations", () => {
+  for (const change of [
+    (db) => { db.invoice_payments[0].currency = "ZWG"; },
+    (db) => { db.invoice_payments[0].currency = null; },
+    (db) => { db.invoices[0].currency = null; db.quotes[0].currency = null; },
+    (db) => { db.invoice_credit_notes[0].currency = "ZWG"; },
+    (db) => { db.invoice_payments[0].amount = 900.01; },
+    (db) => { db.invoice_payments[0].amount = 0.001; },
+    (db) => { db.invoice_payments[0].invoice_id = "missing"; }
+  ]) {
+    const db = makeFixture();
+    change(db);
+    const data = invokeHandler(docs.getPaymentReceiptDocument, db, "u_fin1", "pay1").body.data;
+    assert.equal(data.allocation, null);
+    assert.equal(data.settlement, null);
+    const pdf = invokeHandler(docs.getPaymentReceiptPdf, db, "u_fin1", "pay1").body.toString("latin1");
+    assert.ok(data.allocation_unavailable);
+    assert.doesNotMatch(pdf, /Remaining Invoice Balance|This Payment Allocation/);
+  }
+});
+
+test("D12 uses stable fallback IDs, rejects ambiguous receipts and refuses conflicting client links", () => {
+  const db = makeFixture();
+  db.invoice_payments[0].reference = "  ";
+  db.invoices[0].invoice_number = null;
+  const read = () => invokeHandler(docs.getPaymentReceiptDocument, db, "u_client1", "pay1");
+  assert.equal(read().body.data.receipt_number, "pay1");
+  assert.equal(read().body.data.allocation.invoice_number, "inv1");
+  db.invoice_payments.push({ ...db.invoice_payments[2], id: "pay1" });
+  assert.equal(read().statusCode, 403);
+  db.invoice_payments.pop();
+  db.invoices[0].client_id = "c2";
+  for (const user of ["u_client1", "u_client2"]) {
+    assert.equal(invokeHandler(docs.getPaymentReceiptDocument, db, user, "pay1").statusCode, 403);
+    assert.equal(invokeHandler(docs.getPaymentReceiptPdf, db, user, "pay1").statusCode, 403);
+  }
 });
 
 test("D13 Credit Note enforces issued gate (409 draft for Client Viewer), strips internal preparer IDs, and sanitizes XSS", () => {

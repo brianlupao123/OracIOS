@@ -1,3 +1,8 @@
+import { Link } from "react-router-dom";
+import Input from "./ui/Input.jsx";
+import { surveysEnabled } from "../surveyFlags.js";
+import { Appointment } from "./SurveyAppointment.jsx";
+import { request } from "../api/client.js";
 import React, { useCallback, useEffect, useState } from "react";
 import { serviceRequests } from "../api/client.js";
 import DataTable from "./DataTable.jsx";
@@ -14,6 +19,9 @@ import {
 // Client Viewer request form + the caller's own requests. The server derives the
 // client and creator from the session and returns only this client's requests.
 export default function ServiceRequestPanel() {
+  const [technical, setTechnical] = useState(false);
+  const [time, setTime] = useState("");
+  const retry = React.useRef(null);
   const [items, setItems] = useState([]);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState("");
@@ -63,9 +71,21 @@ export default function ServiceRequestPanel() {
     setFormError("");
     setSubmitting(true);
     try {
-      await serviceRequests.create(buildServiceRequestPayload(form));
+      if (technical) {
+        if (!form.mine_site_id || !form.equipment_tag_id || !time) throw new Error("Choose the site, equipment and preferred time.");
+        const { requested_date, ...details } = buildServiceRequestPayload(form);
+        const body = { ...details, scheduled_at: time };
+        const signature = JSON.stringify(body);
+        if (retry.current?.signature !== signature) retry.current = { signature, id: crypto.randomUUID() };
+        await request("/surveys/requests", { method: "POST", body: JSON.stringify({ ...body, request_id: retry.current.id }) });
+        retry.current = null;
+        setTime("");
+        setTechnical(false);
+      } else {
+        await serviceRequests.create(buildServiceRequestPayload(form));
+      }
       setForm({ ...EMPTY_SERVICE_REQUEST_FORM });
-      setNotice("Your service request was submitted. Our team will review it and update the status here.");
+      setNotice(technical ? "Your survey request is awaiting confirmation. Check the appointment here." : "Your service request was submitted. Our team will review it and update the status here.");
       await load();
     } catch (err) {
       setFormError(err.message);
@@ -83,6 +103,10 @@ export default function ServiceRequestPanel() {
         <h2 id="service-requests-heading" className="mb-4 text-sm font-semibold text-orac-slate">Request a service</h2>
         <div className="space-y-4">
           <div>
+            {surveysEnabled() && <label className="mb-4 block text-ux-body">
+              <input type="checkbox" checked={technical} disabled={submitting}
+                onChange={event => { setTechnical(event.target.checked); setForm({ ...form, requested_date: "" }); }} /> Technical survey
+            </label>}
             <label htmlFor="sr-title" className={labelClass}>Title</label>
             <input id="sr-title" type="text" value={form.title} onChange={update("title")} maxLength={SERVICE_REQUEST_LIMITS.title} placeholder="e.g. Conveyor idler inspection" className={fieldClass} required />
           </div>
@@ -101,7 +125,7 @@ export default function ServiceRequestPanel() {
             <p className="text-ux-secondary text-orac-text-muted">No sites are linked to your account. If relevant, describe the site and equipment above.</p>
           ) : (
             <>
-              <Field id="sr-site" label="Site (optional)">
+              <Field id="sr-site" label={technical ? "Site (required)" : "Site (optional)"}>
                 <Select id="sr-site" value={form.mine_site_id} disabled={submitting} onChange={(event) => {
                   const siteId = event.target.value;
                   setForm((current) => selectServiceRequestSite(current, siteId));
@@ -111,7 +135,7 @@ export default function ServiceRequestPanel() {
                 </Select>
               </Field>
               {selectedSite && (
-                <Field id="sr-equipment" label="Equipment (optional)">
+                <Field id="sr-equipment" label={technical ? "Equipment (required)" : "Equipment (optional)"}>
                   <Select id="sr-equipment" value={form.equipment_tag_id} onChange={update("equipment_tag_id")} disabled={submitting || equipment.length === 0}>
                     <option value="">{equipment.length ? "No equipment selected" : "No equipment linked to this site"}</option>
                     {equipment.map((tag) => <option key={tag.id} value={tag.id}>{tag.tag_code}</option>)}
@@ -127,11 +151,16 @@ export default function ServiceRequestPanel() {
             </select>
           </div>
           <div>
+            {technical ? <>
+              <label htmlFor="sr-time" className={labelClass}>Preferred time in Zimbabwe</label>
+              <Input id="sr-time" type="datetime-local" value={time} required onChange={event => setTime(event.target.value)} className={fieldClass} />
+            </> : <>
             <label htmlFor="sr-date" className={labelClass}>Requested date (optional)</label>
-            <input id="sr-date" type="date" value={form.requested_date} onChange={update("requested_date")} className={fieldClass} />
+            <Input id="sr-date" type="date" value={form.requested_date} onChange={update("requested_date")} className={fieldClass} />
+            </>}
           </div>
           {formError && <ErrorBanner message={formError} />}
-          {notice && <p role="status" className="rounded-lg border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-800">{notice}</p>}
+          {notice && <p role="status" className="rounded-lg border border-emerald-200 bg-emerald-50 px-4 py-3 text-ux-body text-emerald-800">{notice}</p>}
           <button type="submit" disabled={submitting} className="w-full rounded-lg bg-orac-blue py-2 text-sm font-semibold text-white shadow-sm transition-colors hover:brightness-105 disabled:opacity-50">
             {submitting ? "Submitting..." : "Submit request"}
           </button>
@@ -139,6 +168,7 @@ export default function ServiceRequestPanel() {
       </form>
 
       <div className="lg:col-span-2">
+        {surveysEnabled() && <Link to="/surveys" className="inline-block mb-2 font-semibold text-orac-blue underline">Survey schedule</Link>}
         {loading ? (
           <div className="py-12 text-center text-orac-text-muted">Loading your service requests...</div>
         ) : loadError ? (
@@ -160,6 +190,7 @@ export default function ServiceRequestPanel() {
               <tr key={item.id} className="transition-colors hover:bg-gray-50">
                 <td className="px-4 py-2.5 font-medium text-orac-slate">
                   {item.title}
+                  {surveysEnabled() && item.survey && <Appointment item={item} />}
                   {item.mine_site_name && <span className="block text-ux-secondary font-normal text-orac-text-muted">Site: {item.mine_site_name}</span>}
                   {item.equipment_tag_code && <span className="block text-ux-secondary font-normal text-orac-text-muted">Equipment: {item.equipment_tag_code}</span>}
                 </td>

@@ -214,6 +214,18 @@ test("parseDelimitedText: detects standard header row", () => {
   assert.equal(rows[0].workerName, "Tapiwa Marufu");
 });
 
+test("parseDelimitedText: the Job Card template header and the legacy Dispatch Card header both resolve the job reference", () => {
+  for (const column of ["Job Card", "Dispatch Card"]) {
+    const text = [
+      `Date,Technician Name,National ID,Trade,${column},Normal Hours,1.5x OT,2.0x OT,Work Description`,
+      "2026-11-05,Tapiwa Marufu,63-123456-A-42,Boilermaker,DC-001,8,2,0,Conveyor"
+    ].join("\n");
+    const rows = parseDelimitedText(text);
+    assert.equal(rows.length, 1, `${column}: header row must be stripped`);
+    assert.equal(rows[0].jobRef, "DC-001", `${column}: job reference must be read from its column`);
+  }
+});
+
 test("parseDelimitedText: does NOT treat 'motor alignment' row as a header (word boundary)", () => {
   // "motor" contains "ot" substring - old code dropped it as a header
   const text = [

@@ -287,7 +287,7 @@ function DashboardContent({ user }) {
           <div className="flex items-center justify-between">
             <div>
               <SectionTitle>Verified Quotations Ready for Field Dispatch</SectionTitle>
-              <p className="mt-1 text-ux-caption text-orac-text-muted">PO verification complete. Authorized for Operations dispatch to create a Dispatch Card.</p>
+              <p className="mt-1 text-ux-caption text-orac-text-muted">PO verification complete. Authorized for Operations dispatch to create a Job Card.</p>
             </div>
             <span className="rounded-full bg-orac-info-bg px-2.5 py-1 text-ux-caption font-semibold text-orac-info-text border border-orac-info-border">
               {quoteRead.phase === "ready" ? `${counts.readyToDispatch} ready` : ""}

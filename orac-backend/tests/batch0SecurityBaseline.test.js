@@ -206,6 +206,9 @@ test("Controllers fail closed with HTTP 401 when user is not found in db.users",
 
 test("artisanDocumentController uses req.store and req.db directly", () => {
   const mockDb = {
+    // Docsys patch 0003: the controller now resolves the actor from req.db.users and checks
+    // registerArtisanDocument, so the fixture names the signed-in Admin it already used.
+    users: [{ id: "u-admin", role: "Admin", is_active: true }],
     artisan_documents: []
   };
   const mockStore = {

@@ -21,6 +21,7 @@ import { PageLoadingSkeleton } from "./components/PageStates.jsx";
 
 const AttendancePage = lazy(() => import("./pages/AttendancePage.jsx"));
 const InternalRequestsPage = lazy(() => import("./pages/InternalRequestsPage.jsx"));
+const InternalMeetingsPage = lazy(() => import("./pages/InternalMeetingsPage.jsx"));
 const DashboardPage = lazy(() => import("./pages/DashboardPage.jsx"));
 const WorksheetsPage = lazy(() => import("./pages/WorksheetsPage.jsx"));
 const InventoryPage = lazy(() => import("./pages/InventoryPage.jsx"));
@@ -54,6 +55,7 @@ const LegacyHistoryPage = lazy(() => import("./pages/LegacyHistoryPage.jsx"));
 const DispatchJobCardPage = lazy(() => import("./pages/DispatchJobCardPage.jsx"));
 const DispatchIndexPage = lazy(() => import("./pages/DispatchIndexPage.jsx"));
 const InvoiceReadinessPage = lazy(() => import("./pages/InvoiceReadinessPage.jsx"));
+const StaffIdCardPrintPage = lazy(() => import("./pages/StaffIdCardPrintPage.jsx"));
 
 function GuardedRoute({ user, path, children }) {
   if (!canAccessRoute(user.role, path)) return <AccessDeniedPage />;
@@ -117,6 +119,9 @@ export default function App() {
       <Route path="/daily-timesheets/:id/print" element={<GuardedRoute user={user} path="/daily-timesheets"><DailyTimesheetPrintPage /></GuardedRoute>} />
       <Route path="/contractor-logs/:id/print" element={<GuardedRoute user={user} path="/contractor-logs"><ContractorLogPrintPage /></GuardedRoute>} />
       <Route path="/monthly-worksheets/:id/print" element={<GuardedRoute user={user} path="/monthly-worksheets"><WorksheetRegisterPrintPage /></GuardedRoute>} />
+      {/* Staff ID Card view is a per-record permission (self, or manageUsers), not a per-role page
+          — the server is the real gate, so every authenticated role may load this route. */}
+      <Route path="/staff-id-card/:id" element={<Suspense fallback={<PageLoadingSkeleton label="Loading page" />}><StaffIdCardPrintPage /></Suspense>} />
       <Route path="/*" element={
         <PortalLayout user={user} onLogout={() => { auth.logout(); setUser(null); }}>
           <Routes>
@@ -130,6 +135,7 @@ export default function App() {
         <Route path="/quotations" element={<GuardedRoute user={user} path="/quotations"><QuotationsPage user={user} /></GuardedRoute>} />
         <Route path="/finance" element={<GuardedRoute user={user} path="/finance"><FinanceCommercialPage user={user} /></GuardedRoute>} />
         <Route path="/internal-requests" element={<GuardedRoute user={user} path="/internal-requests"><InternalRequestsPage user={user} /></GuardedRoute>} />
+        <Route path="/internal-meetings" element={<GuardedRoute user={user} path="/internal-meetings"><InternalMeetingsPage key={user.id} user={user} /></GuardedRoute>} />
         <Route path="/worksheets" element={<GuardedRoute user={user} path="/worksheets"><WorksheetsPage user={user} /></GuardedRoute>} />
         <Route path="/timesheets" element={<Navigate to="/worksheets" replace />} />
         <Route path="/monthly-worksheets" element={<GuardedRoute user={user} path="/monthly-worksheets"><WorksheetRegisterPage user={user} /></GuardedRoute>} />

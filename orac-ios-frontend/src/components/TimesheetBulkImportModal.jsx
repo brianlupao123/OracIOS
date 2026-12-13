@@ -89,7 +89,7 @@ export default function TimesheetBulkImportModal({ isOpen, onClose, user, dispat
   function downloadSampleTemplate() {
     const defaultJob = dispatches?.[0]?.dispatch_number || "DC-2026-001";
     const sampleCsv = [
-      "Date,Technician Name,National ID,Trade,Dispatch Card,Normal Hours,1.5x OT,2.0x OT,Work Description",
+      "Date,Technician Name,National ID,Trade,Job Card,Normal Hours,1.5x OT,2.0x OT,Work Description",
       `2026-11-05,Tapiwa Marufu,63-294819-B-42,Boilermaker,${defaultJob},8.0,2.0,0.0,"Conveyor structure realignment and chute liner replacement"`,
       `2026-11-05,Farai Ndlovu,63-102938-K-19,Fitter,${defaultJob},8.0,1.5,0.0,"Slurry pump impeller overhaul and seal replacement"`,
       `2026-11-05,Nyasha Moyo,63-582910-R-88,Electrician,${defaultJob},8.0,0.0,2.0,"MCC substation transformer routine insulation testing"`,
@@ -285,7 +285,7 @@ export default function TimesheetBulkImportModal({ isOpen, onClose, user, dispat
         <div className="grid grid-cols-1 md:grid-cols-2 gap-4 bg-gray-50 dark:bg-gray-800/40 p-4 rounded-xl border border-gray-200 dark:border-gray-700">
           <div>
             <label className="block text-xs font-semibold text-gray-700 dark:text-gray-300 mb-1">
-              Fallback Dispatch Card (when omitted in CSV)
+              Fallback Job Card (when omitted in CSV)
             </label>
             <SearchableSelect
               options={(dispatches || []).map((d) => ({
@@ -295,7 +295,7 @@ export default function TimesheetBulkImportModal({ isOpen, onClose, user, dispat
               }))}
               value={defaultDispatchId}
               onChange={setDefaultDispatchId}
-              placeholder={dispatches?.length === 1 ? "Auto-selected single dispatch" : "Select fallback dispatch card..."}
+              placeholder={dispatches?.length === 1 ? "Auto-selected single dispatch" : "Select fallback job card..."}
             />
           </div>
 

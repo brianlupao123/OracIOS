@@ -366,9 +366,9 @@ export function validateImportBatch(parsedRows, technicians, dispatches, default
     }
 
     if (item.jobRef && !item.dispatchFound) {
-      errors.push(`Dispatch card "${item.jobRef}" not found`);
+      errors.push(`Job card "${item.jobRef}" not found`);
     } else if (!item.resolvedDispatchId) {
-      errors.push("No default dispatch card selected");
+      errors.push("No default job card selected");
     }
 
     if (item.totalHours <= 0) {

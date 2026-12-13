@@ -1,3 +1,5 @@
+import { surveysEnabled } from "../surveyFlags.js";
+import { SurveyAssignmentList } from "../components/SurveyAppointment.jsx";
 import React, { useCallback, useEffect, useState } from "react";
 import { internalWorkRequests } from "../api/client.js";
 import PageHeaderBanner from "../components/PageHeaderBanner.jsx";
@@ -17,6 +19,10 @@ const EMPTY_LIST = { items: [], loading: true, loaded: false, error: "", forbidd
 // options and each request's allowed_actions; this page renders them and
 // reloads from the server after every successful change.
 export default function InternalRequestsPage({ user }) {
+  return <InternalRequestsWorkspace key={JSON.stringify([user?.id, user?.role, user?.client_id])} user={user} />;
+}
+
+function InternalRequestsWorkspace({ user }) {
   const [options, setOptions] = useState(null);
   const [optionsState, setOptionsState] = useState({ loading: true, error: "", forbidden: false });
   const [outbox, setOutbox] = useState(EMPTY_LIST);
@@ -69,7 +75,10 @@ export default function InternalRequestsPage({ user }) {
   // "Team Inbox" exists only when the server has answered the inbox request for
   // this session without refusing it. A refusal is not an error to show.
   const showInbox = inbox.loaded && !inbox.forbidden;
-  const activeTab = tab === "inbox" && showInbox ? "inbox" : "mine";
+  const showMine = !outbox.forbidden;
+  let activeTab = null;
+  if (showMine) activeTab = tab === "inbox" && showInbox ? "inbox" : "mine";
+  else if (!inbox.forbidden) activeTab = "inbox";
   const list = activeTab === "inbox" ? inbox : outbox;
 
   async function create(payload) {
@@ -124,13 +133,17 @@ export default function InternalRequestsPage({ user }) {
       <PageHeaderBanner eyebrow="Staff coordination" title="Internal Requests" subtitle="Coordinate with another team and respond to requests sent to you. Every step is recorded." iconPath={ICONS.clipboard} />
       <p data-evidence="coordination-notice" className="rounded-lg border border-sky-200 bg-sky-50 px-4 py-3 text-sm text-sky-900">{COORDINATION_ONLY_NOTICE}</p>
 
+      {/* Personal bookings remain available to staff without a team inbox. */}
+      {surveysEnabled() && !inbox.loading && <SurveyAssignmentList />}
+
       <div className="grid gap-6 lg:grid-cols-3">
         <section aria-label="Raise a request" className="lg:col-span-1">
           {optionsState.loading ? (
             <div className="py-12 text-center text-orac-text-muted">Loading request options...</div>
           ) : optionsState.forbidden ? (
             <div data-evidence="internal-requests-read-only" className="rounded-lg border border-slate-200 bg-white p-5 text-sm text-slate-700 shadow-sm">
-              New internal requests are not available to your role. Use the Team Inbox to review and respond to requests sent to your team.
+              New internal requests are not available to your role.
+              {showInbox && !inbox.error && " Use the Team Inbox to review requests sent to your team."}
             </div>
           ) : optionsState.error ? (
             <div className="space-y-3">
@@ -143,9 +156,9 @@ export default function InternalRequestsPage({ user }) {
         </section>
 
         <section aria-label="Requests" className="space-y-4 lg:col-span-2">
-          <div className="flex flex-wrap items-center gap-3">
+          {activeTab && <div className="flex flex-wrap items-center gap-3">
             <div role="group" aria-label="Request lists" className="flex items-center gap-1 rounded-lg bg-gray-100 p-1">
-              <button type="button" aria-pressed={activeTab === "mine"} onClick={() => setTab("mine")} className={tabClass(activeTab === "mine")}>My Requests</button>
+              {showMine && <button type="button" aria-pressed={activeTab === "mine"} onClick={() => setTab("mine")} className={tabClass(activeTab === "mine")}>My Requests</button>}
               {showInbox && <button type="button" aria-pressed={activeTab === "inbox"} onClick={() => setTab("inbox")} className={tabClass(activeTab === "inbox")}>Team Inbox</button>}
             </div>
             <label htmlFor="iwr-filter" className="text-sm font-medium text-gray-600">Status</label>
@@ -154,12 +167,15 @@ export default function InternalRequestsPage({ user }) {
               {INTERNAL_REQUEST_STATUSES.map((status) => <option key={status} value={status}>{status}</option>)}
             </select>
             <button type="button" onClick={refreshAll} disabled={list.loading} className="min-h-11 rounded-md border border-gray-300 px-3 py-2 text-sm font-medium text-orac-slate hover:bg-gray-50 disabled:opacity-50">Refresh</button>
-          </div>
+          </div>}
 
           {actionError && <ErrorBanner message={actionError} />}
+
           {notice && <p role="status" className="rounded-lg border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-800">{notice}</p>}
 
-          {list.loading ? (
+          {!activeTab ? (
+            <p data-evidence="forbidden-state" role="status" className="py-6 text-orac-text-muted">Your role has no access to internal request lists.</p>
+          ) : list.loading ? (
             <div className="py-12 text-center text-orac-text-muted">{activeTab === "inbox" ? "Loading the team inbox..." : "Loading your requests..."}</div>
           ) : list.error ? (
             <div className="space-y-3">

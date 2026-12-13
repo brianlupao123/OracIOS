@@ -36,7 +36,7 @@ test("Dispatch report renders status, timesheet progress, and a started-before-P
 test("Invoice-ready report renders a structured table, not raw JSON", () => {
   const page = read("src/pages/ReportsPage.jsx");
   const block = page.slice(page.indexOf('active === "invoice-ready"'), page.indexOf('active === "variance"'));
-  assert.match(block, /Dispatches Ready to Invoice/);
+  assert.match(block, /Job Cards Ready to Invoice/);
   assert.match(block, /row\.dispatch_number \|\| row\.id/);
 });
 

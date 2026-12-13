@@ -1,6 +1,7 @@
 import { requirePermission, roles } from "../permissions.js";
 import { hasActiveSetupToken, issueSetupToken, verifySetupToken } from "../setupTokens.js";
 import { resetPageUrl, toPublicUser } from "../accountTokens.js";
+import { assignStaffId } from "../workerRef.js";
 import { getTransportConfig, isRecipientPermitted, sendEmail } from "../services/communicationTransportService.js";
 
 // ── Why this exists instead of open self-signup ──────────────────────────
@@ -145,6 +146,7 @@ export const approveAccessRequest = (req, res) => {
     password_hash: null,
     created_at: new Date().toISOString()
   };
+  assignStaffId(req.db, user); // same staff-id eligibility rule as admin-created/-promoted users
   req.db.users.push(user);
 
   request.status = "Approved";
