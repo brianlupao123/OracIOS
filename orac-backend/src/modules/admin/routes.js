@@ -20,6 +20,7 @@ import {
 import { approveAccessRequest, rejectAccessRequest, issueAccessRequestSetupLink, emailAccessRequestSetupLink } from "../../controllers/accessRequestsController.js";
 import { getStaffIdCard, postIssueStaffIdCard, postReissueStaffIdCard } from "../../controllers/staffIdCardController.js";
 import { idempotencyKeyMiddleware } from "../../idempotency.js";
+import { getStaffCardSettings, saveStaffCardSettings, verifyStaffCard } from "../../controllers/staffCardAssetsController.js";
 import { downloadImportTemplate, previewMasterDataImport, commitMasterDataImport, listImportJobs, getImportJob } from "../../controllers/importController.js";
 import { getSummary, exportPastel, getCollection, reactivateEntity, deactivateEntity } from "../../controllers/coreController.js";
 import { getPastelReviewQuotes, getPastelReviewInvoiceReady, previewLeadImport, commitLeadImport, getOperationalAnalytics } from "../../controllers/operationalDataController.js";
@@ -36,6 +37,9 @@ adminRouter.post("/admin/retention/preview", getRetentionPreview);
 adminRouter.post("/admin/users", validate(AdminCreateUserSchema), createUser);
 adminRouter.patch("/admin/users/:id", validate(AdminUpdateUserSchema), updateUser);
 adminRouter.get("/admin/staff-id/duplicates", getStaffIdDuplicates);
+adminRouter.post("/admin/staff-id/verify", verifyStaffCard);
+adminRouter.get("/admin/users/:id/staff-id-card/settings", getStaffCardSettings);
+adminRouter.put("/admin/users/:id/staff-id-card/settings", saveStaffCardSettings);
 adminRouter.get("/admin/users/:id/staff-id-card", getStaffIdCard);
 adminRouter.post("/admin/users/:id/staff-id-card/issue", idempotencyKeyMiddleware, postIssueStaffIdCard);
 adminRouter.post("/admin/users/:id/staff-id-card/reissue", idempotencyKeyMiddleware, postReissueStaffIdCard);

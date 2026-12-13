@@ -716,6 +716,11 @@ export const admin = {
   deactivateEntity(collection, id) { return request(`/admin/${collection}/${id}/deactivate`, { method: "POST" }); },
   reactivateEntity(collection, id) { return request(`/admin/${collection}/${id}/reactivate`, { method: "POST" }); },
   getStaffIdDuplicates() { return request("/admin/staff-id/duplicates"); },
+  staffCardSettings(userId) { return request("/admin/users/" + encodeURIComponent(userId) + "/staff-id-card/settings"); },
+  saveStaffCardSettings(userId, body) {
+    return request("/admin/users/" + encodeURIComponent(userId) + "/staff-id-card/settings", { method: "PUT", body: JSON.stringify(body) });
+  },
+  verifyStaffCard(code) { return request("/admin/staff-id/verify", { method: "POST", body: JSON.stringify({ code }) }); },
   // A fresh Idempotency-Key per click: a dropped response and a retried click both carry the
   // SAME key, so the server records the issuance/reissue event exactly once either way.
   issueStaffIdCard(userId) {

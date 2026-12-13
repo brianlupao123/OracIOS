@@ -285,7 +285,7 @@ export const SCHEMA_COLLECTIONS = [
   "communication_queue", "communication_evidence", "survey_bookings",
   "leave_requests", "maintenance_requests", "odometer_readings", "quality_inspections",
   "jsa_records", "client_prs",
-  "virtual_technical_surveys", "internal_meetings", "client_job_feedbacks", "qr_optical_tokens",
+  "virtual_technical_surveys", "internal_meetings", "client_job_feedbacks", "qr_optical_tokens", "staff_id_card_assets",
   "iot_sensor_telemetries", "iot_threshold_alerts", "offline_sync_journal",
   "attendance_badges", "attendance_pin_credentials", "attendance_events", "attendance_reviews",
   "dispatch_card_grants", "payslip_import_batches", "payslip_issued_documents",

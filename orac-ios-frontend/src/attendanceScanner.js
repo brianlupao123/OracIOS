@@ -3,7 +3,7 @@
 // logged or put in the URL. The caller receives a payload only after it passes acceptScannedPayload().
 import { acceptScannedPayload } from "./attendanceModel.js";
 
-export async function startBadgeScan({ video, onToken, onUnreadable, env = globalThis }) {
+export async function startBadgeScan({ video, onToken, onUnreadable, acceptPayload = acceptScannedPayload, env = globalThis }) {
   const nav = env.navigator;
   const detector = new env.BarcodeDetector({ formats: ["qr_code"] });
   const stream = await nav.mediaDevices.getUserMedia({ video: { facingMode: "environment" }, audio: false });
@@ -18,7 +18,7 @@ export async function startBadgeScan({ video, onToken, onUnreadable, env = globa
 
   video.srcObject = stream;
   video.setAttribute?.("playsinline", "true");
-  await video.play?.();
+  try { await video.play?.(); } catch (error) { stop(); throw error; }
 
   const tick = async () => {
     if (stopped) return;
@@ -26,7 +26,7 @@ export async function startBadgeScan({ video, onToken, onUnreadable, env = globa
       const found = await detector.detect(video);
       if (stopped) return;
       if (found.length > 0) {
-        const accepted = acceptScannedPayload(found[0].rawValue);
+        const accepted = acceptPayload(found[0].rawValue);
         if (accepted.ok) { stop(); onToken(accepted.token); return; }
         onUnreadable?.(); // a QR that is not an attendance badge: dropped, never kept
       }

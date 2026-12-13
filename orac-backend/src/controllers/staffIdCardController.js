@@ -14,6 +14,8 @@
 // (src/idempotency.js) — a replayed key returns the original response instead of reissuing again.
 import { hasPermission, requirePermission } from "../permissions.js";
 import { isStaffIdEligible, WORKER_REF_RE } from "../workerRef.js";
+import { findStaffCardAssets, snapshotStaffCard, validStaffCardExpiry } from "../staffCardAssets.js";
+import { decorateStaffCard } from "../staffCardPrint.js";
 import {
   buildStaffIdCardModel, lastStaffIdCardIssueDate, renderStaffIdCardHtml,
   STAFF_ID_CARD_ISSUE_SCOPE, STAFF_ID_CARD_REISSUE_SCOPE, staffIdEventRequestHash
@@ -24,7 +26,7 @@ import {
 } from "../idempotency.js";
 
 function getActor(req) {
-  return req.db.users.find((u) => u.id === req.user.id);
+  return req.db.users.find((u) => u.id === req.user?.id && u.is_active !== false);
 }
 
 function findTarget(req) {
@@ -54,6 +56,10 @@ function readIssuedCard(req, res) {
     res.status(409).json({ success: false, message: "No Staff ID has been assigned to this record yet." });
     return null;
   }
+  if (target.is_active === false) {
+    res.status(409).json({ success: false, message: "This Staff ID card belongs to an inactive staff record." });
+    return null;
+  }
   const model = buildStaffIdCardModel(target);
   if (!model) {
     res.status(409).json({
@@ -61,7 +67,7 @@ function readIssuedCard(req, res) {
       message: "This Staff ID card is awaiting issue by an administrator."
     });
   }
-  return model;
+  return model ? decorateStaffCard(model, findStaffCardAssets(req.db, target.id)?.issued) : null;
 }
 
 export const getStaffIdCard = (req, res) => {
@@ -73,7 +79,7 @@ export const getStaffIdCard = (req, res) => {
 export const getStaffIdCardData = (req, res) => {
   res.setHeader("Cache-Control", "no-store");
   const model = readIssuedCard(req, res);
-  if (model) res.json({ success: true, data: model });
+  if (model) res.json({ success: true, data: { ...model, print_html: renderStaffIdCardHtml(model) } });
 };
 
 function replayIfPresent(req, res, scope, userId) {
@@ -105,6 +111,19 @@ function storeKeyRecord(req, { scope, idempotencyKey, requestHash, userId, statu
   });
 }
 
+function validateIssueSettings(req, res, target, gate) {
+  if (target.is_active === false) {
+    res.status(409).json({ success: false, message: "Activate the staff record before issuing a card." });
+    return true;
+  }
+  const expiry = findStaffCardAssets(req.db, target.id)?.expires_on ?? null;
+  if (!validStaffCardExpiry(expiry, new Date(gate.nowMs))) {
+    res.status(409).json({ success: false, message: "Update the card expiry before issuing this card." });
+    return true;
+  }
+  return false;
+}
+
 export const postIssueStaffIdCard = (req, res) => {
   const actor = getActor(req);
   requirePermission(actor, "manageUsers");
@@ -123,6 +142,9 @@ export const postIssueStaffIdCard = (req, res) => {
   // Idempotent on the record itself, independent of whether a key was sent: the first issue
   // ever for this card records the event, every later call just confirms it.
   if (!lastStaffIdCardIssueDate(target)) {
+    const blocked = validateIssueSettings(req, res, target, gate);
+    if (blocked) return;
+    snapshotStaffCard(req.db, target.id);
     const before = { worker_ref: target.worker_ref, staff_id_card_issued_at: null };
     target.staff_id_card_issued_at = new Date(gate.nowMs).toISOString();
     target.staff_id_card_last_issued_at = target.staff_id_card_issued_at;
@@ -173,6 +195,8 @@ export const postReissueStaffIdCard = (req, res) => {
   // Without a key this still increments every call (unchanged from the prior pass: a genuinely
   // repeated admin action is a genuinely new reissue); with a key, a retry of this exact call
   // is replayed above instead of reaching here a second time.
+  if (validateIssueSettings(req, res, target, gate)) return;
+  snapshotStaffCard(req.db, target.id);
   const before = { worker_ref: target.worker_ref, staff_id_card_reissue_count: target.staff_id_card_reissue_count || 0 };
   target.staff_id_card_reissue_count = (target.staff_id_card_reissue_count || 0) + 1;
   target.staff_id_card_last_issued_at = new Date(gate.nowMs).toISOString();

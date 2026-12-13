@@ -105,7 +105,7 @@ test("the form: camera button with capture, a separate upload that accepts PDF, 
   assert.match(field, /Take Photo of Signed Paper/);
   assert.match(field, /Upload Scan/);
   assert.match(field, /accept="image\/\*" capture="environment"/);
-  assert.match(field, /accept="image\/\*,application\/pdf"/);
+  assert.match(field, /accept=\{portrait \? "image\/\*" : "image\/\*,application\/pdf"\}/);
   assert.match(field, /<img src=\{value\}/, "thumbnail preview");
   const modal = read("src/components/TimesheetFormModal.jsx");
   assert.match(modal, /<PaperPhotoField/);

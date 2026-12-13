@@ -21,6 +21,7 @@ export function persistenceMiddleware(store) {
       || (req.method === "POST" && ((req.path === "/auth/login" && !process.env.ORAC_TOTP_PROTECTED_ROLES)
         || req.path === "/pastel-batches/check"
         || req.path === "/admin/retention/preview"
+        || req.path === "/admin/staff-id/verify"
         || req.path === "/worksheet_registers/preview"
         || req.path === "/imports/payslips/preview"
         || req.path === "/public/google-profile"));

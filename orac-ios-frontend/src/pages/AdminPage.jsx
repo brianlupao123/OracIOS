@@ -27,6 +27,7 @@ import ErrorSummary from "../components/ui/ErrorSummary.jsx";
 import { CLIENT_FORM_FIELDS, fieldForServerMessage, validateClientFields, withoutProblems } from "../adminEntityFormModel.js";
 import RecordOfWorkDossier from "../components/RecordOfWorkDossier.jsx";
 import AdminUserFormModal from "../components/AdminUserFormModal.jsx";
+import { StaffCardSettings, StaffCardVerifier } from "../components/StaffCardDialogs.jsx";
 import PastelMappingSettings from "../components/PastelMappingSettings.jsx";
 
 function SearchField({ label, value, onChange, placeholder }) {
@@ -88,6 +89,8 @@ export default function AdminPage({ user }) {
   const [showInactiveUsers, setShowInactiveUsers] = useState(false);
   const [showInactiveClients, setShowInactiveClients] = useState(false);
   const [staffIdBusyId, setStaffIdBusyId] = useState(null);
+  const [cardSettingsUser, setCardSettingsUser] = useState(null);
+  const [verifyCardOpen, setVerifyCardOpen] = useState(false);
   const [staffIdMessage, setStaffIdMessage] = useState({ id: null, text: "", isError: false });
 
   const canManageUsers = user.role === "Admin";
@@ -295,6 +298,7 @@ export default function AdminPage({ user }) {
                 <Button onClick={() => navigate("/finance#rate-books")} variant="secondary">
                   Saved Rate Books
                 </Button>
+                <Button onClick={() => setVerifyCardOpen(true)} variant="secondary">Verify Staff Card</Button>
                 <Button onClick={() => setUserModal({ open: true, data: null })} variant="primary">
                   + Add new user
                 </Button>
@@ -352,7 +356,12 @@ export default function AdminPage({ user }) {
                             Issue ticket
                           </Button>
                         )}
-                        {canManageUsers && u.staff_id_eligible && (
+                        {canManageUsers && u.staff_id_eligible && u.worker_ref && u.is_active !== false && (
+                          <Button variant="secondary" className="text-ux-caption font-semibold" onClick={() => setCardSettingsUser(u)}>
+                            Card details
+                          </Button>
+                        )}
+                        {canManageUsers && u.staff_id_eligible && u.is_active !== false && (
                           u.staff_id_card_issued ? (
                             <>
                               <Button
@@ -827,6 +836,12 @@ export default function AdminPage({ user }) {
         )}
       </Modal>
       )}
+
+      {cardSettingsUser && <StaffCardSettings staff={cardSettingsUser} onClose={saved => {
+        if (saved) setStaffIdMessage({ id: cardSettingsUser.id, text: "Card details saved. Issue or reissue the card to apply them.", isError: false });
+        setCardSettingsUser(null);
+      }} />}
+      {verifyCardOpen && <StaffCardVerifier onClose={() => setVerifyCardOpen(false)} />}
 
       <RecordOfWorkDossier
         isOpen={dossierModal.open}
