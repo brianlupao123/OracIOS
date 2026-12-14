@@ -53,6 +53,20 @@ export function timesheetPrefillFromAttendance(context, sessions) {
 const num = (v) => (v === "" || v === null || v === undefined ? 0 : Number(v));
 const isBlank = (v) => v === "" || v === null || v === undefined;
 
+// "Attach clock evidence" in the Timesheet form (Codex review on b9c71e0, split shift). Links every clock event on
+// file for the day, as before. The start/end window is prefilled ONLY from a single usable session and ONLY into empty times:
+// a split day (two or more sessions) is never collapsed into one window, and times a person entered are never replaced.
+export const isSplitClockDay = (sessions) => Array.isArray(sessions) && sessions.length > 1;
+
+export function attachClockEvidence(form, sessions) {
+  const list = Array.isArray(sessions) ? sessions : [];
+  // Replaces the links with the events on file for this worker, Job Card and date (the server re-checks each one).
+  const ids = [...new Set(list.flatMap((s) => s.event_ids || []))];
+  const only = list.length === 1 ? list[0] : null;
+  const fill = only && only.suggested_start_time && only.suggested_end_time && isBlank(form.start_time) && isBlank(form.end_time);
+  return { attendance_evidence_ids: ids, ...(fill ? { start_time: only.suggested_start_time, end_time: only.suggested_end_time } : {}) };
+}
+
 export function totalHours(form) {
   const t = [form.normal, form.ot_15, form.ot_20].map(num);
   return t.every(Number.isFinite) ? Math.round((t[0] + t[1] + t[2]) * 100) / 100 : NaN;

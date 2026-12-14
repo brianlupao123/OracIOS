@@ -12,7 +12,7 @@ import { enqueueTimesheet, isNetworkError, loadDispatchOptions, cacheTechnicianO
 import { notifyOutboxChanged } from "../offlineOutboxSync.js";
 import { canPickTechnician, normalizeTechnicianProfiles, technicianOptions, identityFromTechnician, EMPTY_TECHNICIAN_IDENTITY } from "../lib/technicianPickerLogic.js";
 import {
-  EMPTY_TIMESHEET_FORM, newRequestId, timesheetPrefillFromAttendance, totalHours, reviewHints, validateTimesheetForm, buildTimesheetPayload, formFromTimesheet, isTimesheetV2
+  EMPTY_TIMESHEET_FORM, newRequestId, timesheetPrefillFromAttendance, attachClockEvidence, isSplitClockDay, totalHours, reviewHints, validateTimesheetForm, buildTimesheetPayload, formFromTimesheet, isTimesheetV2
 } from "../lib/timesheetFormLogic.js";
 
 // The ONE Timesheet form: job/dispatch, client (from the job), worker (picked from the Technician list; name,
@@ -288,18 +288,16 @@ export default function TimesheetFormModal({ isOpen, onClose, user, dispatches, 
                   <Button
                     type="button"
                     variant="secondary"
-                    onClick={() => {
-                      const allIds = [...new Set(clockEvidence.flatMap((s) => s.event_ids || []))];
-                      const firstClosed = clockEvidence.find((s) => s.suggested_start_time && s.suggested_end_time);
-                      set({
-                        attendance_evidence_ids: allIds,
-                        ...(firstClosed ? { start_time: firstClosed.suggested_start_time, end_time: firstClosed.suggested_end_time } : {})
-                      });
-                    }}
+                    onClick={() => set(attachClockEvidence(form, clockEvidence))}
                   >
-                    {form.attendance_evidence_ids?.length ? "Attendance linked" : "Attach evidence & prefill clock window"}
+                    {form.attendance_evidence_ids?.length ? "Attendance linked" : isSplitClockDay(clockEvidence) ? "Attach evidence" : "Attach evidence & prefill clock window"}
                   </Button>
                 </div>
+                {isSplitClockDay(clockEvidence) && (
+                  <p className="font-medium" data-evidence="timesheet-split-sessions">
+                    More than one clock session is on file for this day. The Timesheet holds one start and end, so it is not filled from the clock. Enter the times and the break from the sessions below.
+                  </p>
+                )}
                 {clockEvidence.map((s, idx) => (
                   <div key={s.event_ids?.join("-") || idx}>
                     {s.clock_in ? `In: ${formatDateTime(s.clock_in.server_time)}` : "In: missing"} · {s.clock_out ? `Out: ${formatDateTime(s.clock_out.server_time)}` : "Out: open"} · Reference only — enter and confirm hours manually below.

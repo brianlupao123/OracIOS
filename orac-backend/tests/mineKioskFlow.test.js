@@ -9,7 +9,7 @@ import { readFileSync } from "node:fs";
 import { clockIn, clockOut, identifyKioskWorker } from "../src/attendance/clockController.js";
 import { ClockActionSchema, KioskIdentifySchema } from "../src/attendance/schemas.js";
 import { onClockEvent } from "../src/attendance/clockEventHooks.js";
-import { kioskTimesheetClockHook, OVERNIGHT_NOTE, KIOSK_DRAFT_ORIGIN, splitSessionsNote } from "../src/kioskTimesheetDraft.js";
+import { kioskTimesheetClockHook, OVERNIGHT_NOTE, OUT_OF_ORDER_NOTE, KIOSK_DRAFT_ORIGIN, splitSessionsNote, startKioskDraft, completeKioskDraft } from "../src/kioskTimesheetDraft.js";
 import { snapshotStaffCard, staffCardAssetsForWrite, findStaffCardAssets } from "../src/staffCardAssets.js";
 import { createPinCredential } from "../src/attendance/pin.js";
 import { submitWorksheet, updateWorksheet } from "../src/controllers/dispatchController.js";
@@ -368,4 +368,85 @@ test("induction is advisory for attendance and judged the same way by check-work
   const { db: db2, qr: qr2 } = await world();
   await call(clockIn, db2, "u_supervisor", { badge_token: qr2("u_tech"), pin: PIN.tech, dispatch_card_id: "job_mine" });
   assert.equal(sheets(db2)[0].induction_exceptions, undefined);
+});
+
+test("out-of-order or wrong-date evidence never invents a time window, before or after a reviewer entry", async () => {
+  const { db } = await world();
+  const store = { id: (prefix) => `${prefix}_ooo_${++ids}`, audit: () => {} };
+  const actor = { id: "u_supervisor" };
+  const technician = db.users.find((u) => u.id === "u_tech");
+  const dispatch = db.dispatch_cards[0];
+  const at = (ms) => new Date(ms).toISOString();
+  const clockIn = (id, ms, siteDate = "2026-12-14") => ({ id, event_type: "clock_in", capture_channel: "shared_kiosk", technician_id: "u_tech", server_time: at(ms), site_date: siteDate });
+  const clockOut = (id, ms, siteDate = "2026-12-14") => ({ id, event_type: "clock_out", capture_channel: "shared_kiosk", technician_id: "u_tech", server_time: at(ms), site_date: siteDate });
+  const sessionOf = (inn, flags = []) => ({ clock_in: { id: inn.id, at: inn.server_time }, site_date: inn.site_date, dispatch_card_id: "job_mine", flags });
+
+  // 1. A clock-out stamped before its clock-in (11:00 in, 09:00 out).
+  const in1 = clockIn("ev_in_1", T0 + 4 * H);
+  const { sheet } = startKioskDraft({ db, store, actor, technician, dispatch, event: in1 });
+  completeKioskDraft({ db, store, actor, event: clockOut("ev_out_1", T0 + 2 * H), session: sessionOf(in1) });
+  assert.deepEqual([sheet.start_time, sheet.end_time, sheet.attendance_window.filled], [null, null, null]);
+  assert.deepEqual([sheet.attendance_window.sessions[0].usable, sheet.attendance_window.sessions[0].reason], [false, "out_of_order"]);
+  assert.equal(sheet.attendance_window.note, OUT_OF_ORDER_NOTE);
+
+  // 2. A clock-in from the previous site date attached to this day's draft, closed today.
+  const { db: db2 } = await world();
+  const in2 = clockIn("ev_in_2", T0 - 10 * H, "2026-12-13");
+  const sheet2 = startKioskDraft({ db: db2, store, actor, technician, dispatch, event: { ...in2, site_date: "2026-12-14" } }).sheet;
+  sheet2.attendance_window.sessions[0].clock_in_site_date = "2026-12-13";
+  completeKioskDraft({ db: db2, store, actor, event: clockOut("ev_out_2", T0 + 2 * H), session: sessionOf(in2) });
+  assert.deepEqual([sheet2.start_time, sheet2.end_time, sheet2.attendance_window.sessions[0].reason], [null, null, "not_same_day"]);
+
+  // 3. A shift longer than the allowed maximum, even on one date.
+  const { db: db3 } = await world();
+  const in3 = clockIn("ev_in_3", T0 - 4 * H);
+  const sheet3 = startKioskDraft({ db: db3, store, actor, technician, dispatch, event: in3 }).sheet;
+  completeKioskDraft({ db: db3, store, actor, event: clockOut("ev_out_3", T0 + 14 * H), session: sessionOf(in3, ["longer_than_max_shift"]) });
+  assert.deepEqual([sheet3.start_time, sheet3.end_time, sheet3.attendance_window.note], [null, null, OVERNIGHT_NOTE]);
+
+  // 4. A reviewer's entry stays exactly as entered whatever bad evidence arrives later.
+  const { db: db4 } = await world();
+  const in4 = clockIn("ev_in_4", T0);
+  const sheet4 = startKioskDraft({ db: db4, store, actor, technician, dispatch, event: in4 }).sheet;
+  Object.assign(sheet4, { start_time: "07:15", end_time: "11:00" });
+  completeKioskDraft({ db: db4, store, actor, event: clockOut("ev_out_4", T0 - H), session: sessionOf(in4) });
+  assert.deepEqual([sheet4.start_time, sheet4.end_time], ["07:15", "11:00"]);
+  assert.deepEqual(sheet4.hours_breakdown, { normal: 0, ot_15: 0, ot_20: 0 });
+});
+
+test("Codex's split shift through the real handlers: the kiosk path changes only attendance fields and no payroll or billing record", async () => {
+  const { db, qr } = await world();
+  db.payroll_runs = [{ id: "pr_fict", status: "Draft" }];
+  db.invoices = [{ id: "inv_fict", status: "Draft" }];
+  const card = { badge_token: qr("u_tech"), pin: PIN.tech, dispatch_card_id: "job_mine" };
+  const ATTENDANCE_FIELDS = new Set(["attendance_evidence_ids", "attendance_window", "start_time", "end_time", "updated_at", "server_checks", "induction_exceptions"]);
+  const WRITABLE_COLLECTIONS = new Set(["attendance_events", "field_worksheets", "audit_logs", "attendance_pin_credentials"]);
+  const clone = (v) => JSON.parse(JSON.stringify(v));
+  const step = async (action, at, { reviewerTimes } = {}) => {
+    const dbBefore = clone(db);
+    const sheetBefore = clone(sheets(db)[0] || null);
+    const r = await call(action, db, "u_supervisor", card, { at });
+    assert.equal(r.status, 201, JSON.stringify(r.body));
+    const changedCollections = Object.keys(db).filter((key) => JSON.stringify(db[key]) !== JSON.stringify(dbBefore[key]));
+    assert.deepEqual(changedCollections.filter((key) => !WRITABLE_COLLECTIONS.has(key)), [], "no payroll, billing or other record is touched");
+    if (sheetBefore) {
+      const sheet = sheets(db)[0];
+      const changed = Object.keys({ ...sheet, ...sheetBefore }).filter((key) => JSON.stringify(sheet[key]) !== JSON.stringify(sheetBefore[key]));
+      assert.deepEqual(changed.filter((key) => !ATTENDANCE_FIELDS.has(key)), [], `only attendance fields change (changed: ${changed.join(", ")})`);
+      if (reviewerTimes) assert.deepEqual([sheet.start_time, sheet.end_time], reviewerTimes, "a reviewer's times are never changed by a clock event");
+    }
+    return r;
+  };
+  await step(clockIn, T0);                    // 07:00
+  await step(clockOut, T0 + 4 * H);           // 11:00, fills 07:00-11:00
+  const sheet = sheets(db)[0];
+  Object.assign(sheet, { start_time: "07:15", end_time: "11:00", hours_breakdown: { normal: 3.75, ot_15: 0, ot_20: 0 }, hours: 3.75 }); // reviewer edit
+  await step(clockIn, T0 + 6 * H, { reviewerTimes: ["07:15", "11:00"] });  // 13:00
+  const last = await step(clockOut, T0 + 10 * H, { reviewerTimes: ["07:15", "11:00"] }); // 17:00
+  assert.equal(sheets(db).length, 1);
+  assert.deepEqual(sheet.attendance_window.sessions.map((x) => [x.clock_in_time, x.clock_out_time]), [["07:00", "11:00"], ["13:00", "17:00"]]);
+  assert.deepEqual([last.body.data.timesheet_draft.clock_in_time, last.body.data.timesheet_draft.clock_out_time], ["13:00", "17:00"]);
+  assert.deepEqual([sheet.hours_breakdown, sheet.hours, sheet.status, sheet.approved_by, sheet.submitted_by], [{ normal: 3.75, ot_15: 0, ot_20: 0 }, 3.75, "Draft", null, null],
+    "the reviewer's hours stay as entered; nothing is approved or submitted");
+  assert.ok(sheet.server_checks.flags.some((f) => f.code === "ATTENDANCE_SPLIT_SESSIONS"));
 });

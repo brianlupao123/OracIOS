@@ -31,6 +31,7 @@ export const KIOSK_DRAFT_ORIGIN = "attendance_kiosk";
 const EDITABLE = new Set(["Draft", "Returned_For_Correction"]);
 export const OVERNIGHT_NOTE = "The shift did not start and end on the same site date (or ran longer than allowed), so the start and end times were not filled in. Enter them during review.";
 export const SAME_MINUTE_NOTE = "Clock-in and clock-out were in the same minute, so the start and end times were not filled in.";
+export const OUT_OF_ORDER_NOTE = "The clock-out is recorded before the clock-in, so the start and end times were not filled in. Check the clock evidence during review.";
 export const REVIEWER_TIMES_KEPT_NOTE = "Start and end times were already entered, so they were kept as they are. Compare them with the clock session.";
 export const sessionsLabel = (sessions) => sessions.map((s) => `${s.clock_in_time || "?"}–${s.clock_out_time || "open"}`).join(", ");
 export const splitSessionsNote = (sessions) =>
@@ -78,6 +79,8 @@ export function draftView(sheet, outcome, eventId) {
 
 const sameTimes = (sheet, filled) => (sheet.start_time || null) === (filled?.start_time || null) && (sheet.end_time || null) === (filled?.end_time || null);
 
+const NOTE_FOR_REASON = Object.freeze({ not_same_day: OVERNIGHT_NOTE, out_of_order: OUT_OF_ORDER_NOTE, same_minute: SAME_MINUTE_NOTE });
+
 // Decide the Timesheet's start/end from its sessions without ever overwriting a person's entry.
 function reconcileTimes(sheet) {
   const window = sheet.attendance_window;
@@ -97,7 +100,7 @@ function reconcileTimes(sheet) {
     if (window.filled && untouched) { sheet.start_time = null; sheet.end_time = null; }
     if (untouched) window.filled = null;
     window.note = sessions.length > 1 ? splitSessionsNote(sessions)
-      : only?.clock_out_event_id ? (only.reason === "same_minute" ? SAME_MINUTE_NOTE : OVERNIGHT_NOTE) : null;
+      : only?.clock_out_event_id ? (NOTE_FOR_REASON[only.reason] || OVERNIGHT_NOTE) : null;
   }
   window.times_set = Boolean(window.filled) && sameTimes(sheet, window.filled) && Boolean(sheet.start_time);
 }
@@ -195,9 +198,10 @@ export function completeKioskDraft({ db, store, actor, event, session }) {
   Object.assign(pair, { clock_out_event_id: event.id, clock_out_at: event.server_time, clock_out_time: siteClockTime(event.server_time) });
   const sameDate = (pair.clock_in_site_date || session.site_date) === sheet.work_date && event.site_date === sheet.work_date;
   const withinShift = !session.flags?.includes("longer_than_max_shift");
-  const forward = toMinutes(pair.clock_out_time) > toMinutes(pair.clock_in_time) && Date.parse(pair.clock_out_at) > Date.parse(pair.clock_in_at);
+  const chronological = Date.parse(pair.clock_out_at) > Date.parse(pair.clock_in_at);
+  const forward = chronological && toMinutes(pair.clock_out_time) > toMinutes(pair.clock_in_time);
   pair.usable = sameDate && withinShift && forward;
-  pair.reason = pair.usable ? null : !sameDate || !withinShift ? "not_same_day" : "same_minute";
+  pair.reason = pair.usable ? null : !chronological ? "out_of_order" : !sameDate || !withinShift ? "not_same_day" : "same_minute";
   reconcileTimes(sheet);
   sheet.attendance_evidence_ids = unique([...(sheet.attendance_evidence_ids || []), event.id]);
   sheet.updated_at = new Date().toISOString();
