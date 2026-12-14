@@ -196,6 +196,7 @@ export function summarizeClockResult(data, operator) {
     recordedBy: operator?.name || null,
     evidenceOnly: data.evidence_only === true,
     timesheetDraft: summarizeTimesheetDraft(data.timesheet_draft),
+    inductionException: data.induction?.status === "EXCEPTION" && typeof data.induction.message === "string" ? data.induction.message : "",
     ...(canStartTimesheet ? {
       timesheetContext: {
         employeeId: data.technician.id,
@@ -224,9 +225,16 @@ export function summarizeTimesheetDraft(draft) {
     endTime: HHMM.test(draft.end_time || "") ? draft.end_time : "",
     clockInTime: HHMM.test(draft.clock_in_time || "") ? draft.clock_in_time : "",
     clockOutTime: HHMM.test(draft.clock_out_time || "") ? draft.clock_out_time : "",
+    sessions: (Array.isArray(draft.sessions) ? draft.sessions : []).map((s) => ({
+      clockInTime: HHMM.test(s?.clock_in_time || "") ? s.clock_in_time : "",
+      clockOutTime: HHMM.test(s?.clock_out_time || "") ? s.clock_out_time : ""
+    })),
+    split: draft.split === true,
     note: typeof draft.times_note === "string" ? draft.times_note : ""
   };
 }
+
+const sessionList = (sessions) => sessions.map((s) => `${s.clockInTime || "?"} to ${s.clockOutTime || "open"}`).join(", ");
 
 const STATUS_WORDS = Object.freeze({ Submitted: "submitted", Client_Acknowledged: "acknowledged by the customer", Approved: "approved" });
 export function describeTimesheetDraft(draft) {
@@ -234,8 +242,12 @@ export function describeTimesheetDraft(draft) {
   const review = "Normal, 1.5 and 2.0 hours are entered and checked in Timesheets before they count.";
   switch (draft.outcome) {
     case "created": return `Draft Timesheet started for ${draft.workDate || "today"}${draft.clockInTime ? `, clock-in ${draft.clockInTime}` : ""}. ${review}`;
-    case "linked": return "Added to this day's existing draft Timesheet. No second Timesheet was made.";
-    case "completed": return draft.startTime && draft.endTime
+    case "linked": return draft.split
+      ? `New clock session started${draft.clockInTime ? ` at ${draft.clockInTime}` : ""} on this day's draft Timesheet. No second Timesheet was made.`
+      : "Added to this day's existing draft Timesheet. No second Timesheet was made.";
+    case "completed": return draft.split
+      ? `Clock session ${draft.clockInTime || "?"} to ${draft.clockOutTime || "?"} recorded. This day has ${draft.sessions.length} clock sessions (${sessionList(draft.sessions)}), so the Timesheet times were not filled from the clock and any times already entered were kept. Check them and the break in Timesheets.`
+      : draft.startTime && draft.endTime
       ? `Draft Timesheet time window recorded: ${draft.startTime} to ${draft.endTime}.${draft.note ? ` ${draft.note}` : ""} ${review}`
       : `Clock-out linked to the draft Timesheet. ${draft.note || "The start and end times were not filled in."}`;
     case "locked": return `This day's Timesheet is already ${STATUS_WORDS[draft.status] || "past Draft"}, so it was not changed.`;
@@ -245,7 +257,8 @@ export function describeTimesheetDraft(draft) {
 }
 
 // Supervisor kiosk "check worker": only the fields the screen shows. Anything unexpected is refused, not guessed.
-const INDUCTION_STATES = Object.freeze(["PASSED", "BLOCKED", "NOT_APPLICABLE"]);
+// Induction is advisory for attendance (server: attendance/inductionStatus.js): an EXCEPTION never refuses clocking.
+const INDUCTION_STATES = Object.freeze(["PASSED", "EXCEPTION", "NOT_APPLICABLE"]);
 export function summarizeWorkerCheck(data) {
   const tech = data?.technician;
   if (!tech?.name || !data?.job_card?.id || !INDUCTION_STATES.includes(data?.induction?.status)) return null;

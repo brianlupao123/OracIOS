@@ -9,7 +9,7 @@ import { validateClockDispatch, isActiveAttendanceDispatch } from "./dispatchSco
 import { WORKER_REF_RE } from "../workerRef.js";
 import { isAssignedToDispatch } from "../dispatchAssignment.js";
 import { findStaffCardAssets } from "../staffCardAssets.js";
-import { checkMineInductionGate } from "../services/expiryWatcherService.js";
+import { attendanceInductionStatus, jobCardMineSite } from "./inductionStatus.js";
 import { runClockEventHooks } from "./clockEventHooks.js";
 
 // Clock-in / clock-out. Evidence only: each accepted action appends ONE raw event through appendEvent(), the single
@@ -114,8 +114,11 @@ function clockAction(eventType) {
         ? deriveSessions(req.db, { technicianId: technician.id }).find((item) => item.clock_out?.id === event.id) || null
         : null;
       // Subscribers outside attendance (the kiosk draft Timesheet) react here. A replay never writes.
+      // Same induction judgement as the check-worker step (advisory for attendance; see inductionStatus.js).
+      const induction = !replayed && dispatch && event.event_type === "clock_in" && event.capture_channel === "shared_kiosk"
+        ? attendanceInductionStatus(req.db, technician.id, dispatch, nowMs) : null;
       const hooked = runClockEventHooks({ phase: replayed ? "replayed" : "saved", db: req.db, store: req.store, actor, technician,
-        dispatch, event, session: closedSession });
+        dispatch, event, session: closedSession, induction });
       const session = actor.id === technician.id && state.state === "out" ? closedSession : null;
       // The own-phone "Start Timesheet" prefill is not offered when that day's Timesheet already exists (for example
       // one a kiosk clock-in started), so it can never lead to a duplicate.
@@ -134,6 +137,7 @@ function clockAction(eventType) {
         replayed, event: eventView(event), technician: { id: technician.id, name: technician.name || null },
         state: state.state, open_since: state.open?.since || null, evidence_only: true,
         ...(timesheetContext ? { timesheet_context: timesheetContext } : {}),
+        ...(induction ? { induction: { status: induction.status, message: induction.message } } : {}),
         ...hooked.data } });
     };
     const guarded = (fn) => {
@@ -210,14 +214,8 @@ export function identifyKioskWorker(req, res) {
     return refuse(res, 404, ...WORKER_NOT_FOUND);
   }
 
-  const quote = (req.db.quotes || []).find((item) => item.id === dispatch.quotation_id) || null;
-  const mineSite = dispatch.mine_site || quote?.mine_site || quote?.site_location || dispatch.site_id || "";
-  const gate = mineSite ? checkMineInductionGate(req.db.mine_site_inductions || [], technician.id, mineSite, dispatch.scheduled_start || new Date(nowMs).toISOString()) : null;
-  const induction = !gate
-    ? { status: "NOT_APPLICABLE", message: "No mine site is recorded on this Job Card." }
-    : gate.allowed
-      ? { status: "PASSED", message: "Induction and medical clearance are current for this site." }
-      : { status: "BLOCKED", message: gate.code === "MINE_INDUCTION_MISSING" ? "No induction is on file for this site." : gate.code === "MEDICAL_FITNESS_FAILED" ? "Medical fitness clearance is missing for this site." : "The induction for this site has expired." };
+  const mineSite = jobCardMineSite(req.db, dispatch);
+  const { status: inductionStatus, message: inductionMessage } = attendanceInductionStatus(req.db, technician.id, dispatch, nowMs);
   const photo = findStaffCardAssets(req.db, technician.id)?.issued?.photo_data_url || null;
 
   res.set("Cache-Control", "no-store");
@@ -229,7 +227,7 @@ export function identifyKioskWorker(req, res) {
       photo_data_url: photo
     },
     job_card: { id: dispatch.id, number: dispatch.dispatch_number || null, site: mineSite || null },
-    induction,
+    induction: { status: inductionStatus, message: inductionMessage, clock_action: "allowed" },
     clock_state: clockState(req.db, technician.id, nowMs).state,
     entry_method: credential.typed ? "typed_staff_id" : "scanned_card"
   } });

@@ -304,6 +304,9 @@ export default function AttendancePage({ user }) {
                     </p>
                     {result.state === "in" && result.openSince && <p className="text-ux-body text-orac-text-secondary">Clocked in since {formatDateTime(result.openSince)}.</p>}
                     {mode === "kiosk" && <p className="text-ux-body text-orac-text-secondary">Entered by {result.recordedBy || user?.name || "you"} on the shared kiosk.</p>}
+                    {result.inductionException && (
+                      <Notice variant="warning" data-evidence="attendance-induction-exception">{result.inductionException}</Notice>
+                    )}
                     {result.timesheetDraft && (
                       <Notice variant={result.timesheetDraft.outcome === "locked" ? "warning" : "info"} data-evidence="attendance-timesheet-draft">
                         {describeTimesheetDraft(result.timesheetDraft)} <Link className="underline" to="/worksheets">Open Timesheets</Link>
@@ -355,7 +358,8 @@ export default function AttendancePage({ user }) {
 // What the Supervisor sees at the gate: photo, name, trade, Staff ID, Job Card and induction. Nothing else (no
 // contact details, National ID, payroll number, bank details or pay) is sent by the server or shown here.
 function WorkerCheckCard({ worker }) {
-  const tone = worker.induction.status === "PASSED" ? "success" : worker.induction.status === "BLOCKED" ? "warning" : "info";
+  // An induction EXCEPTION is advisory: the clock action is still allowed and the exception goes on the Timesheet.
+  const tone = worker.induction.status === "PASSED" ? "success" : worker.induction.status === "EXCEPTION" ? "warning" : "info";
   return (
     <div className="space-y-3 rounded-lg border border-orac-border-default p-3" data-evidence="attendance-worker-check">
       <div className="flex items-center gap-3">

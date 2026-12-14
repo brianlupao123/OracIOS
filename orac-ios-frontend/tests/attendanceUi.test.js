@@ -507,3 +507,24 @@ test("kiosk page: entry method toggle, typed field, check worker panel and draft
   const card = page.slice(page.indexOf("function WorkerCheckCard"));
   assert.doesNotMatch(card.replace(/\/\/.*$/gm, ""), /email|phone|national|payment|bank|payroll|salary/i);
 });
+
+test("split shift wording never presents a bridged window, and an induction exception is advisory and visible", () => {
+  const split = model.summarizeTimesheetDraft({ id: "ws_1", outcome: "completed", status: "Draft", work_date: "2026-12-14", start_time: "07:15", end_time: "11:00",
+    clock_in_time: "13:00", clock_out_time: "17:00", split: true, sessions: [{ clock_in_time: "07:00", clock_out_time: "11:00" }, { clock_in_time: "13:00", clock_out_time: "17:00" }] });
+  const text = model.describeTimesheetDraft(split);
+  assert.match(text, /^Clock session 13:00 to 17:00 recorded\. This day has 2 clock sessions \(07:00 to 11:00, 13:00 to 17:00\)/);
+  assert.match(text, /any times already entered were kept/);
+  assert.doesNotMatch(text, /07:00 to 17:00|07:15/);
+  assert.match(model.describeTimesheetDraft(model.summarizeTimesheetDraft({ id: "ws_1", outcome: "linked", split: true, clock_in_time: "13:00", sessions: [{}, {}] })), /New clock session started at 13:00/);
+
+  const exception = { status: "EXCEPTION", message: "Induction exception: No induction is on file for this site. Clocking is still recorded, and the exception is flagged on the day's Timesheet for review." };
+  const worker = model.summarizeWorkerCheck({ technician: { name: "Fictional Welder" }, job_card: { id: "job_1" }, induction: { ...exception, clock_action: "allowed" } });
+  assert.equal(worker.induction.status, "EXCEPTION");
+  assert.equal(model.summarizeWorkerCheck({ technician: { name: "Fictional Welder" }, job_card: { id: "job_1" }, induction: { status: "BLOCKED" } }), null, "the old BLOCKED label is no longer shown");
+  const result = model.summarizeClockResult(OK_DATA("clock_in", { event: { ...OK_DATA().event, capture_channel: "shared_kiosk" }, induction: exception }), { name: "Fictional Supervisor" });
+  assert.equal(result.inductionException, exception.message);
+  assert.equal(model.summarizeClockResult(OK_DATA("clock_in", { induction: { status: "PASSED", message: "ok" } })).inductionException, "");
+  const page = read("../src/pages/AttendancePage.jsx");
+  assert.match(page, /data-evidence="attendance-induction-exception"/);
+  assert.match(page, /worker\.induction\.status === "EXCEPTION" \? "warning"/);
+});

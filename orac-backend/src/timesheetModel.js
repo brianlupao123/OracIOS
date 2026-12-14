@@ -97,6 +97,15 @@ export function classifyTimesheet(ws, { today = new Date().toISOString().slice(0
   const timeError = validateTimes(ws.start_time, ws.end_time);
   if (timeError) flags.push({ code: "INVALID_TIMES", severity: "blocking", message: timeError });
   if (!String(ws.activity || "").trim()) flags.push({ code: "NO_DESCRIPTION", severity: "blocking", message: "Work description is required." });
+  // Attendance-started drafts (kioskTimesheetDraft.js): reviewer checks, never limits and never hour calculations.
+  const sessions = ws.attendance_window?.sessions || [];
+  if (sessions.length > 1) {
+    const label = sessions.map((s) => `${s.clock_in_time || "?"}–${s.clock_out_time || "open"}`).join(", ");
+    flags.push({ code: "ATTENDANCE_SPLIT_SESSIONS", severity: "warning", message: `${sessions.length} clock sessions were recorded (${label}). Check the start, end and break before entering hours.` });
+  }
+  for (const item of ws.induction_exceptions || []) {
+    flags.push({ code: "INDUCTION_EXCEPTION", severity: "warning", message: `Clocked in with an induction exception: ${item.reason || "the site induction could not be confirmed."} Review before approval.` });
+  }
   return { flags, checked_at: new Date().toISOString() };
 }
 

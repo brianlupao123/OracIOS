@@ -91,6 +91,6 @@ test("check worker -> wrong PIN -> typed clock-in -> retry -> card clock-out: on
   const after = disk();
   assert.equal(after.field_worksheets.length, 1);
   assert.equal(after.field_worksheets[0].id, inn.body.data.timesheet_draft.id, "the clock-out found the same draft after the store was reloaded from disk");
-  assert.equal(after.field_worksheets[0].attendance_window.clock_out_event_id, after.attendance_events.at(-1).id);
+  assert.equal(after.field_worksheets[0].attendance_window.sessions[0].clock_out_event_id, after.attendance_events.at(-1).id);
   assert.deepEqual(after.field_worksheets[0].hours_breakdown, { normal: 0, ot_15: 0, ot_20: 0 });
 });

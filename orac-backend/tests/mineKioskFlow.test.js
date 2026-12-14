@@ -9,10 +9,10 @@ import { readFileSync } from "node:fs";
 import { clockIn, clockOut, identifyKioskWorker } from "../src/attendance/clockController.js";
 import { ClockActionSchema, KioskIdentifySchema } from "../src/attendance/schemas.js";
 import { onClockEvent } from "../src/attendance/clockEventHooks.js";
-import { kioskTimesheetClockHook, OVERNIGHT_NOTE, SEVERAL_SESSIONS_NOTE, KIOSK_DRAFT_ORIGIN } from "../src/kioskTimesheetDraft.js";
+import { kioskTimesheetClockHook, OVERNIGHT_NOTE, KIOSK_DRAFT_ORIGIN, splitSessionsNote } from "../src/kioskTimesheetDraft.js";
 import { snapshotStaffCard, staffCardAssetsForWrite, findStaffCardAssets } from "../src/staffCardAssets.js";
 import { createPinCredential } from "../src/attendance/pin.js";
-import { submitWorksheet } from "../src/controllers/dispatchController.js";
+import { submitWorksheet, updateWorksheet } from "../src/controllers/dispatchController.js";
 import { classifyTimesheet } from "../src/timesheetModel.js";
 
 const unsubscribe = onClockEvent(kioskTimesheetClockHook);
@@ -75,7 +75,9 @@ test("card QR path: kiosk clock-in starts ONE draft Timesheet; clock-out complet
   assert.equal(inn.status, 201);
   assert.equal(inn.body.data.event.capture_channel, "shared_kiosk");
   assert.deepEqual(inn.body.data.timesheet_draft, { id: sheets(db)[0].id, status: "Draft", work_date: "2026-12-14", dispatch_card_id: "job_mine",
-    start_time: null, end_time: null, clock_in_time: "07:00", clock_out_time: null, times_note: null, outcome: "created" });
+    start_time: null, end_time: null, clock_in_time: "07:00", clock_out_time: null, sessions: [{ clock_in_time: "07:00", clock_out_time: null }],
+    split: false, times_note: null, outcome: "created" });
+  assert.deepEqual(inn.body.data.induction, { status: "PASSED", message: "Induction and medical clearance are current for this site." });
   const sheet = sheets(db)[0];
   assert.equal(sheets(db).length, 1);
   assert.deepEqual([sheet.technician_id, sheet.created_by, sheet.created_from, sheet.status, sheet.timesheet_version, sheet.hours],
@@ -168,6 +170,10 @@ test("unauthorized Job Card: refused before the PIN is tried, so no attempt is s
   for (const [actor, body, status, code] of cases) {
     const r = await call(clockIn, db, actor, { ...body, pin: "000001" });
     assert.deepEqual([r.status, r.body.code], [status, code], `${actor} ${JSON.stringify(body)}`);
+    assert.equal(r.req.persistOnFailure, undefined, "an out-of-scope wrong PIN is refused before verification, so nothing is saved");
+  }
+  for (const action of [clockIn, clockOut]) {
+    assert.equal((await call(action, db, "u_supervisor", { badge_token: qr("u_tech_other"), pin: "000001", dispatch_card_id: "job_mine" })).body.code, "ATTENDANCE_NOT_ON_DISPATCH_ROSTER");
   }
   db.invoices.push({ id: "inv_fict", dispatch_card_id: "job_mine", status: "Issued" });
   assert.equal((await call(clockIn, db, "u_supervisor", { staff_id: "260001", pin: PIN.tech, dispatch_card_id: "job_mine" })).body.code, "ATTENDANCE_DISPATCH_INACTIVE");
@@ -191,7 +197,10 @@ test("repeated scans never create a second draft: retry, double scan, and a seco
   const lastOut = await call(clockOut, db, "u_supervisor", body, { at: T0 + 10 * H });
   const sheet = sheets(db)[0];
   assert.equal(sheets(db).length, 1);
-  assert.deepEqual([sheet.start_time, sheet.end_time, lastOut.body.data.timesheet_draft.times_note], ["07:00", "17:00", SEVERAL_SESSIONS_NOTE]);
+  assert.deepEqual(sheet.attendance_window.sessions.map((x) => [x.clock_in_time, x.clock_out_time]), [["07:00", "12:00"], ["13:00", "17:00"]]);
+  assert.deepEqual([sheet.start_time, sheet.end_time], [null, null], "the untouched 07:00-12:00 fill is removed; a 07:00-17:00 window is never invented");
+  assert.equal(lastOut.body.data.timesheet_draft.times_note, splitSessionsNote(sheet.attendance_window.sessions));
+  assert.deepEqual([lastOut.body.data.timesheet_draft.clock_in_time, lastOut.body.data.timesheet_draft.clock_out_time, lastOut.body.data.timesheet_draft.split], ["13:00", "17:00", true]);
   assert.equal(sheet.attendance_evidence_ids.length, 4);
 });
 
@@ -212,7 +221,8 @@ test("an overnight shift is not guessed: times stay empty with a note for the re
   const sheet = sheets(db)[0];
   assert.deepEqual([sheet.work_date, sheet.start_time, sheet.end_time, sheet.attendance_window.times_set], ["2026-12-14", null, null, false]);
   assert.equal(out.body.data.timesheet_draft.times_note, OVERNIGHT_NOTE);
-  assert.equal(sheet.attendance_window.clock_out_time, "06:00", "the raw clock-out is kept for the reviewer");
+  assert.equal(sheet.attendance_window.sessions[0].clock_out_time, "06:00", "the raw clock-out is kept for the reviewer");
+  assert.deepEqual([sheet.attendance_window.sessions[0].usable, sheet.hours_breakdown], [false, { normal: 0, ot_15: 0, ot_20: 0 }]);
 });
 
 test("a Timesheet already past Draft is never changed by a clock-in, and no second one is made", async () => {
@@ -265,10 +275,11 @@ test("check worker (identify): only name, photo, trade, Staff ID, Job Card and i
   assert.deepEqual(Object.keys(r.body.data).sort(), ["clock_state", "entry_method", "induction", "job_card", "technician"]);
   assert.deepEqual(r.body.data.technician, { name: "Fictional Tech One", trade: "Fitter", staff_id: "260001", photo_data_url: "data:image/png;base64,RklDVElPTkFM" });
   assert.deepEqual(r.body.data.job_card, { id: "job_mine", number: "FX-JOB-9001", site: "FICTIONAL MINE A" });
-  assert.deepEqual([r.body.data.induction.status, r.body.data.clock_state, r.body.data.entry_method], ["PASSED", "out", "typed_staff_id"]);
+  assert.deepEqual([r.body.data.induction.status, r.body.data.induction.clock_action, r.body.data.clock_state, r.body.data.entry_method], ["PASSED", "allowed", "out", "typed_staff_id"]);
   assert.doesNotMatch(JSON.stringify(r.body), /example\.invalid|FICT-NID|FICT-ACC|FICT-EMP|0000-0001|Fictional Bank|u_tech/);
   const scanned = await call(identifyKioskWorker, db, "u_supervisor", { badge_token: qr("u_tech_legacy"), dispatch_card_id: "job_mine" });
-  assert.deepEqual([scanned.body.data.technician.staff_id, scanned.body.data.induction.status, scanned.body.data.entry_method], ["ORW-ABCDEF", "BLOCKED", "scanned_card"]);
+  assert.deepEqual([scanned.body.data.technician.staff_id, scanned.body.data.induction.status, scanned.body.data.entry_method], ["ORW-ABCDEF", "EXCEPTION", "scanned_card"]);
+  assert.match(scanned.body.data.induction.message, /^Induction exception: No induction is on file for this site\. Clocking is still recorded/);
 
   const notOnJob = await call(identifyKioskWorker, db, "u_supervisor", { staff_id: "260003", dispatch_card_id: "job_mine" });
   const unknown = await call(identifyKioskWorker, db, "u_supervisor", { staff_id: "269999", dispatch_card_id: "job_mine" });
@@ -285,4 +296,76 @@ test("wiring: router.js subscribes the draft Timesheet to clock events; attendan
   assert.ok(router.indexOf("onClockEvent(kioskTimesheetClockHook)") < router.indexOf("router.use(attendanceRoutes)"));
   const middleware = readFileSync(new URL("../src/persistenceMiddleware.js", import.meta.url), "utf8");
   assert.match(middleware, /req\.path === "\/attendance\/kiosk\/identify"/, "the identify check is a read-only POST");
+});
+
+test("split shift (Codex review on b9c71e0): two pairs on one draft, a reviewer's correction is kept, replays change nothing, no hours", async () => {
+  const { db, qr } = await world();
+  const card = { badge_token: qr("u_tech"), pin: PIN.tech, dispatch_card_id: "job_mine" };
+  const ids = { in1: randomUUID(), out1: randomUUID(), in2: randomUUID(), out2: randomUUID() };
+  await call(clockIn, db, "u_supervisor", card, { clientEventId: ids.in1 });                                  // 07:00
+  const morning = await call(clockOut, db, "u_supervisor", card, { at: T0 + 4 * H, clientEventId: ids.out1 });   // 11:00
+  const sheet = sheets(db)[0];
+  assert.deepEqual([sheet.start_time, sheet.end_time, morning.body.data.timesheet_draft.outcome], ["07:00", "11:00", "completed"]);
+
+  // A reviewer corrects the start to 07:15 through the normal Timesheet edit.
+  const res = { code: 200, status(c) { this.code = c; return this; }, json(b) { this.body = b; return this; } };
+  await updateWorksheet({ db, params: { id: sheet.id }, body: { start_time: "07:15", end_time: "11:00" }, user: { id: "u_supervisor" }, store: { audit: () => {} } }, res);
+  assert.equal(res.code, 200, JSON.stringify(res.body));
+  assert.equal(sheet.start_time, "07:15");
+
+  const afterIn = await call(clockIn, db, "u_supervisor", card, { at: T0 + 6 * H, clientEventId: ids.in2 });    // 13:00
+  assert.equal(afterIn.body.data.timesheet_draft.outcome, "linked");
+  const afternoon = await call(clockOut, db, "u_supervisor", card, { at: T0 + 10 * H, clientEventId: ids.out2 }); // 17:00
+  assert.equal(sheets(db).length, 1);
+  assert.deepEqual(sheet.attendance_window.sessions.map((x) => [x.clock_in_time, x.clock_out_time]), [["07:00", "11:00"], ["13:00", "17:00"]]);
+  assert.deepEqual([sheet.start_time, sheet.end_time], ["07:15", "11:00"], "the reviewer's correction is never overwritten");
+  const view = afternoon.body.data.timesheet_draft;
+  assert.deepEqual([view.clock_in_time, view.clock_out_time, view.split], ["13:00", "17:00", true], "the summary pairs the afternoon clock-in with the afternoon clock-out");
+  assert.equal(view.times_note, splitSessionsNote(sheet.attendance_window.sessions));
+  const split = sheet.server_checks.flags.find((f) => f.code === "ATTENDANCE_SPLIT_SESSIONS");
+  assert.deepEqual([split?.severity, /07:00–11:00, 13:00–17:00/.test(split?.message)], ["warning", true]);
+
+  const frozen = JSON.stringify(sheet);
+  for (const [action, id, at] of [[clockOut, ids.out1, T0 + 4 * H], [clockOut, ids.out2, T0 + 10 * H]]) {
+    const replay = await call(action, db, "u_supervisor", card, { at: at + 60000, clientEventId: id });
+    assert.deepEqual([replay.status, replay.body.data.replayed, replay.body.data.timesheet_draft.outcome], [200, true, "unchanged"]);
+  }
+  assert.equal(JSON.stringify(sheet), frozen, "replaying either clock-out changes nothing");
+  assert.deepEqual([sheets(db).length, db.attendance_events.length, sheet.attendance_evidence_ids.length], [1, 4, 4]);
+  assert.deepEqual(sheet.hours_breakdown, { normal: 0, ot_15: 0, ot_20: 0 }, "this path never calculates hours");
+  assert.equal(sheet.approved_by, null);
+});
+
+test("an untouched single-session fill is replaced by nothing (not a bridged window) when a second session starts", async () => {
+  const { db, qr } = await world();
+  const card = { badge_token: qr("u_tech"), pin: PIN.tech, dispatch_card_id: "job_mine" };
+  await call(clockIn, db, "u_supervisor", card);
+  await call(clockOut, db, "u_supervisor", card, { at: T0 + 4 * H });
+  assert.deepEqual([sheets(db)[0].start_time, sheets(db)[0].end_time], ["07:00", "11:00"]);
+  await call(clockIn, db, "u_supervisor", card, { at: T0 + 6 * H });
+  assert.deepEqual([sheets(db)[0].start_time, sheets(db)[0].end_time], [null, null], "cleared as soon as the day is known to be split");
+  assert.equal(sheets(db)[0].attendance_window.sessions.length, 2);
+});
+
+test("induction is advisory for attendance and judged the same way by check-worker and clock-in, at the same moment", async () => {
+  const { db, qr } = await world();
+  // The induction is valid on the Job Card's scheduled start but has expired by the clock-in moment.
+  db.mine_site_inductions[0].expiry_date = "2026-12-14T04:00:00.000Z";
+  db.dispatch_cards[0].scheduled_start = "2026-12-13T05:00:00.000Z";
+  const check = await call(identifyKioskWorker, db, "u_supervisor", { staff_id: "260001", dispatch_card_id: "job_mine" });
+  const inn = await call(clockIn, db, "u_supervisor", { badge_token: qr("u_tech"), pin: PIN.tech, dispatch_card_id: "job_mine" });
+  assert.deepEqual([check.body.data.induction.status, check.body.data.induction.clock_action], ["EXCEPTION", "allowed"]);
+  assert.equal(inn.status, 201, "an induction exception never refuses the clock action (advisory policy)");
+  assert.deepEqual(inn.body.data.induction, { status: check.body.data.induction.status, message: check.body.data.induction.message });
+  const sheet = sheets(db)[0];
+  assert.deepEqual(sheet.induction_exceptions.map((x) => [x.clock_in_event_id, x.code]), [[db.attendance_events[0].id, "MINE_INDUCTION_EXPIRED"]]);
+  assert.equal(sheet.server_checks.flags.find((f) => f.code === "INDUCTION_EXCEPTION")?.severity, "warning");
+  // A worker with no induction at all: same answer on both paths, and still recorded.
+  const legacyCheck = await call(identifyKioskWorker, db, "u_supervisor", { staff_id: "ORW-ABCDEF", dispatch_card_id: "job_mine" });
+  const legacyIn = await call(clockIn, db, "u_supervisor", { staff_id: "ORW-ABCDEF", pin: PIN.legacy, dispatch_card_id: "job_mine" });
+  assert.deepEqual([legacyCheck.body.data.induction.status, legacyIn.body.data.induction.status, legacyIn.status], ["EXCEPTION", "EXCEPTION", 201]);
+  // A valid induction records no exception.
+  const { db: db2, qr: qr2 } = await world();
+  await call(clockIn, db2, "u_supervisor", { badge_token: qr2("u_tech"), pin: PIN.tech, dispatch_card_id: "job_mine" });
+  assert.equal(sheets(db2)[0].induction_exceptions, undefined);
 });

@@ -8,14 +8,19 @@
 //    the Technician, Job Card and site date, with the clock-in linked as attendance evidence. If that day's
 //    Timesheet already exists it is reused, never duplicated: a Draft (or a record returned for correction) gets the
 //    clock-in linked to it, and a record already further along is left untouched.
-//  * Any clock-out that closes a session whose clock-in is linked to an editable Timesheet completes the recorded
-//    window: the clock-out is linked and, when the shift starts and ends on the same site date, start and end times
-//    are filled from the server's clock events (site time). An overnight or over-long shift is NOT guessed: the times
-//    stay empty with a note for the reviewer.
+//  * Every actual clock-in/clock-out pair is kept as its own session in attendance_window.sessions, so a split shift
+//    (07:00-11:00 and 13:00-17:00) stays two pairs on one draft and a break is never bridged into one window.
+//  * Start and end times are filled from server clock events (site time) ONLY when the day has exactly one completed,
+//    same-site-date session and nobody has entered times yet. They are never overwritten: a reviewer's correction is
+//    always kept. When a second session arrives, times that this module filled and nobody changed are removed (they
+//    no longer describe the day) and the Timesheet is flagged for review; an edited value stays as the reviewer left
+//    it. Overnight, over-long, same-minute or out-of-order sessions never produce a window.
 //  * It never fills Normal / 1.5 / 2.0 hours, never signs for the worker, never submits, acknowledges or approves.
 //    The draft starts with zero hours, which cannot be submitted (dispatchController.submitWorksheet). The existing
 //    review chain (worker sign-off, customer acknowledgement, Supervisor approval) still decides when hours count for
 //    payroll or billing. Overtime rules, offline capture and signed-paper differences wait for their own decisions.
+//  * An induction exception at kiosk clock-in (advisory for attendance, see attendance/inductionStatus.js) is recorded
+//    on the draft so the reviewer sees it before approval.
 //  * Replays (same client_event_id) only describe the linked draft; they never write.
 //  * It lives OUTSIDE src/attendance/ (which stays evidence-only) and subscribes to saved clock events in router.js.
 import { randomBytes } from "node:crypto";
@@ -26,7 +31,10 @@ export const KIOSK_DRAFT_ORIGIN = "attendance_kiosk";
 const EDITABLE = new Set(["Draft", "Returned_For_Correction"]);
 export const OVERNIGHT_NOTE = "The shift did not start and end on the same site date (or ran longer than allowed), so the start and end times were not filled in. Enter them during review.";
 export const SAME_MINUTE_NOTE = "Clock-in and clock-out were in the same minute, so the start and end times were not filled in.";
-export const SEVERAL_SESSIONS_NOTE = "More than one clock-in was recorded for this day. Start is the first clock-in and end the last clock-out; breaks between them are not deducted. Check them before entering hours.";
+export const REVIEWER_TIMES_KEPT_NOTE = "Start and end times were already entered, so they were kept as they are. Compare them with the clock session.";
+export const sessionsLabel = (sessions) => sessions.map((s) => `${s.clock_in_time || "?"}–${s.clock_out_time || "open"}`).join(", ");
+export const splitSessionsNote = (sessions) =>
+  `More than one clock session was recorded for this day (${sessionsLabel(sessions)}). The Timesheet holds one start and end, so it was not filled from the clock; any times already entered were kept. Check the times and the break before entering hours.`;
 
 // "HH:MM" on the site clock (Harare, fixed offset; same provisional offset the events use for their site date).
 export function siteClockTime(iso, offsetMinutes = ATTENDANCE_POLICY.site_utc_offset_minutes) {
@@ -48,28 +56,76 @@ export function timesheetForEvent(db, eventId) {
   return (db.field_worksheets || []).find((sheet) => !sheet.superseded_by && (sheet.attendance_evidence_ids || []).includes(eventId)) || null;
 }
 
-// The safe summary returned to the kiosk screen. No hours, pay, sign-off or personal fields.
-export function draftView(sheet, outcome) {
+function sessionFor(sheet, eventId) {
+  return (sheet?.attendance_window?.sessions || []).find((s) => s.clock_in_event_id === eventId || s.clock_out_event_id === eventId) || null;
+}
+
+// The safe summary returned to the kiosk screen: the session this event belongs to, every session's times, and the
+// Timesheet's current start/end. No hours, pay, sign-off or personal fields.
+export function draftView(sheet, outcome, eventId) {
   if (!sheet) return null;
+  const sessions = sheet.attendance_window?.sessions || [];
+  const current = sessionFor(sheet, eventId);
   return {
     id: sheet.id, status: sheet.status, work_date: sheet.work_date, dispatch_card_id: sheet.dispatch_card_id,
     start_time: sheet.start_time || null, end_time: sheet.end_time || null,
-    clock_in_time: sheet.attendance_window?.clock_in_time || null, clock_out_time: sheet.attendance_window?.clock_out_time || null,
+    clock_in_time: current?.clock_in_time || null, clock_out_time: current?.clock_out_time || null,
+    sessions: sessions.map((s) => ({ clock_in_time: s.clock_in_time || null, clock_out_time: s.clock_out_time || null })),
+    split: sessions.length > 1,
     times_note: sheet.attendance_window?.note || null, outcome
   };
 }
 
+const sameTimes = (sheet, filled) => (sheet.start_time || null) === (filled?.start_time || null) && (sheet.end_time || null) === (filled?.end_time || null);
+
+// Decide the Timesheet's start/end from its sessions without ever overwriting a person's entry.
+function reconcileTimes(sheet) {
+  const window = sheet.attendance_window;
+  const sessions = window.sessions;
+  const untouched = sameTimes(sheet, window.filled); // still exactly what this module last filled (or still empty)
+  const only = sessions.length === 1 ? sessions[0] : null;
+  if (only?.clock_out_event_id && only.usable) {
+    if (!sheet.start_time && !sheet.end_time) {
+      sheet.start_time = only.clock_in_time;
+      sheet.end_time = only.clock_out_time;
+      window.filled = { start_time: only.clock_in_time, end_time: only.clock_out_time };
+      window.note = null;
+    } else {
+      window.note = untouched ? null : REVIEWER_TIMES_KEPT_NOTE;
+    }
+  } else {
+    if (window.filled && untouched) { sheet.start_time = null; sheet.end_time = null; }
+    if (untouched) window.filled = null;
+    window.note = sessions.length > 1 ? splitSessionsNote(sessions)
+      : only?.clock_out_event_id ? (only.reason === "same_minute" ? SAME_MINUTE_NOTE : OVERNIGHT_NOTE) : null;
+  }
+  window.times_set = Boolean(window.filled) && sameTimes(sheet, window.filled) && Boolean(sheet.start_time);
+}
+
+function recordInductionException(sheet, event, induction) {
+  if (induction?.status !== "EXCEPTION") return;
+  const list = sheet.induction_exceptions || [];
+  if (list.some((item) => item.clock_in_event_id === event.id)) return;
+  sheet.induction_exceptions = [...list, { clock_in_event_id: event.id, code: induction.code, reason: induction.reason, recorded_at: event.server_time }];
+}
+
+function openSession(event) {
+  return { clock_in_event_id: event.id, clock_in_at: event.server_time, clock_in_time: siteClockTime(event.server_time), clock_in_site_date: event.site_date,
+    clock_out_event_id: null, clock_out_at: null, clock_out_time: null, usable: false, reason: null };
+}
+
 // Kiosk clock-in. Returns { sheet, outcome } where outcome is "created", "linked" or "locked".
-export function startKioskDraft({ db, store, actor, technician, dispatch, event }) {
+export function startKioskDraft({ db, store, actor, technician, dispatch, event, induction }) {
   const now = new Date().toISOString();
   const existing = findDayTimesheet(db, { technicianId: technician.id, dispatchCardId: dispatch.id, workDate: event.site_date });
   if (existing) {
     if (!EDITABLE.has(existing.status)) return { sheet: existing, outcome: "locked" };
-    const before = { ...existing, attendance_evidence_ids: [...(existing.attendance_evidence_ids || [])] };
+    const before = JSON.parse(JSON.stringify(existing));
     existing.attendance_evidence_ids = unique([...(existing.attendance_evidence_ids || []), event.id]);
-    if (!existing.attendance_window?.clock_in_event_id) {
-      existing.attendance_window = { ...(existing.attendance_window || {}), clock_in_event_id: event.id, clock_in_at: event.server_time, clock_in_time: siteClockTime(event.server_time) };
-    }
+    existing.attendance_window = { sessions: [], filled: null, note: null, times_set: false, ...(existing.attendance_window || {}) };
+    existing.attendance_window.sessions = [...(existing.attendance_window.sessions || []), openSession(event)];
+    reconcileTimes(existing);
+    recordInductionException(existing, event, induction);
     existing.updated_at = now;
     existing.server_checks = classifyTimesheet(existing);
     store.audit(db, actor, "field_worksheet", existing.id, "WORKSHEET_ATTENDANCE_LINKED", before, existing);
@@ -112,11 +168,9 @@ export function startKioskDraft({ db, store, actor, technician, dispatch, event 
     captured_offline_at: null,
     synced_at: null,
     attendance_evidence_ids: [event.id],
-    attendance_window: {
-      clock_in_event_id: event.id, clock_in_at: event.server_time, clock_in_time: siteClockTime(event.server_time),
-      clock_out_event_id: null, clock_out_at: null, clock_out_time: null, times_set: false, note: null
-    }
+    attendance_window: { sessions: [openSession(event)], filled: null, note: null, times_set: false }
   };
+  recordInductionException(sheet, event, induction);
   sheet.server_checks = classifyTimesheet(sheet);
   (db.field_worksheets ||= []).push(sheet);
   store.audit(db, actor, "field_worksheet", sheet.id, "WORKSHEET_CREATED_FROM_ATTENDANCE", null, sheet);
@@ -124,35 +178,27 @@ export function startKioskDraft({ db, store, actor, technician, dispatch, event 
 }
 
 // Any clock-out that closes a session. Returns null when the session's clock-in is not linked to a Timesheet,
-// otherwise { sheet, outcome } where outcome is "completed" or "locked".
+// otherwise { sheet, outcome } where outcome is "completed", "unchanged" or "locked".
 export function completeKioskDraft({ db, store, actor, event, session }) {
   const clockInId = session?.clock_in?.id;
   if (!clockInId) return null;
   const sheet = timesheetForEvent(db, clockInId);
   if (!sheet || sheet.technician_id !== event.technician_id) return null;
   if (!EDITABLE.has(sheet.status)) return { sheet, outcome: "locked" };
+  if (sessionFor(sheet, event.id)?.clock_out_event_id === event.id) return { sheet, outcome: "unchanged" }; // never twice
 
-  const before = { ...sheet, attendance_window: { ...(sheet.attendance_window || {}) } };
-  const window = { ...(sheet.attendance_window || {}) };
-  if (!window.clock_in_time) { window.clock_in_event_id = clockInId; window.clock_in_at = session.clock_in.at; window.clock_in_time = siteClockTime(session.clock_in.at); }
-  window.clock_out_event_id = event.id;
-  window.clock_out_at = event.server_time;
-  window.clock_out_time = siteClockTime(event.server_time);
-  const start = window.clock_in_time;
-  const end = window.clock_out_time;
-  const sameDay = event.site_date === sheet.work_date && !session.flags?.includes("longer_than_max_shift");
-  const linked = new Set(sheet.attendance_evidence_ids || []);
-  const clockIns = (db.attendance_events || []).filter((item) => linked.has(item.id) && item.event_type === "clock_in").length;
-  if (sameDay && toMinutes(end) > toMinutes(start)) {
-    sheet.start_time = start;
-    sheet.end_time = end;
-    window.times_set = true;
-    window.note = clockIns > 1 ? SEVERAL_SESSIONS_NOTE : null;
-  } else {
-    window.times_set = false;
-    window.note = sameDay ? SAME_MINUTE_NOTE : OVERNIGHT_NOTE;
-  }
-  sheet.attendance_window = window;
+  const before = JSON.parse(JSON.stringify(sheet));
+  const window = sheet.attendance_window = { sessions: [], filled: null, note: null, times_set: false, ...(sheet.attendance_window || {}) };
+  window.sessions = [...(window.sessions || [])];
+  let pair = window.sessions.find((s) => s.clock_in_event_id === clockInId);
+  if (!pair) { pair = openSession({ id: clockInId, server_time: session.clock_in.at, site_date: session.site_date }); window.sessions.push(pair); }
+  Object.assign(pair, { clock_out_event_id: event.id, clock_out_at: event.server_time, clock_out_time: siteClockTime(event.server_time) });
+  const sameDate = (pair.clock_in_site_date || session.site_date) === sheet.work_date && event.site_date === sheet.work_date;
+  const withinShift = !session.flags?.includes("longer_than_max_shift");
+  const forward = toMinutes(pair.clock_out_time) > toMinutes(pair.clock_in_time) && Date.parse(pair.clock_out_at) > Date.parse(pair.clock_in_at);
+  pair.usable = sameDate && withinShift && forward;
+  pair.reason = pair.usable ? null : !sameDate || !withinShift ? "not_same_day" : "same_minute";
+  reconcileTimes(sheet);
   sheet.attendance_evidence_ids = unique([...(sheet.attendance_evidence_ids || []), event.id]);
   sheet.updated_at = new Date().toISOString();
   sheet.server_checks = classifyTimesheet(sheet);
@@ -162,21 +208,21 @@ export function completeKioskDraft({ db, store, actor, event, session }) {
 
 // The clock-event subscriber registered in router.js (see attendance/clockEventHooks.js).
 //  saved + kiosk clock-in on a Job Card -> start or reuse the day's draft
-//  saved + any clock-out                -> complete the window of the draft linked to the session's clock-in
+//  saved + any clock-out                -> complete the session of the draft linked to the session's clock-in
 //  replayed                             -> describe the linked draft only, never write
 // It also tells the clock handler to hold back the own-phone "Start Timesheet" prefill when the day's Timesheet
 // already exists, so that prefill can never lead to a duplicate.
-export function kioskTimesheetClockHook({ phase, db, store, actor, technician, dispatch, event, session }) {
+export function kioskTimesheetClockHook({ phase, db, store, actor, technician, dispatch, event, session, induction }) {
   let result = null;
   if (phase === "replayed") {
     const linked = timesheetForEvent(db, event.id);
     result = linked ? { sheet: linked, outcome: "unchanged" } : null;
   } else if (event.event_type === "clock_in" && event.capture_channel === "shared_kiosk" && dispatch) {
-    result = startKioskDraft({ db, store, actor, technician, dispatch, event });
+    result = startKioskDraft({ db, store, actor, technician, dispatch, event, induction });
   } else if (event.event_type === "clock_out") {
     result = completeKioskDraft({ db, store, actor, event, session });
   }
   const dayExists = Boolean(session?.dispatch_card_id
     && findDayTimesheet(db, { technicianId: technician.id, dispatchCardId: session.dispatch_card_id, workDate: session.site_date }));
-  return { data: result ? { timesheet_draft: draftView(result.sheet, result.outcome) } : {}, suppressTimesheetPrefill: dayExists };
+  return { data: result ? { timesheet_draft: draftView(result.sheet, result.outcome, event.id) } : {}, suppressTimesheetPrefill: dayExists };
 }
