@@ -59,13 +59,13 @@ test("DispatchScheduleWindowCard: edit controls are gated behind canManage, and 
 
 test("AttendancePage shows the actual window or an explicit missing-window notice, never a fabricated default", () => {
   const src = read("src/pages/AttendancePage.jsx");
-  assert.match(src, /No schedule window set for this dispatch\./);
+  assert.match(src, /No schedule is set for this Job Card\./);
   assert.match(src, /schedule_window/);
 });
 
 test("TimesheetFormModal shows the schedule window state without ever auto-filling the hours breakdown from it", () => {
   const src = read("src/components/TimesheetFormModal.jsx");
-  assert.match(src, /No schedule window set for this dispatch\. Hours must be entered manually below\./);
+  assert.match(src, /No schedule is set for this Job Card\. Hours must be entered manually below\./);
   assert.match(src, /Reference only -- hours below are still entered and confirmed manually\./);
   const windowBlock = src.match(/scheduleWindow !== undefined[\s\S]*?\)\)\}/)?.[0] || "";
   assert.ok(windowBlock.length > 0, "schedule window render block not found");

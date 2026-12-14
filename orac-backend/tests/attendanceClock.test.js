@@ -72,7 +72,7 @@ test("dark by default: flag off answers 409 FEATURE_DISABLED to a permitted role
   assert.deepEqual([db.attendance_events.length, db.audit_logs.length, db.attendance_pin_credentials[0].failed_attempts], [0, 0, 0]);
 });
 
-test("an opted-in Staff ID clocks in and out with the existing PIN, roster, retry and audit checks", async () => {
+test("a Supervisor kiosk clocks a Technician in and out with their Staff ID, PIN, roster, retry and audit checks", async () => {
   const { db } = await world();
   const card = staffCardAssetsForWrite(db, "u_tech");
   card.attendance_enabled = true;
@@ -88,7 +88,14 @@ test("an opted-in Staff ID clocks in and out with the existing PIN, roster, retr
   assert.equal((await call(clockIn, db, "u_sup2", request)).body.code, "ATTENDANCE_SUPERVISOR_NOT_ASSIGNED");
   assert.equal((await call(clockIn, db, "u_supervisor", request)).body.data.event.capture_channel, "shared_kiosk");
   assert.equal((await call(clockIn, db, "u_supervisor", request)).status, 200);
-  assert.equal((await call(clockOut, db, "u_tech", { badge_token, pin: PIN, dispatch_card_id: "d1" })).status, 201);
+  const clockedOut = await call(clockOut, db, "u_supervisor", { badge_token, pin: PIN, dispatch_card_id: "d1" });
+  assert.equal(clockedOut.status, 201);
+  assert.equal(clockedOut.body.data.event.capture_channel, "shared_kiosk");
+  for (const event of db.attendance_events) {
+    assert.equal(event.technician_id, "u_tech");
+    assert.equal(event.recorded_by_user_id, "u_supervisor");
+    assert.equal(event.dispatch_card_id, "d1");
+  }
   assert.equal(db.attendance_events.length, 2);
   assert.ok(db.attendance_events[0].badge_id.startsWith("staff-card-"));
   assert.ok(!JSON.stringify(db.attendance_events).includes(badge_token));

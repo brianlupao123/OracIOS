@@ -15,7 +15,7 @@ const FLAG_LABELS = {
   next_clock_in_without_clock_out: "Previous shift unclosed",
   open_longer_than_max_shift: "Open shift overdue",
   clock_out_without_clock_in: "Orphan clock-out",
-  clock_out_on_different_dispatch: "Closed on different dispatch",
+  clock_out_on_different_dispatch: "Clocked out on a different Job Card",
   longer_than_max_shift: "Shift exceeded max open window"
 };
 
@@ -61,7 +61,7 @@ export default function AttendanceHistoryPanel({ mode, dispatchFilter = "", refr
     }
   };
 
-  const title = mode === "kiosk" ? "Assigned dispatch attendance & anomalies" : "My attendance history";
+  const title = mode === "kiosk" ? "Attendance and exceptions by Job Card" : "My attendance history";
 
   return (
     <Panel header={<SectionTitle>{title}</SectionTitle>}>
@@ -92,7 +92,7 @@ export default function AttendanceHistoryPanel({ mode, dispatchFilter = "", refr
                         <span className="font-semibold text-orac-text-primary">{s.technician_name}</span>
                       )}
                       <span className="text-ux-secondary text-orac-text-secondary">
-                        {s.dispatch_number || s.dispatch_card_id || "No dispatch"} · {s.site_date}
+                        {s.dispatch_number || s.dispatch_card_id || "No Job Card"} · {s.site_date}
                       </span>
                     </div>
                     <Badge tone={s.is_anomaly ? "warning" : s.status === "closed" ? "success" : "info"}>

@@ -77,8 +77,9 @@ export default function DispatchJobCardPage({ user }) {
   const canQuote = canAccessRoute(user.role, "/quotations") && workflow.quotation?.id;
   const canFinance = canAccessRoute(user.role, "/finance") && workflow.purchase_order?.id;
   const sheetCounts = evidence.timesheets || {};
+  const alreadyInvoiced = exceptions.already_invoiced === true;
   const invoiceBlock = exceptions.invoice_readiness;
-  const canManageRoster = ["Admin", "Operations"].includes(user.role)
+  const canManageRoster = !alreadyInvoiced && ["Admin", "Operations"].includes(user.role)
     && String(identity.status || "active").trim().toLowerCase() === "active";
 
   return <main data-evidence="dispatch-job-card" className="min-w-0 space-y-5">
@@ -135,8 +136,9 @@ export default function DispatchJobCardPage({ user }) {
       <h2 id="job-card-exceptions" className="text-base font-semibold text-orac-slate dark:text-white">Controls and exceptions</h2>
       <div className="mt-4 space-y-3 text-sm">
         {exceptions.started_before_po && <p data-evidence="job-card-started-before-po" className="rounded-md border border-amber-200 bg-amber-50 px-3 py-2 text-amber-900">Legacy exception: this dispatch started before purchase-order verification. It does not authorise new work without a verified PO.</p>}
-        {invoiceBlock && <p data-evidence="job-card-invoice-readiness" className="rounded-md border border-slate-200 bg-slate-50 px-3 py-2 text-slate-700">Pricing review: {invoiceBlock.message || invoiceBlock.code}. No invoice is created from this page.</p>}
-        {!exceptions.started_before_po && !invoiceBlock && <p className="text-slate-600">No current exception was returned for this Job Card.</p>}
+        {alreadyInvoiced && <p data-evidence="job-card-already-invoiced" className="rounded-md border border-orac-border-default bg-orac-surface-muted px-3 py-2 text-orac-text-primary">This Job Card has been invoiced. Its roster is read only.</p>}
+        {!alreadyInvoiced && invoiceBlock && <p data-evidence="job-card-invoice-readiness" className="rounded-md border border-slate-200 bg-slate-50 px-3 py-2 text-slate-700">Pricing review: {invoiceBlock.message || invoiceBlock.code}. No invoice is created from this page.</p>}
+        {!exceptions.started_before_po && !alreadyInvoiced && !invoiceBlock && <p className="text-slate-600">No current exception was returned for this Job Card.</p>}
       </div>
       <p className="mt-4 text-xs text-slate-500">Record trail: {evidence.audit?.available ? `${evidence.audit.event_count || 0} authorised events available` : "not available to this role"}. Actions remain governed by server permissions.</p>
       <div className="mt-4 flex flex-wrap gap-3">

@@ -117,3 +117,20 @@ test("Invoice readiness keeps V5 calculation unavailable and refuses field roles
   const denied = response();
   assert.throws(() => getDispatchInvoiceReadiness(request(data, "technician"), denied), { status: 403 });
 });
+
+test("Job Card reports the active invoice lock and omits pre-invoice guidance", () => {
+  const data = db();
+  data.quotes[0].status = "Invoiced";
+  data.invoices.push({ id: "invoice-1", dispatch_card_id: "dispatch-1", status: "issued" });
+  const locked = response();
+  getDispatchJobCard(request(data, "admin"), locked);
+  assert.equal(locked.body.data.exceptions.already_invoiced, true);
+  assert.equal(locked.body.data.exceptions.invoice_readiness, null);
+  assert.equal(locked.body.data.assignment.roster[0].name, "Technician");
+
+  data.invoices[0].status = "voided";
+  const reopened = response();
+  getDispatchJobCard(request(data, "admin"), reopened);
+  assert.equal(reopened.body.data.exceptions.already_invoiced, false);
+  assert.equal(reopened.body.data.exceptions.invoice_readiness.code, "QUOTE_NOT_READY_FOR_INVOICE");
+});

@@ -53,3 +53,13 @@ test("Invoice readiness is a commercial read model, not an invoice writer or V5 
   assert.match(page, /v5-invoice-calculation-blocked/);
   assert.doesNotMatch(page, /method:\s*"POST"/);
 });
+
+test("an invoiced Job Card shows the lock, keeps the assigned team visible and hides roster changes", () => {
+  const page = read("src/pages/DispatchJobCardPage.jsx");
+  assert.match(page, /const alreadyInvoiced = exceptions\.already_invoiced === true/);
+  assert.match(page, /const canManageRoster = !alreadyInvoiced/);
+  assert.match(page, /canManageRoster && <DispatchRosterCard/);
+  assert.match(page, /!canManageRoster && Array\.isArray\(assignment\.roster\)/);
+  assert.match(page, /alreadyInvoiced && <p data-evidence="job-card-already-invoiced"/);
+  assert.match(page, /!alreadyInvoiced && invoiceBlock && <p data-evidence="job-card-invoice-readiness"/);
+});

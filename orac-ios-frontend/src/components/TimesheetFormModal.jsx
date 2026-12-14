@@ -268,7 +268,7 @@ export default function TimesheetFormModal({ isOpen, onClose, user, dispatches, 
                   Dispatch scheduled shift: {scheduleWindow.start_time}{"–"}{scheduleWindow.end_time}{scheduleWindow.crosses_midnight ? " (next day)" : ""}. Reference only -- hours below are still entered and confirmed manually.
                 </p>
               : <p className="text-ux-caption text-orac-text-secondary" data-evidence="timesheet-schedule-window-missing">
-                  No schedule window set for this dispatch. Hours must be entered manually below.
+                  No schedule is set for this Job Card. Hours must be entered manually below.
                 </p>
           )}
           {attendanceContext && (

@@ -163,12 +163,12 @@ export default function AttendancePage({ user }) {
         <div className="space-y-5">
           {dispatches.length === 0 && (
             <Notice variant="warning">
-              No active dispatches are currently assigned to your account. Operations must roster you onto an active dispatch before you can clock in.
+              No active Job Cards are assigned to you. Ask Operations to add you to a Job Card before you clock in.
             </Notice>
           )}
           {mode === "own" && selfOpenDispatchId && (
             <Notice variant="info">
-              You currently have an open attendance shift on dispatch {dispatches.find((d) => d.id === selfOpenDispatchId)?.dispatch_number || selfOpenDispatchId}.
+              You are still clocked in on Job Card {dispatches.find((d) => d.id === selfOpenDispatchId)?.dispatch_number || selfOpenDispatchId}.
             </Notice>
           )}
           <div className="grid gap-5 lg:grid-cols-2">
@@ -176,9 +176,9 @@ export default function AttendancePage({ user }) {
               <div role="group" aria-label="Clock action" className="space-y-4">
                 {!online && <Notice variant="warning">You are offline. Clock actions need a connection and are never saved for later.</Notice>}
 
-                <Field id="attendance-dispatch" label="Active assigned dispatch" required hint="Only active dispatches assigned to you are shown.">
+                <Field id="attendance-dispatch" label="Assigned Job Card" required hint="Only your active Job Cards appear here.">
                   <Select id="attendance-dispatch" value={dispatchCardId} onChange={(event) => setDispatchCardId(event.target.value)} disabled={busy || dispatches.length === 0}>
-                    <option value="">Select an active dispatch</option>
+                    <option value="">Select a Job Card</option>
                     {dispatches.map((d) => (
                       <option key={d.id} value={d.id}>{d.dispatch_number || d.id}</option>
                     ))}
@@ -194,7 +194,7 @@ export default function AttendancePage({ user }) {
                         Scheduled shift: {window.start_time}{"–"}{window.end_time}{window.crosses_midnight ? " (next day)" : ""}
                       </p>
                     : <p className="text-ux-caption text-orac-text-secondary" data-evidence="attendance-schedule-window-missing">
-                        No schedule window set for this dispatch.
+                        No schedule is set for this Job Card.
                       </p>;
                 })()}
 

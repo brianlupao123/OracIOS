@@ -109,7 +109,7 @@ export default function AdminUserFormModal({ isOpen, data, clients, onClose, onS
             <div className="grid gap-3 sm:grid-cols-2">
               <Field id="user-national-id" label="National ID number" hint="Kept for payroll records only. Existing ID is not loaded into this form; leave blank to keep it unchanged."><Input id="user-national-id" name="national_id" maxLength={32} autoComplete="off" defaultValue={data?.national_id || ""} /></Field>
             </div>
-            {isEdit && <label className="flex items-start gap-2 text-ux-caption text-orac-danger-text"><Input type="checkbox" name="clear_national_id" value="true" className="!w-auto mt-0.5" /><span>Clear the saved National ID from this Technician profile</span></label>}
+            {isEdit && <label htmlFor="user-clear-national-id" className="flex items-start gap-2 text-ux-caption text-orac-danger-text"><Input id="user-clear-national-id" type="checkbox" name="clear_national_id" value="true" className="!w-auto mt-0.5" /><span>Clear the saved National ID from this Technician profile</span></label>}
           </fieldset>
         )}
 
@@ -134,7 +134,7 @@ export default function AdminUserFormModal({ isOpen, data, clients, onClose, onS
               <Field id="user-bank-branch" label="Bank branch code"><Input id="user-bank-branch" name="bank_branch" maxLength={16} autoComplete="off" defaultValue={data?.bank_branch || ""} /></Field>
             </div>
             {isEdit && <label className="flex items-start gap-2 text-ux-caption text-orac-danger-text"><Input type="checkbox" name="clear_payment_details" value="true" className="!w-auto mt-0.5" /><span>Clear all saved bank and EcoCash details for this Technician</span></label>}
-            <p className="text-ux-caption text-orac-text-muted">Assign work sites through the Operations dispatch roster. Set approved wage rates through the governed Finance rate books; this account form does not create or change payroll rates.</p>
+            <p className="text-ux-caption text-orac-text-muted">Assign work sites through the Operations Job Card roster. Set approved wage rates through the governed Finance rate books; this account form does not create or change payroll rates.</p>
           </fieldset>
         )}
 

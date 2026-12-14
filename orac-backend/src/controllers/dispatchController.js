@@ -141,7 +141,8 @@ export const getDispatchJobCard = (req, res) => {
   const auditAllowed = hasPermission(actor, "viewAudit");
   const assignedTechnicianIds = new Set([job.assigned_technician_id, ...(job.assigned_technician_ids || [])].filter(Boolean));
   const roster = (req.db.users || []).filter((item) => assignedTechnicianIds.has(item.id) && item.role === roles.TECHNICIAN && item.is_active !== false);
-  const invoiceBlock = invoiceReadinessBlock(req.db, job);
+  const alreadyInvoiced = dispatchHasActiveInvoice(req.db, job);
+  const invoiceBlock = alreadyInvoiced ? null : invoiceReadinessBlock(req.db, job);
 
   // S-10 Mine Induction Gate
   const mineSite = job.mine_site || quote?.mine_site || quote?.site_location || job.site_id || "";
@@ -232,6 +233,7 @@ export const getDispatchJobCard = (req, res) => {
       },
       exceptions: {
         started_before_po: Boolean(job.started_before_po || po?.started_before_po),
+        already_invoiced: alreadyInvoiced,
         invoice_readiness: invoiceBlock ? { code: invoiceBlock.code, message: invoiceBlock.message } : null
       },
       capabilities: {
