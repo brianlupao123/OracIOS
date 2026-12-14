@@ -16,6 +16,7 @@ export function decorateStaffCard(model, issued) {
     expires_on: expiry, expires_label: expiry ? dates.format(new Date(expiry + "T12:00:00Z")) : null,
     issued_label: model.last_issued_at ? dates.format(new Date(model.last_issued_at)) : null,
     card_status: !code ? "Legacy issue" : expiry && expiry < staffCardDay() ? "Expired" : "Active",
+    attendance_enabled: model.role === "Technician" && Boolean(issued?.attendance_expires_at),
     verification_code: code, qr_rows: qrRows
   };
 }
@@ -63,12 +64,13 @@ export function renderStaffIdCardHtml(input) {
   const portrait = card.photo_data_url ? `<img alt="Staff portrait" src="${e(card.photo_data_url)}">` : "Photo not supplied";
   const head = label => `<div class="card-head"><img alt="" src="${logo}"><div><div class="brand">ORAC Systems</div><div class="owner">Handon Enterprises (Pvt) Ltd</div></div><div class="label">${label}</div></div>`;
   const issued = (card.reissue_count > 0 ? `Reissued ${card.reissue_count} time${card.reissue_count === 1 ? "" : "s"} · last ` : "Issued ") + (card.issued_label || "—");
+  const scanUse = card.attendance_enabled ? "Clock in or out under Attendance with your PIN." : "Administration → Verify Staff Card.";
   const verification = card.verification_code
-    ? `<div>${qrSvg(card.qr_rows)}</div><div class="verify"><strong>Verify this card</strong>Administration → Verify Staff Card.<br>Scan the code or enter it manually.<div class="code">${e(card.verification_code)}</div></div>`
+    ? `<div>${qrSvg(card.qr_rows)}</div><div class="verify"><strong>${card.attendance_enabled ? "Scan for attendance" : "Verify this card"}</strong>${scanUse}<br>Scan the code or enter it manually.<div class="code">${e(card.verification_code)}</div></div>`
     : '<div class="no-qr">Legacy card</div><div class="verify"><strong>Verification unavailable</strong>Ask Administration to reissue this card to enable scanning.</div>';
   return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'"><title>ORAC Staff ID</title><style>${styles}</style></head>
 <body><main class="sheet" aria-label="Staff ID Card front and back">
 <section class="face" aria-label="Front">${head("STAFF ID CARD")}<div class="front-main"><div class="portrait">${portrait}</div><div><h1 class="person">${e(card.name)}</h1><div class="person-detail">${e([card.role, card.trade].filter(Boolean).join(" · "))}</div><div class="id-label">ORAC Staff ID (not a payroll number)</div><div class="id-number">${e(card.staff_id)}</div><div class="status">${e(card.card_status)}${card.expires_label ? " · Expires " + e(card.expires_label) : ""}</div></div></div><div class="foot"><span>${e(issued)}</span><span>ORAC STAFF IDENTIFICATION</span></div></section>
-<section class="face" aria-label="Back">${head("CARD VERIFICATION")}<div class="back-main">${verification}</div><div class="foot"><span>Return to ORAC Systems, Harare.</span><span>Staff identification only</span></div></section>
+<section class="face" aria-label="Back">${head("CARD VERIFICATION")}<div class="back-main">${verification}</div><div class="foot"><span>Return to ORAC Systems, Harare.</span><span>${card.attendance_enabled ? "Attendance requires PIN" : "Staff identification only"}</span></div></section>
 </main></body></html>`;
 }

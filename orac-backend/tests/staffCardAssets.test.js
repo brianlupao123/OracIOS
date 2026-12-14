@@ -44,7 +44,7 @@ test("card settings do not change existing printed expiry until reissue, and ver
   assert.equal(card.expires_on, null);
   assert.equal(card.issued.expires_on, "2099-12-31");
   assert.equal(world.events.length, 1);
-  assert.deepEqual(world.events[0].slice(-1)[0], { has_photo: false, expires_on: null });
+  assert.deepEqual(world.events[0].slice(-1)[0], { has_photo: false, expires_on: null, attendance_enabled: false });
   snapshotStaffCard(world, "tech");
   const next = card.issued.code;
   assert.notEqual(prior, next);
@@ -57,6 +57,30 @@ test("card settings do not change existing printed expiry until reissue, and ver
   assert.equal(staffCardVerificationStatus(world, next, now), "Expired");
   world.users[1].is_active = false;
   assert.equal(staffCardVerificationStatus(world, next, now), "Void");
+});
+
+test("Admin attendance setting applies at reissue and accepts missing fields from older settings clients", () => {
+  const world = data();
+  const card = staffCardAssetsForWrite(world, "tech");
+  snapshotStaffCard(world, "tech", +now);
+  assert.equal(card.issued.attendance_expires_at, null);
+  const res = reply();
+  saveStaffCardSettings(request(world, "admin", {
+    photo_data_url: null, expires_on: null, attendance_enabled: true
+  }), res);
+  assert.equal(res.body.data.attendance_enabled, true);
+  assert.equal(card.issued.attendance_expires_at, null);
+  saveStaffCardSettings(request(world, "admin", { photo_data_url: null, expires_on: null }), reply());
+  assert.equal(card.attendance_enabled, true);
+  snapshotStaffCard(world, "tech", +now);
+  assert.equal(card.issued.attendance_expires_at, "2027-06-11T22:15:00.000Z");
+
+  world.users[1].role = "Supervisor";
+  const refused = reply();
+  saveStaffCardSettings(request(world, "admin", {
+    photo_data_url: null, expires_on: null, attendance_enabled: true
+  }), refused);
+  assert.equal(refused.statusCode, 400);
 });
 
 test("non-admins cannot read settings or verify a Staff Card", () => {

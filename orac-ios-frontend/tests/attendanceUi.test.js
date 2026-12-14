@@ -20,6 +20,17 @@ const OK_DATA = (type = "clock_in", extra = {}) => ({
   technician: { id: "u_tech", name: "Tendai" }, state: type === "clock_in" ? "in" : "out", open_since: type === "clock_in" ? "2026-11-25T06:00:00.000Z" : null, evidence_only: true, ...extra
 });
 
+test("attendance accepts Staff ID QR codes and badges with the same PIN payload", () => {
+  const code = "SID1-00112233445566778899";
+  assert.deepEqual(model.acceptAttendanceScanPayload(code.toLowerCase()), { ok: true, token: code });
+  assert.deepEqual(model.acceptAttendanceScanPayload(TOKEN), { ok: true, token: TOKEN });
+  assert.deepEqual(model.acceptAttendanceScanPayload("https://example.invalid/card"), { ok: false });
+  assert.deepEqual(model.acceptAttendanceScanPayload("SID1-short"), { ok: false });
+  assert.deepEqual(model.buildClockPayload({ badgeToken: code, pin: PIN, clientEventId: "fixture" }), {
+    badge_token: code, pin: PIN, client_event_id: "fixture"
+  });
+});
+
 // ---------- role gating ----------
 test("the attendance route is open to exactly Technician and Supervisor", () => {
   assert.deepEqual([...ROUTE_ACCESS["/attendance"]].sort(), [ROLES.SUPERVISOR, ROLES.TECHNICIAN].sort());
@@ -91,7 +102,7 @@ test("manual badge entry and PIN entry are always rendered, independent of scann
   assert.ok(supportCheck > 0 && inputs[0].index < supportCheck, "badge input sits before, not inside, the scanner conditional");
   assert.doesNotMatch(page, /support\.supported &&[^?]*<Input id="attendance-badge"/);
   assert.match(page, /id="attendance-pin"/);
-  assert.match(page, /This browser cannot scan QR codes\. Type the badge code instead\./);
+  assert.match(page, /This browser cannot scan QR codes\. Type the card or badge code instead\./);
 });
 
 test("scannerSupport needs both a camera API and BarcodeDetector", () => {

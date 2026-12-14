@@ -68,6 +68,13 @@ export function acceptScannedPayload(raw) {
   return BADGE_TOKEN_SHAPE.test(token) ? { ok: true, token } : { ok: false };
 }
 
+export function acceptAttendanceScanPayload(raw) {
+  const token = normalizeBadgeToken(raw);
+  return /^SID1-[0-9A-F]{20}$/i.test(token)
+    ? { ok: true, token: token.toUpperCase() }
+    : acceptScannedPayload(token);
+}
+
 // Browser QR scanning needs getUserMedia and the BarcodeDetector API. Never assumed.
 export function scannerSupport(env = globalThis) {
   const hasCamera = Boolean(env?.navigator?.mediaDevices && typeof env.navigator.mediaDevices.getUserMedia === "function");

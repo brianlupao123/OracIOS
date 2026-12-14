@@ -1,9 +1,8 @@
 import { requirePermission, roles } from "../permissions.js";
 import { requestNowMs, IDEMPOTENCY_REPLAY_HEADER } from "../idempotency.js";
 import { attendanceEnabled, featureDisabled } from "./flag.js";
-import { verifyBadgeToken } from "./badge.js";
 import { validatePinFormat } from "./pin.js";
-import { authenticateBadgeAndPin, INVALID } from "./credentials.js";
+import { authenticateBadgeAndPin } from "./credentials.js";
 import { appendEvent, findByClientEventId, eventsOf } from "./eventStore.js";
 import { clockState } from "./sessions.js";
 import { validateClockDispatch } from "./dispatchScope.js";
@@ -43,15 +42,6 @@ function refuseCredentials(res, auth) {
   return refuse(res, auth.status, auth.code, auth.message, extra);
 }
 
-// A Technician session may present only that technician's own badge. Checked BEFORE any PIN is verified, so a
-// stolen or photographed badge presented from another technician's session cannot spend (or lock) the owner's PIN.
-function badgeIsOwnedBy(db, badgeToken, technicianId, nowMs) {
-  const token = verifyBadgeToken(badgeToken, nowMs);
-  if (!token.ok) return true; // unreadable/forged/expired: authenticateBadgeAndPin gives the one uniform refusal
-  const badge = (db.attendance_badges || []).find((row) => row.id === token.badgeId);
-  return Boolean(badge) && badge.technician_id === technicianId;
-}
-
 function eventView(event) {
   return {
     id: event.id, seq: event.seq, event_type: event.event_type, server_time: event.server_time, site_date: event.site_date,
@@ -69,10 +59,11 @@ function clockAction(eventType) {
     const nowMs = requestNowMs(req);
     const clientEventId = body.client_event_id.toLowerCase();
 
-    if (actor.role === roles.TECHNICIAN && !badgeIsOwnedBy(req.db, body.badge_token, actor.id, nowMs)) {
-      return refuseCredentials(res, INVALID);
-    }
-    const auth = await authenticateBadgeAndPin(req.db, { badgeToken: body.badge_token, pin: body.pin }, nowMs);
+    const auth = await authenticateBadgeAndPin(req.db, {
+      badgeToken: body.badge_token,
+      pin: body.pin,
+      expectedTechnicianId: actor.role === roles.TECHNICIAN ? actor.id : undefined
+    }, nowMs);
     if (!auth.ok) {
       if (auth.persist) {
         req.persistOnFailure = true;

@@ -144,7 +144,7 @@ export const postIssueStaffIdCard = (req, res) => {
   if (!lastStaffIdCardIssueDate(target)) {
     const blocked = validateIssueSettings(req, res, target, gate);
     if (blocked) return;
-    snapshotStaffCard(req.db, target.id);
+    snapshotStaffCard(req.db, target.id, gate.nowMs);
     const before = { worker_ref: target.worker_ref, staff_id_card_issued_at: null };
     target.staff_id_card_issued_at = new Date(gate.nowMs).toISOString();
     target.staff_id_card_last_issued_at = target.staff_id_card_issued_at;
@@ -196,7 +196,7 @@ export const postReissueStaffIdCard = (req, res) => {
   // repeated admin action is a genuinely new reissue); with a key, a retry of this exact call
   // is replayed above instead of reaching here a second time.
   if (validateIssueSettings(req, res, target, gate)) return;
-  snapshotStaffCard(req.db, target.id);
+  snapshotStaffCard(req.db, target.id, gate.nowMs);
   const before = { worker_ref: target.worker_ref, staff_id_card_reissue_count: target.staff_id_card_reissue_count || 0 };
   target.staff_id_card_reissue_count = (target.staff_id_card_reissue_count || 0) + 1;
   target.staff_id_card_last_issued_at = new Date(gate.nowMs).toISOString();

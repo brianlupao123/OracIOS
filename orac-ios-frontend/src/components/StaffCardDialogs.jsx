@@ -12,6 +12,7 @@ import Input from "./ui/Input.jsx";
 export function StaffCardSettings({ staff, onClose }) {
   const [photo, setPhoto] = useState("");
   const [expiry, setExpiry] = useState("");
+  const [attendanceEnabled, setAttendanceEnabled] = useState(false);
   const [phase, setPhase] = useState("loading");
   const [fetchAttempt, setFetchAttempt] = useState(0);
   const [error, setError] = useState("");
@@ -25,6 +26,7 @@ export function StaffCardSettings({ staff, onClose }) {
       if (!alive) return;
       setPhoto(data.photo_data_url || "");
       setExpiry(data.expires_on || "");
+      setAttendanceEnabled(data.attendance_enabled === true);
       setPhase("editing");
     }).catch(err => {
       if (!alive) return;
@@ -40,7 +42,11 @@ export function StaffCardSettings({ staff, onClose }) {
     setPhase("saving");
     setError("");
     try {
-      await admin.saveStaffCardSettings(staff.id, { photo_data_url: photo || null, expires_on: expiry || null });
+      await admin.saveStaffCardSettings(staff.id, {
+        photo_data_url: photo || null,
+        expires_on: expiry || null,
+        attendance_enabled: staff.role === "Technician" ? attendanceEnabled : undefined
+      });
       onClose(true);
     } catch (err) {
       setError(err.message);
@@ -66,6 +72,13 @@ export function StaffCardSettings({ staff, onClose }) {
             <Input type="date" id="staff-card-expiry" value={expiry} onChange={event => setExpiry(event.target.value)}
               disabled={phase === "saving"} />
           </Field>
+          {staff.role === "Technician" && (
+            <label className="flex items-start gap-2 text-ux-secondary">
+              <Input type="checkbox" checked={attendanceEnabled} onChange={event => setAttendanceEnabled(event.target.checked)}
+                disabled={phase === "saving"} className="mt-1 !h-4 !min-h-0 !w-4 shrink-0" />
+              <span>Use the issued card for attendance. The Technician still enters their private PIN.</span>
+            </label>
+          )}
           <div className="flex flex-wrap justify-end gap-2">
             <Button variant="secondary" onClick={() => onClose()} disabled={phase === "saving"}>Cancel</Button>
             <Button variant="primary" type="submit" disabled={phase === "saving" || photoBusy}>

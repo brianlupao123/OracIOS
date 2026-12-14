@@ -1,5 +1,6 @@
 import { randomBytes } from "node:crypto";
 import { isStaffIdEligible } from "./workerRef.js";
+import { ATTENDANCE_POLICY } from "./attendance/policy.js";
 
 const PHOTO_PREFIX = "data:image/jpeg;base64,";
 const MAX_PHOTO_CHARS = 180_000;
@@ -88,14 +89,18 @@ function staffCardIdentity(user) {
   };
 }
 
-export function snapshotStaffCard(db, id) {
+export function snapshotStaffCard(db, id, nowMs = Date.now()) {
   const card = staffCardAssetsForWrite(db, id);
   if (card.issued) card.superseded_codes.push(card.issued.code);
+  const user = db.users.find(user => user.id === id);
+  const attendanceEnabled = user.role === "Technician" && card.attendance_enabled === true;
+  const attendanceExpiryMs = nowMs + ATTENDANCE_POLICY.badge_default_valid_days * 86_400_000;
   card.issued = {
     code: "SID1-" + randomBytes(10).toString("hex").toUpperCase(),
     photo_data_url: card.photo_data_url,
     expires_on: card.expires_on,
-    identity: staffCardIdentity(db.users.find(user => user.id === id))
+    attendance_expires_at: attendanceEnabled ? new Date(attendanceExpiryMs).toISOString() : null,
+    identity: staffCardIdentity(user)
   };
 }
 

@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { attendance, attendancePortal } from "../api/client.js";
 import {
-  attendanceModeFor, createAttemptTracker, describeAttendanceError, describeStatus, isValidPin, normalizeBadgeToken,
+  acceptAttendanceScanPayload, attendanceModeFor, createAttemptTracker, describeAttendanceError, describeStatus, isValidPin, normalizeBadgeToken,
   performClockAction, sanitizePinInput, scannerSupport
 } from "../attendanceModel.js";
 import { startBadgeScan, scanFailureMessage } from "../attendanceScanner.js";
@@ -26,8 +26,8 @@ import Select from "../components/ui/Select.jsx";
 // Evidence only: nothing here shows or computes hours.
 
 const COPY = {
-  own: { title: "My attendance", subtitle: "Clock in and out with your own badge and PIN." },
-  kiosk: { title: "Shared kiosk", subtitle: "Clock a technician in or out with their badge and PIN." }
+  own: { title: "My attendance", subtitle: "Clock in and out with your Staff ID Card or badge and your PIN." },
+  kiosk: { title: "Shared kiosk", subtitle: "Clock a technician in or out using their Staff ID Card or badge and their PIN." }
 };
 
 export default function AttendancePage({ user }) {
@@ -89,8 +89,9 @@ export default function AttendancePage({ user }) {
     let cancelled = false;
     startBadgeScan({
       video: videoRef.current,
-      onToken: (token) => { stopScanRef.current = null; setBadge(token); setScanning(false); setScanMessage("Badge scanned."); },
-      onUnreadable: () => setScanMessage("That QR code is not an attendance badge.")
+      acceptPayload: acceptAttendanceScanPayload,
+      onToken: (token) => { stopScanRef.current = null; setBadge(token); setScanning(false); setScanMessage("Code scanned."); },
+      onUnreadable: () => setScanMessage("Scan an ORAC Staff ID Card or attendance badge.")
     }).then((stop) => { if (cancelled) stop(); else stopScanRef.current = stop; })
       .catch((error) => { if (!cancelled) { setScanMessage(scanFailureMessage(error)); setScanning(false); } });
     const onHide = () => { if (document.hidden) stopScan(); };
@@ -126,7 +127,7 @@ export default function AttendancePage({ user }) {
 
       {mode === "kiosk" && (
         <Notice variant="info" data-evidence="attendance-kiosk-attribution">
-          Signed in as {user?.name || "Supervisor"}. Every action here is recorded as entered by you, on the technician’s behalf. The technician’s own badge and PIN are required each time.
+          Signed in as {user?.name || "Supervisor"}. Every action here is recorded as entered by you, on the technician’s behalf. Use the technician’s Staff ID Card or badge and their own PIN each time.
         </Notice>
       )}
 
@@ -154,7 +155,7 @@ export default function AttendancePage({ user }) {
             </Notice>
           )}
           <div className="grid gap-5 lg:grid-cols-2">
-            <Panel header={<SectionTitle>{mode === "kiosk" ? "Technician badge and PIN" : "Your badge and PIN"}</SectionTitle>}>
+            <Panel header={<SectionTitle>{mode === "kiosk" ? "Technician card or badge" : "Your card or badge"}</SectionTitle>}>
               <div role="group" aria-label="Clock action" className="space-y-4">
                 {!online && <Notice variant="warning">You are offline. Clock actions need a connection and are never saved for later.</Notice>}
 
@@ -180,7 +181,7 @@ export default function AttendancePage({ user }) {
                       </p>;
                 })()}
 
-                <Field id="attendance-badge" label="Badge code" required hint={badgeReady ? "Badge captured. It is cleared after each action." : "Scan the QR badge, or type the badge code."}>
+                <Field id="attendance-badge" label="Card or badge code" required hint={badgeReady ? "Code captured. It is cleared after each action." : "Scan the QR on your Staff ID Card or attendance badge, or type its code."}>
                   <Input id="attendance-badge" type="password" autoComplete="off" autoCapitalize="off" autoCorrect="off" spellCheck={false}
                     value={badge} onChange={(event) => setBadge(event.target.value)} disabled={busy} />
                 </Field>
@@ -189,15 +190,15 @@ export default function AttendancePage({ user }) {
                   <div className="space-y-2">
                     {scanning ? (
                       <>
-                        <video ref={videoRef} muted playsInline className="aspect-video w-full rounded-lg border border-orac-border-default bg-orac-canvas object-cover" aria-label="Camera preview for scanning the badge" />
+                        <video ref={videoRef} muted playsInline className="aspect-video w-full rounded-lg border border-orac-border-default bg-orac-canvas object-cover" aria-label="Camera preview for scanning a Staff ID Card or badge" />
                         <Button variant="secondary" onClick={stopScan}>Stop scanning</Button>
                       </>
                     ) : (
-                      <Button variant="secondary" onClick={() => { setScanMessage(""); setScanning(true); }} disabled={busy}>Scan QR badge</Button>
+                      <Button variant="secondary" onClick={() => { setScanMessage(""); setScanning(true); }} disabled={busy}>Scan card or badge</Button>
                     )}
                   </div>
                 ) : (
-                  <Notice variant="info" data-evidence="attendance-no-scanner">This browser cannot scan QR codes. Type the badge code instead.</Notice>
+                  <Notice variant="info" data-evidence="attendance-no-scanner">This browser cannot scan QR codes. Type the card or badge code instead.</Notice>
                 )}
                 {scanMessage && <p className="text-ux-secondary text-orac-text-secondary" role="status">{scanMessage}</p>}
 

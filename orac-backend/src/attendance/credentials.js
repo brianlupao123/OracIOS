@@ -1,3 +1,5 @@
+import { createHash } from "node:crypto";
+import { STAFF_CARD_CODE, staffCardDay } from "../staffCardAssets.js";
 import { verifyBadgeToken } from "./badge.js";
 import { verifyPin, lockRemainingSeconds, registerPinFailure, registerPinSuccess } from "./pin.js";
 
@@ -12,11 +14,26 @@ import { verifyPin, lockRemainingSeconds, registerPinFailure, registerPinSuccess
 // counter would never advance.
 export const INVALID = { ok: false, status: 403, code: "ATTENDANCE_CREDENTIALS_INVALID", message: "Badge or PIN not accepted.", persist: false };
 
-export async function authenticateBadgeAndPin(db, { badgeToken, pin }, nowMs) {
+function resolveClockCredential(db, badgeToken, nowMs) {
+  const cardCode = typeof badgeToken === "string" ? badgeToken.trim().toUpperCase() : "";
+  if (STAFF_CARD_CODE.test(cardCode)) {
+    const row = (db.staff_id_card_assets || []).find(card => card.issued?.code === cardCode);
+    if (!row || !(Date.parse(row.issued.attendance_expires_at) > nowMs)) return null;
+    if (row.issued.expires_on && row.issued.expires_on < staffCardDay(new Date(nowMs))) return null;
+    const digest = createHash("sha256").update(cardCode).digest("hex");
+    return { id: "staff-card-" + digest, technician_id: row.user_id };
+  }
+
   const token = verifyBadgeToken(badgeToken, nowMs);
-  if (!token.ok) return INVALID;
-  const badge = (db.attendance_badges || []).find((row) => row.id === token.badgeId);
-  if (!badge || badge.status !== "active" || !(Date.parse(badge.expires_at) > nowMs)) return INVALID;
+  if (!token.ok) return null;
+  const badge = (db.attendance_badges || []).find(row => row.id === token.badgeId);
+  return badge?.status === "active" && Date.parse(badge.expires_at) > nowMs ? badge : null;
+}
+
+export async function authenticateBadgeAndPin(db, { badgeToken, pin, expectedTechnicianId }, nowMs) {
+  const badge = resolveClockCredential(db, badgeToken, nowMs);
+  // A worker must not be able to spend PIN attempts for somebody else's card.
+  if (!badge || (expectedTechnicianId && badge.technician_id !== expectedTechnicianId)) return INVALID;
   const technician = (db.users || []).find((user) => user.id === badge.technician_id);
   if (!technician || technician.is_active === false || technician.role !== "Technician") return INVALID;
 

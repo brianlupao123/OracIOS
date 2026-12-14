@@ -120,7 +120,7 @@ export async function buildStaffCardPdf(card) {
   text(card.staff_id, detailsX, faceY + 40, 13, mono, BLUE);
   text(card.card_status + (card.expires_label ? " / Expires " + card.expires_label : ""), detailsX, faceY + 28, 7, body, MUTED);
   text((card.reissue_count ? "Reissued " : "Issued ") + (card.issued_label || "—"), left + 10, faceY + 8, 7, bold);
-  text("PERSONNEL IDENTIFICATION", left + 120, faceY + 8, 6.4, bold, BLUE);
+  text("ORAC STAFF IDENTIFICATION", left + 120, faceY + 8, 6.4, bold, BLUE);
 
   if (card.verification_code && card.qr_rows?.length) {
     const x = right + 10, y = faceY + 32, extent = 70;
@@ -130,17 +130,17 @@ export async function buildStaffCardPdf(card) {
     card.qr_rows.forEach((row, rowIndex) => [...row].forEach((cell, col) => {
       if (cell === "1") rect(x + (col + 4) * unit, y + (dim - rowIndex - 5) * unit, unit, unit, NAVY);
     }));
-    text("Verify this card", right + 90, faceY + 93, 11, bold, BLUE);
-    text("Administration > Verify Staff Card", right + 90, faceY + 79, 7.6);
+    text(card.attendance_enabled ? "Scan for attendance" : "Verify this card", right + 90, faceY + 93, 11, bold, BLUE);
+    text(card.attendance_enabled ? "Open Attendance and enter your PIN." : "Administration > Verify Staff Card", right + 90, faceY + 79, 7.6);
     text("Scan the QR or enter this code:", right + 90, faceY + 67, 7.6);
     text(card.verification_code, right + 90, faceY + 53, 7.8, mono, BLUE);
-    text("Result: card status only.", right + 90, faceY + 38, 7.6, body, MUTED);
+    text(card.attendance_enabled ? "Admin can also verify this card." : "Result: card status only.", right + 90, faceY + 38, 7.6, body, MUTED);
   } else {
     text("Verification unavailable", right + 15, faceY + 90, 11, bold, BLUE);
     text("Ask Administration to reissue this legacy card", right + 15, faceY + 75, 8);
     text("to enable scanning.", right + 15, faceY + 62, 8);
   }
-  const backLabel = "Staff identification only";
+  const backLabel = card.attendance_enabled ? "Attendance requires PIN" : "Staff identification only";
   text("Return to ORAC Systems, Harare.", right + 10, faceY + 8, 6.9, bold);
   text(backLabel, right + CARD_W - 10 - body.widthOfTextAtSize(backLabel, 6.9), faceY + 8, 6.9, body, MUTED);
 

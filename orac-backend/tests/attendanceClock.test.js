@@ -5,6 +5,7 @@ import { readFileSync, readdirSync } from "node:fs";
 import { clockIn, clockOut } from "../src/attendance/clockController.js";
 import { ClockActionSchema } from "../src/attendance/schemas.js";
 import { issueBadgeToken } from "../src/attendance/badge.js";
+import { snapshotStaffCard, staffCardAssetsForWrite } from "../src/staffCardAssets.js";
 import { createPinCredential } from "../src/attendance/pin.js";
 import { ATTENDANCE_POLICY } from "../src/attendance/policy.js";
 import { verifyChain } from "../src/attendance/eventStore.js";
@@ -69,6 +70,51 @@ test("dark by default: flag off answers 409 FEATURE_DISABLED to a permitted role
   });
   await withFlag("true", async () => assert.equal((await call(clockOut, db, "u_tech", { badge_token: tech, pin: PIN })).body.code, "FEATURE_DISABLED"));
   assert.deepEqual([db.attendance_events.length, db.audit_logs.length, db.attendance_pin_credentials[0].failed_attempts], [0, 0, 0]);
+});
+
+test("an opted-in Staff ID clocks in and out with the existing PIN, roster, retry and audit checks", async () => {
+  const { db } = await world();
+  const card = staffCardAssetsForWrite(db, "u_tech");
+  card.attendance_enabled = true;
+  snapshotStaffCard(db, "u_tech", T0);
+  const badge_token = card.issued.code;
+  const request = { badge_token, pin: PIN, dispatch_card_id: "d1", client_event_id: randomUUID() };
+
+  const wrongWorker = await call(clockIn, db, "u_tech2", { ...request, pin: "000001" });
+  assert.equal(wrongWorker.body.code, "ATTENDANCE_CREDENTIALS_INVALID");
+  assert.equal(db.attendance_pin_credentials[0].failed_attempts, 0);
+  assert.equal((await call(clockIn, db, "u_tech", { ...request, pin: "000001" })).status, 403);
+  assert.equal(db.attendance_pin_credentials[0].failed_attempts, 1);
+  assert.equal((await call(clockIn, db, "u_sup2", request)).body.code, "ATTENDANCE_SUPERVISOR_NOT_ASSIGNED");
+  assert.equal((await call(clockIn, db, "u_supervisor", request)).body.data.event.capture_channel, "shared_kiosk");
+  assert.equal((await call(clockIn, db, "u_supervisor", request)).status, 200);
+  assert.equal((await call(clockOut, db, "u_tech", { badge_token, pin: PIN, dispatch_card_id: "d1" })).status, 201);
+  assert.equal(db.attendance_events.length, 2);
+  assert.ok(db.attendance_events[0].badge_id.startsWith("staff-card-"));
+  assert.ok(!JSON.stringify(db.attendance_events).includes(badge_token));
+  assert.ok(!JSON.stringify(db.audit_logs).includes(badge_token));
+});
+
+test("Staff ID attendance refuses cards without activation, expired cards and superseded cards", async () => {
+  const { db, tech } = await world();
+  const card = staffCardAssetsForWrite(db, "u_tech");
+  const denied = async (badge_token, at = T0) => {
+    const result = await call(clockIn, db, "u_tech", { badge_token, pin: PIN, dispatch_card_id: "d1" }, { at });
+    assert.deepEqual([result.status, result.body.code], [403, "ATTENDANCE_CREDENTIALS_INVALID"]);
+  };
+
+  snapshotStaffCard(db, "u_tech", T0);
+  await denied(card.issued.code);
+  card.attendance_enabled = true;
+  snapshotStaffCard(db, "u_tech", T0);
+  const replaced = card.issued.code;
+  snapshotStaffCard(db, "u_tech", T0 + 5000);
+  await denied(replaced);
+  await denied(card.issued.code, Date.parse(card.issued.attendance_expires_at));
+  card.issued.expires_on = "2026-11-23";
+  await denied(card.issued.code);
+  assert.equal(db.attendance_events.length, 0);
+  assert.equal((await call(clockIn, db, "u_tech", { badge_token: tech, pin: PIN, dispatch_card_id: "d1" })).status, 201);
 });
 
 test("permission: clockAttendance is Technician + Supervisor only, lives in the dark table, no unauthenticated access", async () => {

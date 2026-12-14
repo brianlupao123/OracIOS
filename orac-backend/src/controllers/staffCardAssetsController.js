@@ -22,7 +22,11 @@ function cardTarget(req, res) {
 }
 
 function settings(row) {
-  return { photo_data_url: row?.photo_data_url || null, expires_on: row?.expires_on || null };
+  return {
+    photo_data_url: row?.photo_data_url || null,
+    expires_on: row?.expires_on || null,
+    attendance_enabled: row?.attendance_enabled === true
+  };
 }
 
 export function getStaffCardSettings(req, res) {
@@ -37,18 +41,29 @@ export function saveStaffCardSettings(req, res) {
   if (!target) return;
   const body = req.body;
   const photo = normalizeStaffCardPhoto(body?.photo_data_url);
-  if (!body || Object.keys(body).length !== 2 || !Object.hasOwn(body, "photo_data_url") ||
-      !Object.hasOwn(body, "expires_on") || photo === undefined ||
-      !validStaffCardExpiry(body.expires_on)) {
+  const fields = ["photo_data_url", "expires_on", "attendance_enabled"];
+  if (!body || Object.keys(body).some(key => !fields.includes(key)) ||
+      !Object.hasOwn(body, "photo_data_url") || !Object.hasOwn(body, "expires_on") ||
+      photo === undefined || !validStaffCardExpiry(body.expires_on)) {
     return res.status(400).json({ success: false, message: "Choose a card photo using the photo field and enter a valid expiry date, or leave those fields blank." });
   }
+  if (Object.hasOwn(body, "attendance_enabled") && typeof body.attendance_enabled !== "boolean") {
+    return res.status(400).json({ success: false, message: "Choose whether to enable card attendance." });
+  }
+  const technician = target.role === "Technician";
+  if (!technician && body.attendance_enabled === true) {
+    return res.status(400).json({ success: false, message: "Card attendance is available for Technicians." });
+  }
   const row = staffCardAssetsForWrite(req.db, target.id);
-  if (row.photo_data_url !== photo || row.expires_on !== body.expires_on) {
-    const before = { has_photo: !!row.photo_data_url, expires_on: row.expires_on };
+  const priorAttendance = row.attendance_enabled === true;
+  const attendanceEnabled = technician && (body.attendance_enabled ?? priorAttendance);
+  if (row.photo_data_url !== photo || row.expires_on !== body.expires_on || priorAttendance !== attendanceEnabled) {
+    const before = { has_photo: !!row.photo_data_url, expires_on: row.expires_on, attendance_enabled: priorAttendance };
     row.photo_data_url = photo;
     row.expires_on = body.expires_on;
+    row.attendance_enabled = attendanceEnabled;
     req.store.audit(req.db, actor, "user", target.id, "STAFF_CARD_SETTINGS_SAVED", before,
-      { has_photo: !!row.photo_data_url, expires_on: row.expires_on });
+      { has_photo: !!row.photo_data_url, expires_on: row.expires_on, attendance_enabled: attendanceEnabled });
   }
   return res.json({ success: true, data: settings(row) });
 }
