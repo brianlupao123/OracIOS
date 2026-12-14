@@ -2,25 +2,31 @@ import React, { useEffect, useState } from "react";
 import { useParams, useNavigate } from "react-router-dom";
 import { getStaffIdCard } from "../api/client.js";
 import Button from "../components/ui/Button.jsx";
-import { ErrorBanner, PageLoadingSkeleton } from "../components/PageStates.jsx";
+import { ErrorBanner, PageEmptyState, PageLoadingSkeleton } from "../components/PageStates.jsx";
+import { ICONS } from "../components/icons.jsx";
 
 export default function StaffIdCardPrintPage() {
   const { id } = useParams();
   const navigate = useNavigate();
   const [data, setData] = useState(null);
   const [error, setError] = useState("");
+  const [pending, setPending] = useState("");
   const [exporting, setExporting] = useState(false);
   const [printError, setPrintError] = useState("");
 
   useEffect(() => {
     setData(null);
     setError("");
+    setPending("");
     setPrintError("");
     let active = true;
     getStaffIdCard(id).then(card => {
       if (active) setData(card);
     }).catch(err => {
-      if (active) setError(err.message);
+      if (!active) return;
+      // 409 is an expected state (no Staff ID or no card yet), not a fault: say what to do next.
+      if (err.status === 409) setPending(err.message);
+      else setError(err.message);
     });
     return () => { active = false; };
   }, [id]);
@@ -60,8 +66,10 @@ export default function StaffIdCardPrintPage() {
       </div>
       <div className="px-4 py-6">
         {error && <ErrorBanner message={error} />}
+        {pending && <PageEmptyState iconPath={ICONS.users} title="Your Staff ID card is not ready yet"
+          subtitle={`${pending} Ask Administration (Admin or HR) to issue your card. It will then appear here to view and print.`} />}
         {printError && <ErrorBanner message={printError} />}
-        {!error && !card && <PageLoadingSkeleton label="Loading Staff ID card" rows={1} />}
+        {!error && !pending && !card && <PageLoadingSkeleton label="Loading Staff ID card" rows={1} />}
         {card && <>
           <p className="mb-3 text-center text-ux-secondary text-orac-text-secondary">Print the PDF at Actual size (100%) to keep both card faces at the correct size.</p>
           <iframe title="Issued ORAC Staff ID Card, front and back" sandbox="" srcDoc={card.print_html}

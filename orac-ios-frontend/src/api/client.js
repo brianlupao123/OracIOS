@@ -81,6 +81,10 @@ export const uatState = {
   }
 };
 
+// Above the server's own 30 s save-queue limit, so its clearer "please try again"
+// answer normally arrives first.
+export const REQUEST_TIMEOUT_MS = 60_000;
+
 async function request(path, options = {}) {
   if (UAT_STATE_MODE_ENABLED) {
     const mode = uatStateFromUrl();
@@ -101,16 +105,41 @@ async function request(path, options = {}) {
   const token = getToken();
   if (token) headers["Authorization"] = `Bearer ${token}`;
 
+  // A request with no deadline left buttons on "Saving..." indefinitely when the server
+  // stalled (staging, 14 December 2026). Give up after REQUEST_TIMEOUT_MS and say so.
+  const { timeoutMs = REQUEST_TIMEOUT_MS, ...fetchOptions } = options;
+  const controller = typeof AbortController === "function" ? new AbortController() : null;
+  const callerSignal = fetchOptions.signal;
+  const forwardAbort = () => controller?.abort(callerSignal?.reason);
+  if (callerSignal?.aborted) forwardAbort();
+  else callerSignal?.addEventListener?.("abort", forwardAbort, { once: true });
+  let timedOut = false;
+  const timer = controller && timeoutMs > 0
+    ? setTimeout(() => { timedOut = true; controller.abort(); }, timeoutMs)
+    : null;
+
   let res;
   try {
-    res = await fetch(`${BASE}${path}`, { ...options, headers });
+    res = await fetch(`${BASE}${path}`, { ...fetchOptions, headers, ...(controller ? { signal: controller.signal } : {}) });
   } catch (cause) {
+    if (timedOut) {
+      // Kept as a network-style failure so pages hold on to unsent drafts.
+      const error = new Error("The server took too long to answer. Your change may not have been saved. Refresh to check, then try again.");
+      error.network = true;
+      error.timeout = true;
+      error.cause = cause;
+      throw error;
+    }
+    if (callerSignal?.aborted) throw cause;
     // No answer from the server at all (offline, DNS, dropped connection). Marked
     // so a page can keep an unsent draft instead of treating it as a server refusal.
     const error = new Error("Could not reach the server. Check your connection and try again.");
     error.network = true;
     error.cause = cause;
     throw error;
+  } finally {
+    if (timer) clearTimeout(timer);
+    callerSignal?.removeEventListener?.("abort", forwardAbort);
   }
   const contentType = res.headers?.get?.("content-type") || "";
   const canReadText = typeof res.text === "function";

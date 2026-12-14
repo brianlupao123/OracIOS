@@ -47,7 +47,7 @@ const ROLE_FIRST_STEPS = {
   "Procurement & Stores": ["Review requests awaiting action.", "Record received stock against the supplier order.", "Compare invoice figures with the order and receipt."],
   "Fleet & Facilities": ["Review fleet availability.", "Check inspection or maintenance exceptions.", "Follow up on unresolved fleet issues."],
   "HSE & Quality": ["Review open safety issues.", "Log incidents under the recorded classification.", "Follow up on unresolved actions."],
-  "Human Resources": ["Review workforce profiles.", "Check induction and certification status.", "Follow up on missing or expired evidence."]
+  "Human Resources": ["Review worker qualification records.", "Check induction and certification status.", "Follow up on missing or expired evidence."]
 };
 
 function RoleFirstSteps({ user }) {

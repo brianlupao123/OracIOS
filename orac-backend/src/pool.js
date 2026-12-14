@@ -46,6 +46,10 @@ export function sslConfig(databaseUrl) {
   return { rejectUnauthorized: true };
 }
 
+// Above the 10 s server-side statement_timeout used for locked reads, so a
+// healthy but slow statement still gets PostgreSQL's own clearer error first.
+export const MAIN_QUERY_TIMEOUT_MS = 30_000;
+
 export const pool = new Pool({
   connectionString: secureConnectionString(process.env.DATABASE_URL),
   // A separate password is useful for local PostgreSQL passwords containing
@@ -57,7 +61,12 @@ export const pool = new Pool({
   ssl: sslConfig(process.env.DATABASE_URL),
   max: 5,
   connectionTimeoutMillis: 10000,
-  idleTimeoutMillis: 30000
+  idleTimeoutMillis: 30000,
+  // Client-side ceiling. The server-side statement_timeout cannot fire when the
+  // connection itself has died (for example, a pooler closes it mid-request); the
+  // query would then wait forever while holding the store's write lock, and every
+  // later save would queue behind it (seen on staging, 14 December 2026).
+  query_timeout: MAIN_QUERY_TIMEOUT_MS
 });
 
 // Without this, an idle pooled client that Neon's own pooler already closed

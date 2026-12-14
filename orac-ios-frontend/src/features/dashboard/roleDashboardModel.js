@@ -168,7 +168,8 @@ export const ROLE_DASHBOARDS = {
     needsYou: [
       action("expiring", "Qualifications expiring within 30 days", "/artisans", "expiringQualifications"),
       action("missing-evidence", "Review induction and certificate evidence", "/artisans"),
-      action("profiles", "Review workforce profiles", "/artisans")
+      // Named for where it goes: HR has no separate workforce-profile page yet.
+      action("profiles", "Open worker qualification records", "/artisans")
     ],
     next: [
       action("artisan-vault", "Open Artisan Vault entries", "/artisans"),

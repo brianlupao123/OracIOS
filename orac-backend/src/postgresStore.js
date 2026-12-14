@@ -1,9 +1,15 @@
 import { pool, connectWithRetry } from "./pool.js";
 import { createStore as createJsonStore, normalizeDb } from "./store.js";
+import { AppError } from "./shared/errors/AppError.js";
 
 // The pilot uses one JSONB aggregate. It is deliberately initialized only by
 // scripts/seed-neon.js, never by a failed request or server startup.
-export function createStore(_filePath, databasePool = pool) {
+// How long a save waits for the save in front of it. Without a limit, one stuck
+// save left every later save showing "Saving..." indefinitely (staging, 14 December
+// 2026). The caller gets a retryable 503 instead; nothing has been changed yet.
+export const WRITE_LOCK_WAIT_MS = 30_000;
+
+export function createStore(_filePath, databasePool = pool, { lockWaitMs = WRITE_LOCK_WAIT_MS } = {}) {
   const helpers = createJsonStore(":memory:");
   let lock = Promise.resolve();
 
@@ -11,7 +17,22 @@ export function createStore(_filePath, databasePool = pool) {
     let unlock;
     const previous = lock;
     lock = new Promise((resolve) => { unlock = resolve; });
-    await previous;
+    let timer;
+    const waited = await Promise.race([
+      previous.then(() => "ready"),
+      new Promise((resolve) => { timer = setTimeout(() => resolve("timeout"), lockWaitMs); timer.unref?.(); })
+    ]);
+    clearTimeout(timer);
+    if (waited === "timeout") {
+      // Keep the queue intact: this slot opens as soon as the save ahead finishes.
+      previous.then(() => unlock());
+      // AppError keeps this message in production (plain 5xx errors become "Internal server error.").
+      throw new AppError(
+        "Another change is still being saved. Nothing was changed; please try again in a moment.",
+        503,
+        { code: "STORE_BUSY" }
+      );
+    }
     let released = false;
     return () => {
       if (!released) {

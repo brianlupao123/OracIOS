@@ -56,6 +56,7 @@ export default function AdminPage({ user }) {
 
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(true);
+  const [loadFailed, setLoadFailed] = useState(false);
   const initialTab =
     user.role === "Admin" ? "users" :
     user.role === "Operations" ? "entities" :
@@ -92,6 +93,8 @@ export default function AdminPage({ user }) {
   const [cardSettingsUser, setCardSettingsUser] = useState(null);
   const [verifyCardOpen, setVerifyCardOpen] = useState(false);
   const [staffIdMessage, setStaffIdMessage] = useState({ id: null, text: "", isError: false });
+  const [reissueTarget, setReissueTarget] = useState(null);
+  const [reissueError, setReissueError] = useState("");
 
   const canManageUsers = user.role === "Admin";
   const canManageClients = user.role === "Admin" || user.role === "Management";
@@ -113,14 +116,20 @@ export default function AdminPage({ user }) {
     }
   }
 
+  // Reissue cancels the printed card at once, so it is confirmed first.
   async function handleReissueStaffIdCard(targetUser) {
     setStaffIdBusyId(targetUser.id);
     setStaffIdMessage({ id: null, text: "", isError: false });
     try {
-      const result = await admin.reissueStaffIdCard(targetUser.id);
-      setStaffIdMessage({ id: targetUser.id, text: `Reissued (now ${result.staff_id_card_reissue_count}).`, isError: false });
+      await admin.reissueStaffIdCard(targetUser.id);
+      setStaffIdMessage({
+        id: targetUser.id,
+        text: "Card reissued. Print the new card; the old card no longer works.",
+        isError: false
+      });
+      setReissueTarget(null);
     } catch (err) {
-      setStaffIdMessage({ id: targetUser.id, text: err.message, isError: true });
+      setReissueError(err.message);
     } finally {
       setStaffIdBusyId(null);
     }
@@ -129,6 +138,7 @@ export default function AdminPage({ user }) {
   async function load() {
     setLoading(true);
     setError("");
+    setLoadFailed(false);
     try {
       const tasks = [];
       // FIX: previously clients were only fetched under canManageUsers,
@@ -146,6 +156,7 @@ export default function AdminPage({ user }) {
       await Promise.all(tasks);
     } catch (err) {
       setError(err.message);
+      setLoadFailed(true);
     } finally {
       setLoading(false);
     }
@@ -258,9 +269,10 @@ export default function AdminPage({ user }) {
 
         {canManageUsers && (
           <div className="grid gap-4 sm:grid-cols-3">
-            <IconStatCard label="Total Active Users" labelFirst value={users.filter(u => u.is_active).length} iconPath={ICONS.users} tone="blue" />
-            <IconStatCard label="Registered Clients" labelFirst value={clients.length} iconPath={ICONS.building} tone="neutral" />
-            <IconStatCard label="System Status" labelFirst value="Online" iconPath={ICONS.check} tone="green" />
+            {/* Counts and status come from the loaded data; never show 0 or "Online" before that is known. */}
+            <IconStatCard label="Total Active Users" labelFirst value={loading ? "…" : users.filter(u => u.is_active).length} iconPath={ICONS.users} tone="blue" />
+            <IconStatCard label="Registered Clients" labelFirst value={loading ? "…" : clients.length} iconPath={ICONS.building} tone="neutral" />
+            <IconStatCard label="System Status" labelFirst value={loading ? "Checking…" : loadFailed ? "Not reachable" : "Online"} iconPath={ICONS.check} tone={loading ? "neutral" : loadFailed ? "red" : "green"} />
           </div>
         )}
       </div>
@@ -374,7 +386,7 @@ export default function AdminPage({ user }) {
                               <Button
                                 variant="secondary"
                                 disabled={staffIdBusyId === u.id}
-                                onClick={() => handleReissueStaffIdCard(u)}
+                                onClick={() => { setReissueError(""); setReissueTarget(u); }}
                                 className="text-ux-caption font-semibold"
                               >
                                 Reissue card
@@ -849,6 +861,18 @@ export default function AdminPage({ user }) {
         onClose={() => setDossierModal({ open: false, client: null, site: null })}
         initialClient={dossierModal.client}
         initialSite={dossierModal.site}
+      />
+
+      <ConfirmDialog
+        isOpen={!!reissueTarget}
+        error={reissueError}
+        busy={!!reissueTarget && staffIdBusyId === reissueTarget.id}
+        onClose={() => { setReissueTarget(null); setReissueError(""); }}
+        onConfirm={() => reissueTarget && handleReissueStaffIdCard(reissueTarget)}
+        title="Reissue Staff ID card?"
+        message={`Reissue the Staff ID card for "${reissueTarget?.name || ""}"?`}
+        detail="The printed card stops working straight away, including for attendance. The Staff ID number stays the same. Print and hand over the new card."
+        confirmText="Yes, reissue card"
       />
 
       <ConfirmDialog

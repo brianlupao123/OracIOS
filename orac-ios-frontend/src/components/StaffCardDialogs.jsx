@@ -74,9 +74,10 @@ export function StaffCardSettings({ staff, onClose }) {
           </Field>
           {staff.role === "Technician" && (
             <label className="flex items-start gap-2 text-ux-secondary">
-              <Input type="checkbox" checked={attendanceEnabled} onChange={event => setAttendanceEnabled(event.target.checked)}
-                disabled={phase === "saving"} className="mt-1 !h-4 !min-h-0 !w-4 shrink-0" />
-              <span>Use the issued card for attendance. The Technician still enters their private PIN.</span>
+              <Input type="checkbox" id="staff-card-attendance" checked={attendanceEnabled} onChange={event => setAttendanceEnabled(event.target.checked)}
+                disabled={phase === "saving"} className="mt-1 !h-4 !min-h-0 !w-4 shrink-0"
+                aria-labelledby="staff-card-attendance-label" />
+              <span id="staff-card-attendance-label">Use the issued card for attendance. The Technician still enters their private PIN.</span>
             </label>
           )}
           <div className="flex flex-wrap justify-end gap-2">
