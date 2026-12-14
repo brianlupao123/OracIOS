@@ -57,7 +57,7 @@ function encryptPdf(pdf, password, env) {
   );
   return new Promise((resolve, reject) => {
     const child = execFile(executable, ["-I", script], {
-      encoding: "buffer", env: childEnv, maxBuffer: 2_000_000, timeout: 8000, windowsHide: true
+      encoding: "buffer", env: childEnv, maxBuffer: 2_000_000, timeout: 25000, windowsHide: true
     }, (error, stdout) => {
       if (error || !Buffer.isBuffer(stdout) || !stdout.subarray(0, 5).equals(Buffer.from("%PDF-")) ||
           !/\/Encrypt\s+\d+\s+\d+\s+R/.test(stdout.toString("latin1"))) {
