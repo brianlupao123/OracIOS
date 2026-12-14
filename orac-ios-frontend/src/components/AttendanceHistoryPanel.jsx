@@ -19,7 +19,7 @@ const FLAG_LABELS = {
   longer_than_max_shift: "Shift exceeded max open window"
 };
 
-export default function AttendanceHistoryPanel({ mode, dispatchFilter = "", refreshKey = 0 }) {
+export default function AttendanceHistoryPanel({ mode, dispatchFilter = "", refreshKey = 0, resumableTimesheet, onResumeTimesheet }) {
   const [history, setHistory] = useState({ phase: "loading", events: [], sessions: [] });
   const [reviewModal, setReviewModal] = useState(null);
   const [reviewStatus, setReviewStatus] = useState("acknowledged");
@@ -82,7 +82,9 @@ export default function AttendanceHistoryPanel({ mode, dispatchFilter = "", refr
           <div className="space-y-3">
             <h3 className="text-ux-body font-semibold text-orac-text-primary">Shift sessions</h3>
             <div className="space-y-2">
-              {history.sessions.map((s, idx) => (
+              {history.sessions.map((s, idx) => {
+                const draft = mode === "own" ? resumableTimesheet?.(s) : null;
+                return (
                 <div key={`${s.clock_in?.id || s.clock_out?.id || idx}`} className="rounded-lg border border-orac-border-default bg-orac-canvas p-3 space-y-2">
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <div className="flex flex-wrap items-center gap-2">
@@ -120,6 +122,9 @@ export default function AttendanceHistoryPanel({ mode, dispatchFilter = "", refr
                     </div>
                   )}
 
+                  {draft && (
+                    <Button variant="secondary" onClick={() => onResumeTimesheet(draft)}>Resume Timesheet draft</Button>
+                  )}
                   {mode === "kiosk" && (s.clock_in?.id || s.clock_out?.id) && (
                     <div>
                       <Button
@@ -136,7 +141,8 @@ export default function AttendanceHistoryPanel({ mode, dispatchFilter = "", refr
                     </div>
                   )}
                 </div>
-              ))}
+                );
+              })}
             </div>
           </div>
         )}

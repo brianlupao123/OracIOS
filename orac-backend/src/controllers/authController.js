@@ -2,7 +2,7 @@ import { generateToken, revokeSessions } from "../middleware/auth.js";
 import { config } from "../config.js";
 import bcrypt from "bcrypt";
 import crypto from "node:crypto";
-import { RESET_TOKEN_TTL_MS, issueResetToken, verifyResetToken, clearResetToken, toPublicUser, resetPageUrl } from "../accountTokens.js";
+import { RESET_TOKEN_TTL_MS, issueResetToken, verifyResetToken, clearResetToken, toSessionUser, resetPageUrl } from "../accountTokens.js";
 import { hasActiveSetupToken, verifySetupToken, clearSetupToken } from "../setupTokens.js";
 import { totpRequiredFor } from "../totpPolicy.js";
 import { beginTotpChallenge } from "./totpController.js";
@@ -58,7 +58,7 @@ export const loginDemoUser = async (req, res) => {
   res.json({
     success: true,
     data: {
-      user: toPublicUser(user),
+      user: toSessionUser(user),
       token,
       note: "JWT Login successful"
     }
@@ -70,7 +70,7 @@ export const getMe = (req, res) => {
   if (!user) {
     return res.status(404).json({ success: false, message: "User not found." });
   }
-  res.json({ success: true, data: toPublicUser(user) });
+  res.json({ success: true, data: toSessionUser(user) });
 };
 
 // -- Forgot / Reset Password ------------------------------------------------
@@ -260,7 +260,7 @@ export const loginWithGoogle = async (req, res) => {
   res.json({
     success: true,
     data: {
-      user: toPublicUser(user),
+      user: toSessionUser(user),
       token,
       note: "Google SSO login successful"
     }

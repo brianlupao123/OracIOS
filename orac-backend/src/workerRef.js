@@ -7,7 +7,7 @@
 // and it carries no meaning, so printing it reveals nothing about pay, identity documents or sequence.
 import { randomBytes } from "node:crypto";
 import { isTechnicianRecord } from "./technicianProfiles.js";
-import { roles } from "./permissions.js";
+import { APPROVED_EMPLOYEE_ROLES } from "./permissions.js";
 
 const B32 = "0123456789ABCDEFGHJKMNPQRSTVWXYZ";
 export const WORKER_REF_RE = /^ORW-[0-9A-HJKMNP-TV-Z]{6}$/;
@@ -56,10 +56,6 @@ export const STAFF_ID_ROLES = ["Technician", "Supervisor"];
 // If a new customer-facing/portal role is ever added, it must be excluded here explicitly —
 // this list is NOT "every role minus Client Viewer" computed automatically, so that adding a
 // new role to the system can never silently grant it a Staff ID by omission.
-const APPROVED_EMPLOYEE_ROLES = [
-  roles.ADMIN, roles.MANAGEMENT, roles.SALES, roles.OPERATIONS, roles.TECHNICIAN, roles.SUPERVISOR,
-  roles.FINANCE, roles.PROCUREMENT, roles.FLEET, roles.HSE, roles.HR
-];
 
 // Whether a staff record should receive a Staff ID — driven by what the record IS, not by a
 // hardcoded role list limited to one or two roles. isTechnicianRecord (technicianProfiles.js)

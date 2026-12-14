@@ -193,13 +193,9 @@ test("promoting a Technician to Supervisor keeps both the Staff ID and the store
   const r2 = res();
   updateUser({ user: { id: "u-admin" }, db, store, params: { id: techId }, body: { role: "Supervisor" } }, r2);
   assert.equal(r2.body.data.worker_ref, staffId, "the Staff ID is unaffected by the role change — it is not reassigned on promotion");
-  // Fourth pass: the legacy payroll employee_code is now PRESERVED on role change away from
-  // Technician — it is stored on the record itself and outlives any single role, same as the
-  // Staff ID. toAdminManagedUser still only serializes employee_code for a Technician (unchanged
-  // display gating, not touched by this patch), so it is correctly absent from THIS response —
-  // the assertion below checks the STORED value directly, which is what the task asked to prove.
+  // Verify both the stored code and its projection for the authorized user editor.
   assert.equal(target.employee_code, "EMP-LEGACY-2", "stored employee_code survives the promotion");
-  assert.equal(r2.body.data.employee_code, undefined, "display gating for employee_code is unchanged: still Technician-only in the response");
+  assert.equal(r2.body.data.employee_code, "EMP-LEGACY-2", "the Admin editor can manage the payroll code for a Supervisor");
   // Regression check: trade/national_id clearing and payment_details deletion on leaving
   // Technician are pre-existing, unrelated rules — this patch must not touch them.
   assert.equal(target.trade, null, "trade clearing on leaving Technician is unchanged");

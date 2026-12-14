@@ -14,6 +14,11 @@ export const roles = {
   HR: "Human Resources",
 };
 
+export const APPROVED_EMPLOYEE_ROLES = Object.freeze([
+  roles.ADMIN, roles.MANAGEMENT, roles.SALES, roles.OPERATIONS, roles.TECHNICIAN, roles.SUPERVISOR,
+  roles.FINANCE, roles.PROCUREMENT, roles.FLEET, roles.HSE, roles.HR
+]);
+
 export const permissions = {
   createQuote: [roles.ADMIN, roles.SALES],
   sendQuote: [roles.ADMIN, roles.SALES],
@@ -101,7 +106,7 @@ export const permissions = {
   previewPayslipImport: [roles.FINANCE],
   stagePayslipImport: [roles.FINANCE],
   approvePayslipImport: [roles.FINANCE],
-  viewOwnPayslips: [roles.TECHNICIAN],
+  viewOwnPayslips: APPROVED_EMPLOYEE_ROLES,
   reconcilePayslipDelivery: [roles.FINANCE],
   viewAudit: [roles.ADMIN, roles.MANAGEMENT, roles.FINANCE],
   manageUsers: [roles.ADMIN],
@@ -263,7 +268,11 @@ export function effectivePermissionRoles(permission) {
 }
 
 export function hasPermission(actor, permission) {
-  return Boolean(actor?.is_active) && effectivePermissionRoles(permission).includes(actor.role);
+  if (!actor?.is_active || !effectivePermissionRoles(permission).includes(actor.role)) return false;
+  if (permission === "viewOwnPayslips" && actor.role !== roles.TECHNICIAN) {
+    return typeof actor.employee_code === "string" && Boolean(actor.employee_code.trim());
+  }
+  return true;
 }
 
 export function requirePermission(actor, permission) {

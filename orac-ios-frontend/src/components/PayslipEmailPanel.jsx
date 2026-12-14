@@ -12,7 +12,7 @@ const outcomes = {
   receipt_confirmed: "Finance recorded that the inbox received this version."
 };
 
-export default function PayslipEmailPanel({ records }) {
+export default function PayslipEmailPanel({ records, onPrepare }) {
   const [contact, setContact] = useState(null);
   const [code, setCode] = useState("");
   const [busy, setBusy] = useState(false);
@@ -42,7 +42,7 @@ export default function PayslipEmailPanel({ records }) {
   }
 
   if (!contact?.available) return error ? <Notice variant="error">{error}</Notice> : null;
-  const issued = records.filter((item) => item.issued && !item.superseded);
+  const current = records.filter((item) => !item.superseded);
 
   return (
     <section aria-labelledby="payslip-email-title" className="space-y-3 border-t border-orac-border-default pt-3 text-ux-body">
@@ -77,12 +77,13 @@ export default function PayslipEmailPanel({ records }) {
       ) : (
         <>
           <p>The PDF goes to your verified account email. Reveal its password separately in Documents.</p>
-          {issued.length === 0 && <p>Download the approved PDF first to prepare it for delivery.</p>}
+          {current.length === 0 && <p>No current approved payslips are available to email.</p>}
           <ul className="space-y-2">
-            {issued.map((item) => (
+            {current.map((item) => (
               <li key={item.id} className="flex flex-wrap items-center gap-2">
                 <span>{item.period_start} to {item.period_end} · Revision {item.source_revision}</span>
                 <Button size="sm" disabled={busy} onClick={() => perform(async () => {
+                  await onPrepare(item.id);
                   const result = await documents.sendOwnPayslipEmail(item.id);
                   setMessage(outcomes[result.status] || "Contact Finance to confirm your delivery.");
                 })}>Send protected PDF</Button>

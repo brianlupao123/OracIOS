@@ -1,6 +1,7 @@
 import crypto from "node:crypto";
 import { buildStaffIdCardModel } from "./staffIdCard.js";
 import { isStaffIdEligible } from "./workerRef.js";
+import { APPROVED_EMPLOYEE_ROLES, hasPermission } from "./permissions.js";
 
 // Password-setup / reset tokens.
 //
@@ -58,12 +59,19 @@ export function toPublicUser(user) {
   return Object.fromEntries(PUBLIC_USER_FIELDS.filter((key) => Object.hasOwn(user, key)).map((key) => [key, user[key]]));
 }
 
+export function toSessionUser(user) {
+  return {
+    ...toPublicUser(user),
+    ...(hasPermission(user, "viewOwnPayslips") ? { can_view_own_payslips: true } : {})
+  };
+}
+
 // Payroll employee codes are not part of the general browser user shape.
 // This projection is only for Admin-only user-management routes, which are
 // guarded by the manageUsers permission.
 export function toAdminManagedUser(user) {
   const result = toPublicUser(user);
-  if (user.role === "Technician") result.employee_code = user.employee_code ?? null;
+  if (APPROVED_EMPLOYEE_ROLES.includes(user.role)) result.employee_code = user.employee_code ?? null;
   result.staff_id_eligible = isStaffIdEligible(user);
   result.staff_id_card_issued = Boolean(buildStaffIdCardModel(user));
   return result;

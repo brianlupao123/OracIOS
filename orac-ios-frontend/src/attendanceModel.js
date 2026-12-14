@@ -160,6 +160,11 @@ const STATE_LABELS = Object.freeze({ in: "Clocked in", out: "Clocked out" });
 export function summarizeClockResult(data, operator) {
   const type = data?.event?.event_type;
   if (!data || !EVENT_LABELS[type] || !STATE_LABELS[data.state] || !data.technician?.id) return null;
+  const context = data.timesheet_context;
+  const canStartTimesheet = type === "clock_out" && data.state === "out" &&
+    data.event.capture_channel === "self_phone" && context?.dispatch_card_id &&
+    /^\d{4}-\d{2}-\d{2}$/.test(context.work_date || "") &&
+    context.clock_out_event_id && context.clock_out_event_id === data.event.id;
   return {
     replayed: data.replayed === true,
     eventLabel: EVENT_LABELS[type],
@@ -170,7 +175,17 @@ export function summarizeClockResult(data, operator) {
     openSince: data.open_since || null,
     channel: data.event.capture_channel === "shared_kiosk" ? "shared_kiosk" : data.event.capture_channel === "self_phone" ? "self_phone" : null,
     recordedBy: operator?.name || null,
-    evidenceOnly: data.evidence_only === true
+    evidenceOnly: data.evidence_only === true,
+    ...(canStartTimesheet ? {
+      timesheetContext: {
+        employeeId: data.technician.id,
+        dispatchCardId: context.dispatch_card_id,
+        workDate: context.work_date,
+        clockOutEventId: context.clock_out_event_id,
+        staffId: context.staff_id || "",
+        trade: context.trade || ""
+      }
+    } : {})
   };
 }
 

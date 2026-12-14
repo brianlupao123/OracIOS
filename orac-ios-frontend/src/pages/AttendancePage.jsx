@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Link } from "react-router-dom";
 import { attendance, attendancePortal } from "../api/client.js";
 import {
   acceptAttendanceScanPayload, attendanceModeFor, createAttemptTracker, describeAttendanceError, describeStatus, isValidPin, normalizeBadgeToken,
@@ -9,6 +10,7 @@ import { formatDateTime } from "../lib/format.js";
 import { ICONS } from "../components/icons.jsx";
 import AttendanceHistoryPanel from "../components/AttendanceHistoryPanel.jsx";
 import AttendancePinPanel from "../components/AttendancePinPanel.jsx";
+import TimesheetFormModal, { hasAttendanceTimesheetDraft } from "../components/TimesheetFormModal.jsx";
 import PageHeaderBanner from "../components/PageHeaderBanner.jsx";
 import { PageLoadingSkeleton, RestrictedState } from "../components/PageStates.jsx";
 import Button from "../components/ui/Button.jsx";
@@ -42,6 +44,8 @@ export default function AttendancePage({ user }) {
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState(null);
   const [result, setResult] = useState(null);
+  const [openTimesheetContext, setOpenTimesheetContext] = useState(null);
+  const [timesheetNotice, setTimesheetNotice] = useState("");
   const [scanning, setScanning] = useState(false);
   const [scanMessage, setScanMessage] = useState("");
   const [online, setOnline] = useState(() => (typeof navigator !== "undefined" && typeof navigator.onLine === "boolean" ? navigator.onLine : true));
@@ -104,12 +108,25 @@ export default function AttendancePage({ user }) {
   const pinReady = isValidPin(pin, pinLength);
   const canSubmit = status.phase === "ready" && badgeReady && pinReady && !busy && online;
   const canClockIn = canSubmit && Boolean(dispatchCardId);
+  const timesheetContext = mode === "own" && result?.timesheetContext?.employeeId === user?.id
+    ? result.timesheetContext : null;
+
+  function resumableTimesheet(session) {
+    const clockOutEventId = session.clock_out?.id;
+    if (mode !== "own" || session.status !== "closed" || session.flags?.length ||
+        !session.dispatch_card_id || !clockOutEventId) return null;
+    if (!hasAttendanceTimesheetDraft(user.id, clockOutEventId)) return null;
+    return {
+      employeeId: user.id, dispatchCardId: session.dispatch_card_id, workDate: session.site_date,
+      clockOutEventId, staffId: user.worker_ref || "", trade: user.trade || ""
+    };
+  }
 
   const resetAll = () => { stopScan(); setBadge(""); setPin(""); setNotice(null); setResult(null); setScanMessage(""); tracker.settle(); };
 
   const run = async (action) => {
     if (!canSubmit || (action === "clock_in" && !dispatchCardId)) return;
-    stopScan(); setBusy(true); setNotice(null);
+    stopScan(); setBusy(true); setNotice(null); setTimesheetNotice("");
     const outcome = await performClockAction({ api: attendance, action, badgeToken: badge, pin, dispatchCardId, tracker, pinLength, operator: { name: user?.name } });
     setBusy(false); setPin("");
     if (outcome.ok) { setBadge(""); setScanMessage(""); setResult(outcome.summary); setHistoryTick((t) => t + 1); if (mode === "own") setSelfOpenDispatchId(outcome.summary.state === "in" ? (dispatchCardId || selfOpenDispatchId) : ""); return; }
@@ -228,6 +245,9 @@ export default function AttendancePage({ user }) {
                     {result.state === "in" && result.openSince && <p className="text-ux-body text-orac-text-secondary">Clocked in since {formatDateTime(result.openSince)}.</p>}
                     {mode === "kiosk" && <p className="text-ux-body text-orac-text-secondary">Entered by {result.recordedBy || user?.name || "you"} on the shared kiosk.</p>}
                     {result.evidenceOnly && <p className="text-ux-secondary text-orac-text-muted">Attendance evidence only. It does not compute hours, pay or billing.</p>}
+                    {timesheetContext && (
+                      <Button variant="secondary" onClick={() => setOpenTimesheetContext(timesheetContext)}>Start Timesheet</Button>
+                    )}
                     {mode === "kiosk" && <Button variant="secondary" onClick={resetAll}>Next technician</Button>}
                   </>
                 ) : (
@@ -241,7 +261,26 @@ export default function AttendancePage({ user }) {
 
           {mode === "own" && <AttendancePinPanel pinLength={pinLength} />}
 
-          <AttendanceHistoryPanel mode={mode} dispatchFilter={dispatchCardId} refreshKey={historyTick} />
+          {timesheetNotice && (
+            <Notice variant="info">{timesheetNotice} <Link className="underline" to="/worksheets">Open Timesheets</Link></Notice>
+          )}
+          {openTimesheetContext?.employeeId === user.id && (
+            <TimesheetFormModal
+              isOpen
+              user={user}
+              dispatches={dispatches}
+              attendanceContext={openTimesheetContext}
+              onClose={() => setOpenTimesheetContext(null)}
+              onSaved={(message) => {
+                setTimesheetNotice(message);
+                setResult((current) => current?.timesheetContext?.clockOutEventId === openTimesheetContext.clockOutEventId
+                  ? { ...current, timesheetContext: null } : current);
+              }}
+            />
+          )}
+
+          <AttendanceHistoryPanel mode={mode} dispatchFilter={dispatchCardId} refreshKey={historyTick}
+            resumableTimesheet={resumableTimesheet} onResumeTimesheet={setOpenTimesheetContext} />
         </div>
       )}
     </div>

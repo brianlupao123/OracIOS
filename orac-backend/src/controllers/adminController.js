@@ -1,5 +1,5 @@
 import { encryptPaymentDetails, decryptPaymentDetails, paymentFieldsIn, paymentEncryptionConfigured } from "../paymentDetails.js";
-import { requirePermission, roles } from "../permissions.js";
+import { APPROVED_EMPLOYEE_ROLES, requirePermission, roles } from "../permissions.js";
 import { createClientRecord, createCatalogItemRecord, MasterDataRuleError } from "../services/masterDataService.js";
 import { AssignCommercialOwnershipSchema } from "../schemas.js";
 import bcrypt from "bcrypt";
@@ -94,7 +94,7 @@ export const createUser = (req, res) => {
     client_id: body.client_id || null,
     trade: body.role === "Technician" ? (body.trade || null) : null,
     national_id: body.role === "Technician" ? (body.national_id || null) : null,
-    employee_code: body.role === "Technician" ? (body.employee_code || null) : null,
+    employee_code: APPROVED_EMPLOYEE_ROLES.includes(body.role) ? (body.employee_code || null) : null,
     password_hash: bcrypt.hashSync(body.password, 10),
     password_changed_by: actor.id,
     created_at: new Date().toISOString()
@@ -138,15 +138,17 @@ export const updateUser = (req, res) => {
   if (pay.error) return res.status(pay.status || 400).json({ success: false, message: pay.error });
   const before = safeUser(target);
   const priorSecurityState = [target.email, target.role, target.is_active, target.client_id];
-  ["name", "email", "role", "is_active", "client_id", "trade", "national_id", "employee_code"].forEach((k) => {
+  ["name", "email", "role", "is_active", "client_id", "trade", "national_id"].forEach((k) => {
     if (req.body[k] !== undefined) target[k] = req.body[k];
   });
+  if (APPROVED_EMPLOYEE_ROLES.includes(finalRole) && req.body.employee_code !== undefined) {
+    target.employee_code = req.body.employee_code;
+  }
   // A user promoted into a staff-eligible role needs the same stable reference as one created
   // directly in that role. Existing references are never reassigned (see assignStaffId).
   if (isStaffIdEligible(target)) assignStaffId(req.db, target);
-  // employee_code is the legacy payroll key: it is kept on role change away from Technician (it
-  // predates and outlives any single role, same as the new worker_ref/Staff ID), while trade,
-  // national_id and payment_details remain Technician-only fields and are still cleared here.
+  // The payroll code and Staff ID follow the person through staff role changes.
+  // Trade, national ID and payment details are cleared on exit from the Technician role.
   if (target.role !== "Technician") { target.trade = null; target.national_id = null; delete target.payment_details; }
   if (pay.envelope) target.payment_details = { ...pay.envelope, updated_by: actor.id, updated_at: new Date().toISOString() };
   if (req.body.password !== undefined) {

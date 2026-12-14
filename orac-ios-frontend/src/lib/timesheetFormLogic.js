@@ -34,6 +34,22 @@ export function newRequestId() {
   return `ts-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 12)}`;
 }
 
+export function timesheetPrefillFromAttendance(context, sessions) {
+  const session = sessions.find((item) => (
+    item.status === "closed" && item.technician_id === context.employeeId &&
+    item.site_date === context.workDate && item.clock_out?.event_id === context.clockOutEventId &&
+    !item.flags?.length && item.event_ids?.includes(context.clockOutEventId) &&
+    item.clock_in?.event_id && item.event_ids.includes(item.clock_in.event_id)
+  ));
+  if (!session) return null;
+  return {
+    attendance_evidence_ids: [session.clock_in.event_id, session.clock_out.event_id],
+    ...(session.suggested_start_time && session.suggested_end_time
+      ? { start_time: session.suggested_start_time, end_time: session.suggested_end_time }
+      : {})
+  };
+}
+
 const num = (v) => (v === "" || v === null || v === undefined ? 0 : Number(v));
 const isBlank = (v) => v === "" || v === null || v === undefined;
 

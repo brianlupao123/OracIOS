@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 
 import { computeTechnicianPayroll, buildPastelPayrollCsv, PASTEL_HEADERS, isPayrollMonth } from "../src/payroll.js";
+import { preparePayslipBatch } from "../src/payslipImport.js";
 import { computeTotals, buildGridView } from "../src/worksheetRegisterLogic.js";
 import { getTechnicianPayrollReport, exportTechnicianPayrollPastel } from "../src/controllers/reportsController.js";
 import { makeRes, makeReq } from "./_http.js";
@@ -99,6 +100,21 @@ test("payroll matches the register grid view row totals (what the supervisor sig
     assert.equal(emp.overtime_15_hours, row.totals.ot_15);
     assert.equal(emp.overtime_20_hours, row.totals.ot_20);
   }
+});
+
+test("approved time and the imported payslip resolve to the same employee", () => {
+  const db = makeDb();
+  const payroll = computeTechnicianPayroll(db, "2026-10");
+  const employee = payroll.employees.find((item) => item.technician_id === "t1");
+  assert.equal(employee.total_hours, 31);
+  assert.deepEqual(payroll.source_registers, ["WS-2026-10"]);
+  const amounts = { gross_minor: 52000, deductions_minor: 2000, net_minor: 50000 };
+  const prepared = preparePayslipBatch({
+    period_start: "2026-10-01", period_end: "2026-10-31", currency: "USD",
+    source_reference: "fictional-payroll-run", source_revision: 1, control_totals: amounts,
+    rows: [{ employee_code: employee.employee_code, ...amounts }]
+  }, db.users);
+  assert.equal(prepared.batch.rows[0].worker_id, employee.technician_id);
 });
 
 test("only Approved registers count and the month is taken from the work date", () => {

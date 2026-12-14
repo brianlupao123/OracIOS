@@ -4,8 +4,9 @@ import { attendanceEnabled, featureDisabled } from "./flag.js";
 import { validatePinFormat } from "./pin.js";
 import { authenticateBadgeAndPin } from "./credentials.js";
 import { appendEvent, findByClientEventId, eventsOf } from "./eventStore.js";
-import { clockState } from "./sessions.js";
+import { clockState, deriveSessions } from "./sessions.js";
 import { validateClockDispatch } from "./dispatchScope.js";
+import { WORKER_REF_RE } from "../workerRef.js";
 
 // Clock-in / clock-out. Evidence only: each accepted action appends ONE raw event through appendEvent(), the single
 // writer of the immutable chain. Nothing here computes, stores or returns hours, and nothing else in ORAC reads the
@@ -82,11 +83,24 @@ function clockAction(eventType) {
     };
     const respondOk = (event, replayed) => {
       const state = clockState(req.db, technician.id, nowMs);
+      const session = actor.id === technician.id && state.state === "out" && event.event_type === "clock_out"
+        ? deriveSessions(req.db, { technicianId: technician.id }).find((item) => item.clock_out?.id === event.id)
+        : null;
+      const timesheetContext = session?.status === "closed" && !session.flags.length && session.dispatch_card_id
+        ? {
+            dispatch_card_id: session.dispatch_card_id,
+            work_date: session.site_date,
+            clock_out_event_id: event.id,
+            staff_id: WORKER_REF_RE.test(technician.worker_ref || "") ? technician.worker_ref : null,
+            trade: technician.trade || null
+          }
+        : null;
       if (replayed) res.set(IDEMPOTENCY_REPLAY_HEADER, "true");
       res.set("Cache-Control", "no-store");
       return res.status(replayed ? 200 : 201).json({ success: true, data: {
         replayed, event: eventView(event), technician: { id: technician.id, name: technician.name || null },
-        state: state.state, open_since: state.open?.since || null, evidence_only: true } });
+        state: state.state, open_since: state.open?.since || null, evidence_only: true,
+        ...(timesheetContext ? { timesheet_context: timesheetContext } : {}) } });
     };
     const guarded = (fn) => {
       try { return fn(); } catch (error) {

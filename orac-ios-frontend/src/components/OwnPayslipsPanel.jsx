@@ -18,17 +18,20 @@ export default function OwnPayslipsPanel() {
     return () => { active = false; };
   }, []);
 
+  async function prepare(id) {
+    if (list.records.find((record) => record.id === id)?.issued) return;
+    await documents.issueOwnPayslip(id);
+    setList((current) => ({ ...current, records: current.records.map((record) =>
+      record.id === id ? { ...record, issued: true } : record
+    ) }));
+  }
+
   async function download(id) {
     setBusy(id);
     setRevealed(null);
     setError("");
     try {
-      if (!list.records.find((record) => record.id === id)?.issued) {
-        await documents.issueOwnPayslip(id);
-        setList((current) => ({ ...current, records: current.records.map((record) =>
-          record.id === id ? { ...record, issued: true } : record
-        ) }));
-      }
+      await prepare(id);
       await documents.downloadOwnPayslip(id);
     } catch (err) {
       setError(err.message);
@@ -87,7 +90,7 @@ export default function OwnPayslipsPanel() {
           </ul>
         </>
       )}
-      {list.records.length > 0 && <PayslipEmailPanel records={list.records} />}
+      {list.records.length > 0 && <PayslipEmailPanel records={list.records} onPrepare={prepare} />}
     </section>
   );
 }

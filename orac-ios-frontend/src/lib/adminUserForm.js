@@ -1,4 +1,4 @@
-const TECHNICIAN_TEXT = ["trade", "national_id", "employee_code", "ecocash_number", "payment_method", "bank_name", "bank_account", "bank_branch"];
+const TECHNICIAN_TEXT = ["trade", "national_id", "ecocash_number", "payment_method", "bank_name", "bank_account", "bank_branch"];
 const OPTIONAL_SETTLEMENT = ["ecocash_number", "payment_method", "bank_name", "bank_account", "bank_branch"];
 const TECHNICIAN_RATES = ["hourly_rate", "ot_15_rate", "ot_20_rate"];
 
@@ -16,6 +16,12 @@ export function buildAdminUserPayload(form, { editing = false, preserveEmpty = [
   delete payload.assigned_site;
   payload.is_active = payload.is_active === "true";
   if (!payload.password) delete payload.password;
+  if (payload.role === "Client Viewer") delete payload.employee_code;
+  if ("employee_code" in payload && payload.employee_code !== null) {
+    const code = String(payload.employee_code).trim();
+    if (editing && !code && preserveEmpty.includes("employee_code")) delete payload.employee_code;
+    else payload.employee_code = code || null;
+  }
   if (payload.role !== "Technician") {
     for (const key of [...TECHNICIAN_TEXT, ...TECHNICIAN_RATES]) delete payload[key];
     return payload;

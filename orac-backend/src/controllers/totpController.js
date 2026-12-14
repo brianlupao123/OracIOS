@@ -1,7 +1,7 @@
 import crypto from "node:crypto";
 import bcrypt from "bcrypt";
 import { generateToken, revokeSessions } from "../middleware/auth.js";
-import { toPublicUser } from "../accountTokens.js";
+import { toSessionUser } from "../accountTokens.js";
 import { requirePermission } from "../permissions.js";
 import { totpRequiredFor, totpEnrollmentEnabled } from "../totpPolicy.js";
 import {
@@ -136,7 +136,7 @@ export const verifyTotpLogin = (req, res) => {
   }
   req.store.audit(req.db, user, "user", user.id, "TOTP_VERIFY_SUCCEEDED", null, { id: user.id });
   const token = generateToken(user, { factorVerified: true });
-  return res.json({ success: true, data: { user: toPublicUser(user), token } });
+  return res.json({ success: true, data: { user: toSessionUser(user), token } });
 };
 
 export const issueTotpEnrollmentTicket = (req, res) => {

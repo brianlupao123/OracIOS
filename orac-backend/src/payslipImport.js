@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from "node:crypto";
 import { z } from "zod";
-import { roles } from "./permissions.js";
+import { APPROVED_EMPLOYEE_ROLES } from "./permissions.js";
 
 const MAX_ROWS = 1000;
 const moneySchema = z.strictObject({
@@ -42,7 +42,7 @@ export function preparePayslipBatch(input, users) {
 
   const workersByCode = new Map();
   for (const user of users) {
-    if (user.role !== roles.TECHNICIAN || typeof user.employee_code !== "string") continue;
+    if (!APPROVED_EMPLOYEE_ROLES.includes(user.role) || typeof user.employee_code !== "string") continue;
     const code = user.employee_code.trim();
     if (!code || !user.id) continue;
     const ids = workersByCode.get(code) || [];

@@ -18,6 +18,7 @@ import {
 } from "../paperEntry.js";
 
 import { isAssignedToDispatch } from "../dispatchAssignment.js";
+import { deriveSessions } from "../attendance/sessions.js";
 export { isAssignedToDispatch };
 
 const STAFF_ROLES = [roles.ADMIN, roles.OPERATIONS, roles.SUPERVISOR];
@@ -28,19 +29,19 @@ const normName = (v) => String(v || "").toLowerCase().replace(/\s+/g, " ").trim(
 const sameWorker = (a, b) => (a.technician_id && b.technician_id ? a.technician_id === b.technician_id
   : !a.technician_id && !b.technician_id && normName(a.worker_name) !== "" && normName(a.worker_name) === normName(b.worker_name));
 
-function validateAttendanceEvidenceLinks(db, evidenceIds, { technicianId, dispatchId, isContractor }) {
+function validateAttendanceEvidenceLinks(db, evidenceIds, { technicianId, dispatchId, workDate, isContractor }) {
   if (evidenceIds === undefined) return { ok: true, ids: undefined };
   const unique = [...new Set((evidenceIds || []).map((id) => String(id).trim()).filter(Boolean))];
   if (unique.length === 0) return { ok: true, ids: [] };
   if (isContractor || !technicianId) {
     return { ok: false, message: "Attendance badge events can only be linked to a Timesheet for a Technician account." };
   }
-  const events = db.attendance_events || [];
+  const matchingSessions = deriveSessions(db, { technicianId })
+    .filter((session) => session.dispatch_card_id === dispatchId && session.site_date === workDate);
+  const allowedIds = new Set(matchingSessions.flatMap((session) => [session.clock_in?.id, session.clock_out?.id]));
   for (const evId of unique) {
-    const ev = events.find((item) => item.id === evId);
-    if (!ev) return { ok: false, message: `Attendance event ${evId} could not be found.` };
-    if (ev.technician_id !== technicianId || ev.dispatch_card_id !== dispatchId) {
-      return { ok: false, message: `Attendance event ${evId} does not belong to this technician and dispatch.` };
+    if (!allowedIds.has(evId)) {
+      return { ok: false, message: "Attendance evidence does not belong to this Technician, Job Card and work date." };
     }
   }
   return { ok: true, ids: unique };
@@ -690,7 +691,9 @@ export const createWorksheet = (req, res) => {
   if (!technician && !isContractorOnBehalf) return res.status(400).json({ success: false, message: "A valid Technician is required for a timesheet." });
   const quoteLine = v5QuoteLineForWorksheet(req.db, job, body.quote_line_id);
   if (quoteLine.error) return res.status(400).json({ success: false, message: quoteLine.error });
-  const attendanceCheck = validateAttendanceEvidenceLinks(req.db, body.attendance_evidence_ids, { technicianId, dispatchId, isContractor: isContractorOnBehalf });
+  const attendanceCheck = validateAttendanceEvidenceLinks(req.db, body.attendance_evidence_ids, {
+    technicianId, dispatchId, workDate: body.work_date, isContractor: isContractorOnBehalf
+  });
   if (!attendanceCheck.ok) return res.status(400).json({ success: false, message: attendanceCheck.message });
 
   // Offline sync: a retried create with the same reference never makes a second record.
@@ -783,6 +786,15 @@ export const updateWorksheet = (req, res) => {
   const body = req.body;
   const paperUpdateError = paperEntryUpdateRefusal(worksheet, body);
   if (paperUpdateError) return res.status(400).json({ success: false, code: "PAPER_ENTRY_INVALID", message: paperUpdateError });
+  const workDateChanged = body.work_date !== undefined && body.work_date !== worksheet.work_date;
+  const attendanceCheck = validateAttendanceEvidenceLinks(req.db,
+    body.attendance_evidence_ids ?? (workDateChanged ? worksheet.attendance_evidence_ids : undefined), {
+      technicianId: worksheet.technician_id,
+      dispatchId: worksheet.dispatch_card_id,
+      workDate: body.work_date ?? worksheet.work_date,
+      isContractor: worksheet.worker_type === "contractor"
+    });
+  if (!attendanceCheck.ok) return res.status(400).json({ success: false, message: attendanceCheck.message });
   
   if (body.activity !== undefined) worksheet.activity = body.activity;
   if (body.quote_line_id !== undefined) {
@@ -797,15 +809,7 @@ export const updateWorksheet = (req, res) => {
   if (body.tools_used !== undefined) worksheet.tools_used = String(body.tools_used || "").trim();
   if (body.outcomes !== undefined) worksheet.outcomes = String(body.outcomes || "").trim();
   if (body.challenges !== undefined) worksheet.challenges = String(body.challenges || "").trim();
-  if (body.attendance_evidence_ids !== undefined) {
-    const attendanceCheck = validateAttendanceEvidenceLinks(req.db, body.attendance_evidence_ids, {
-      technicianId: worksheet.technician_id,
-      dispatchId: worksheet.dispatch_card_id,
-      isContractor: worksheet.worker_type === "contractor"
-    });
-    if (!attendanceCheck.ok) return res.status(400).json({ success: false, message: attendanceCheck.message });
-    worksheet.attendance_evidence_ids = attendanceCheck.ids;
-  }
+  if (attendanceCheck.ids !== undefined) worksheet.attendance_evidence_ids = attendanceCheck.ids;
   
   worksheet.updated_at = new Date().toISOString();
   req.store.audit(req.db, actor, "field_worksheet", worksheet.id, "WORKSHEET_UPDATED", before, worksheet);

@@ -12,8 +12,8 @@ const issueMessages = {
   INVALID_FIELD: "Check the field format or required value.",
   PERIOD_ORDER: "The period end must be on or after the start.",
   DUPLICATE_EMPLOYEE: "An earlier row already uses this employee code.",
-  AMBIGUOUS_EMPLOYEE: "More than one Technician has this employee code.",
-  UNKNOWN_EMPLOYEE: "This code could not be matched to a Technician.",
+  AMBIGUOUS_EMPLOYEE: "More than one employee has this payroll code.",
+  UNKNOWN_EMPLOYEE: "This payroll code could not be matched to an employee.",
   NET_TOTAL_MISMATCH: "Gross pay minus deductions must equal net pay.",
   CONTROL_TOTAL_MISMATCH: "The row total differs from the payroll control total."
 };
@@ -126,7 +126,7 @@ export default function PayslipImportPreview() {
       <div>
         <h2 id="payslip-preview-title" className="text-ux-label font-semibold">Preview approved payroll results</h2>
         <p id="payslip-preview-help" className="mt-1 text-ux-secondary text-orac-text-muted">
-          Check Technician codes, pay amounts and payroll control totals before saving a batch for review.
+          Check payroll employee codes, pay amounts and control totals before saving a batch for review.
         </p>
       </div>
       <form onSubmit={preview} className="flex flex-wrap items-end gap-3">

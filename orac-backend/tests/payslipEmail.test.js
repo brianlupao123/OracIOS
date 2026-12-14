@@ -19,7 +19,7 @@ test("verified worker receives only the exact issued PDF and ambiguous attempts 
 }, async () => {
   process.env.ORAC_PAYSLIP_ISSUANCE_ACTIVE_KEY = "test";
   process.env.ORAC_PAYSLIP_ISSUANCE_KEYS = JSON.stringify({ test: "ab".repeat(32) });
-  const worker = { id: "fictional-worker", email: "worker@example.invalid", role: "Technician", is_active: true };
+  const worker = { id: "fictional-worker", email: "worker@example.invalid", role: "Human Resources", employee_code: "FIXTURE", is_active: true };
   const admin = { id: "fictional-admin", role: "Admin", is_active: true };
   const finance = { id: "fictional-finance", role: "Finance", is_active: true };
   const row = { worker_id: worker.id, employee_code: "FIXTURE", gross_minor: 52500, deductions_minor: 5000, net_minor: 47500 };

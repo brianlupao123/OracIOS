@@ -12,7 +12,7 @@ import { createStore } from "../src/store.js";
 import { persistenceMiddleware } from "../src/persistenceMiddleware.js";
 
 const first = { id: "worker-a", role: "Technician", is_active: true };
-const second = { id: "worker-b", role: "Technician", is_active: true };
+const second = { id: "worker-b", role: "Human Resources", employee_code: "FICTIONAL-002", is_active: true };
 const finance = { id: "finance", role: "Finance", is_active: true };
 const rows = [
   { worker_id: first.id, employee_code: "FICTIONAL-001", gross_minor: 52500, deductions_minor: 5000, net_minor: 47500 },
@@ -117,6 +117,9 @@ test("the worker list omits secrets and only exposes effective approved unissued
 });
 
 test("other workers, Finance or inactive workers cannot get or issue a private document", async () => {
+  const own = await request(list, second.id);
+  assert.equal(own.status, 200);
+  assert.ok((await own.json()).data.records.some((row) => row.id === "fixture-other"));
   for (const [id, actor, status] of [
     ["fixture-other", first.id, 404], ["fixture-old", first.id, 404], ["fixture-pending", first.id, 404],
     ["fixture-approved", "inactive", 403], ["fixture-approved", finance.id, 403]

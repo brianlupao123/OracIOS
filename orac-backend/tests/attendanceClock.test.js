@@ -142,6 +142,10 @@ test("clock in then out: 201, server time only, derived channel, evidence-only r
   clockNow = T0 + 8 * H;
   const b = await call(clockOut, db, "u_tech", { badge_token: tech, pin: PIN, dispatch_card_id: "d1" });
   assert.deepEqual([b.status, b.body.data.state, b.body.data.event.seq], [201, "out", 2]);
+  assert.equal(a.body.data.timesheet_context, undefined);
+  assert.equal(b.body.data.timesheet_context.dispatch_card_id, "d1");
+  assert.equal(b.body.data.timesheet_context.work_date, a.body.data.event.site_date);
+  assert.equal(b.body.data.timesheet_context.clock_out_event_id, b.body.data.event.id);
   assert.equal(verifyChain(db).ok, true);
   const [s] = deriveSessions(db);
   assert.deepEqual([s.status, s.elapsed_seconds, s.evidence_only], ["closed", 8 * 3600, true]);

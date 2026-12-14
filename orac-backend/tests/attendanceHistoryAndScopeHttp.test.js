@@ -192,6 +192,19 @@ test("role-scoped history, active dispatch clock-in/out, Supervisor immutable re
   });
   assert.equal(wrongEvLink.status, 400);
 
+  const wrongDay = await api("POST", "/dispatch_cards/d_active_1/worksheets", {
+    user: "u_tech",
+    body: {
+      work_date: "2026-01-02",
+      activity: "Pump check",
+      hours_breakdown: { normal: 8, ot_15: 0, ot_20: 0 },
+      attendance_evidence_ids: [event1.id],
+      client_request_id: `ts-${randomUUID()}`
+    }
+  });
+  assert.equal(wrongDay.status, 400);
+  assert.match(wrongDay.body.message, /work date/);
+
   // Submitting without worker declaration still fails 400 even with attendance evidence linked
   const noSignoffSubmit = await api("POST", "/dispatch_cards/d_active_1/worksheets", {
     user: "u_tech",

@@ -12,7 +12,7 @@ import { enqueueTimesheet, isNetworkError, loadDispatchOptions, cacheTechnicianO
 import { notifyOutboxChanged } from "../offlineOutboxSync.js";
 import { canPickTechnician, normalizeTechnicianProfiles, technicianOptions, identityFromTechnician, EMPTY_TECHNICIAN_IDENTITY } from "../lib/technicianPickerLogic.js";
 import {
-  EMPTY_TIMESHEET_FORM, newRequestId, totalHours, reviewHints, validateTimesheetForm, buildTimesheetPayload, formFromTimesheet, isTimesheetV2
+  EMPTY_TIMESHEET_FORM, newRequestId, timesheetPrefillFromAttendance, totalHours, reviewHints, validateTimesheetForm, buildTimesheetPayload, formFromTimesheet, isTimesheetV2
 } from "../lib/timesheetFormLogic.js";
 
 // The ONE Timesheet form: job/dispatch, client (from the job), worker (picked from the Technician list; name,
@@ -25,11 +25,15 @@ import {
 export const OFFLINE_SAVED_MESSAGE = "No network detected. Timesheet saved securely to device outbox.";
 const STAFF_ROLES = ["Admin", "Operations", "Supervisor"];
 function storage() { try { return window.localStorage; } catch { return null; } }
+const attendanceDraftKey = (clockOutEventId) => `attendance-${clockOutEventId}`;
+export function hasAttendanceTimesheetDraft(userId, clockOutEventId) {
+  return Boolean(loadDraft(storage(), userId, "timesheet", attendanceDraftKey(clockOutEventId)));
+}
 const inputCls = "w-full rounded-lg border border-gray-300 bg-white px-3 py-2 text-sm focus:border-orac-blue focus:outline-none focus:ring-2 focus:ring-orac-blue/20";
 const labelCls = "mb-1 block text-sm font-semibold text-gray-600";
 const readOnlyCls = "w-full rounded-lg border border-gray-200 bg-gray-50 px-3 py-2 text-sm text-gray-700 cursor-default focus:outline-none";
 
-export default function TimesheetFormModal({ isOpen, onClose, user, dispatches, editing, onSaved }) {
+export default function TimesheetFormModal({ isOpen, onClose, user, dispatches, editing, onSaved, attendanceContext }) {
   const [form, setForm] = useState(EMPTY_TIMESHEET_FORM());
   const [error, setError] = useState("");
   const [note, setNote] = useState("");
@@ -41,7 +45,9 @@ export default function TimesheetFormModal({ isOpen, onClose, user, dispatches, 
   const [technicians, setTechnicians] = useState([]);
   const [techStatus, setTechStatus] = useState("idle"); // idle | loading | live | cached | error
   const [clockEvidence, setClockEvidence] = useState([]);
+  const [verifiedAttendance, setVerifiedAttendance] = useState(undefined);
   const [scheduleWindow, setScheduleWindow] = useState(undefined); // undefined = not fetched yet; null = fetched, none set
+  const draftKey = attendanceContext ? attendanceDraftKey(attendanceContext.clockOutEventId) : "new";
 
   const dispatchOptions = useMemo(() => {
     const live = (dispatches || []).map((d) => ({ id: d.id, label: d.dispatch_number || d.title || d.id }));
@@ -53,10 +59,21 @@ export default function TimesheetFormModal({ isOpen, onClose, user, dispatches, 
     isSubmittedRef.current = false;
     setError(""); setNote("");
     if (editing) { setForm({ ...formFromTimesheet(editing), client_request_id: "" }); return; }
-    const saved = loadDraft(storage(), user.id, "timesheet", "new");
-    setForm({ ...EMPTY_TIMESHEET_FORM(), ...(saved?.data?.form || {}), client_request_id: saved?.data?.form?.client_request_id || newRequestId(), signed_copy_image: "", employee_attest: false });
+    const saved = loadDraft(storage(), user.id, "timesheet", draftKey);
+    setForm({
+      ...EMPTY_TIMESHEET_FORM(), ...(saved?.data?.form || {}),
+      client_request_id: saved?.data?.form?.client_request_id || newRequestId(),
+      signed_copy_image: "", employee_attest: false,
+      ...(attendanceContext ? {
+        dispatch_card_id: attendanceContext.dispatchCardId,
+        work_date: attendanceContext.workDate,
+        client_request_id: `ts-attendance-${attendanceContext.clockOutEventId}`,
+        employee_name: user.name || "",
+        attendance_evidence_ids: []
+      } : {})
+    });
     if (saved) setNote("Restored an unsent draft saved on this device. The worker's declaration must be given again.");
-  }, [isOpen, editing, user.id]);
+  }, [isOpen, editing, user.id, user.name, attendanceContext, draftKey]);
 
   // Technician list for the picker: the device copy shows at once (so it works offline), then the live
   // list replaces it when online. A failed refresh keeps the device copy rather than an empty picker.
@@ -85,9 +102,9 @@ export default function TimesheetFormModal({ isOpen, onClose, user, dispatches, 
     if (!isOpen || editing || isSubmittedRef.current) return;
     if (form.activity || form.normal || form.ot_15 || form.ot_20 || form.technician_id) {
       const { signed_copy_image, employee_attest, ...text } = form;
-      saveDraft(storage(), user.id, "timesheet", "new", { form: text });
+      saveDraft(storage(), user.id, "timesheet", draftKey, { form: text });
     }
-  }, [form, isOpen, editing]);
+  }, [form, isOpen, editing, user.id, draftKey]);
 
   const evidenceTechId = form.worker_type === "contractor"
     ? ""
@@ -107,13 +124,32 @@ export default function TimesheetFormModal({ isOpen, onClose, user, dispatches, 
     })
       .then((res) => {
         if (cancelled) return;
-        setClockEvidence(Array.isArray(res?.sessions) ? res.sessions : []);
+        const sessions = Array.isArray(res?.sessions) ? res.sessions : [];
+        setClockEvidence(sessions);
+        if (attendanceContext) {
+          const match = res?.dispatch_card_id === attendanceContext.dispatchCardId
+            ? timesheetPrefillFromAttendance(attendanceContext, sessions) : null;
+          setVerifiedAttendance(match);
+          if (match) {
+            setForm((current) => ({
+              ...current,
+              ...(!current.start_time && !current.end_time ? match : {}),
+              attendance_evidence_ids: match.attendance_evidence_ids
+            }));
+          }
+        }
         // RATE-1: read-only display. null means fetched-and-absent; never a guessed window.
         setScheduleWindow(res?.schedule_window ?? null);
       })
-      .catch(() => { if (!cancelled) { setClockEvidence([]); setScheduleWindow(undefined); } });
+      .catch(() => {
+        if (!cancelled) {
+          setClockEvidence([]);
+          setScheduleWindow(undefined);
+          if (attendanceContext) setVerifiedAttendance(null);
+        }
+      });
     return () => { cancelled = true; };
-  }, [isOpen, online, form.dispatch_card_id, form.work_date, evidenceTechId]);
+  }, [isOpen, online, form.dispatch_card_id, form.work_date, evidenceTechId, attendanceContext]);
 
   const set = (patch) => setForm((p) => ({ ...p, ...patch }));
   const pickTechnician = (id) => set(identityFromTechnician(technicians, id));
@@ -127,6 +163,10 @@ export default function TimesheetFormModal({ isOpen, onClose, user, dispatches, 
   function setMaterial(i, patch) { setForm((p) => ({ ...p, materials: p.materials.map((m, k) => (k === i ? { ...m, ...patch } : m)) })); }
 
   async function save(submit) {
+    if (attendanceContext && !verifiedAttendance) {
+      setError("Verify this attendance session online before saving.");
+      return;
+    }
     const errors = validateTimesheetForm(form, { submit, role: user.role, requireTechnician: showPicker });
     if (errors.length) { setError(errors[0]); return; }
     setBusy(true); setError("");
@@ -145,7 +185,7 @@ export default function TimesheetFormModal({ isOpen, onClose, user, dispatches, 
       try {
         await dispatch.createWorksheet(form.dispatch_card_id, body);
         isSubmittedRef.current = true;
-        clearDraft(storage(), user.id, "timesheet", "new");
+        clearDraft(storage(), user.id, "timesheet", draftKey);
         setForm({ ...EMPTY_TIMESHEET_FORM(), client_request_id: newRequestId() });
         setNote("");
         onSaved(submit ? "Timesheet submitted. The customer representative is asked to acknowledge it next." : "Timesheet saved as a Draft.");
@@ -162,7 +202,8 @@ export default function TimesheetFormModal({ isOpen, onClose, user, dispatches, 
   function queue(dispatchId, body, submit) {
     const r = enqueueTimesheet(storage(), user.id, { dispatchId, body });
     if (!r.ok) { setError(r.error); return; }
-    clearDraft(storage(), user.id, "timesheet", "new");
+    isSubmittedRef.current = true;
+    clearDraft(storage(), user.id, "timesheet", draftKey);
     notifyOutboxChanged();
     onSaved(OFFLINE_SAVED_MESSAGE, { queued: true, asDraft: !submit });
     onClose();
@@ -181,7 +222,8 @@ export default function TimesheetFormModal({ isOpen, onClose, user, dispatches, 
             <button
               type="button"
               onClick={() => {
-                clearDraft(storage(), user.id, "timesheet", "new");
+                clearDraft(storage(), user.id, "timesheet", draftKey);
+                if (attendanceContext) { onClose(); return; }
                 setForm({ ...EMPTY_TIMESHEET_FORM(), client_request_id: newRequestId() });
                 setNote("");
               }}
@@ -197,8 +239,11 @@ export default function TimesheetFormModal({ isOpen, onClose, user, dispatches, 
           <legend className="text-sm font-semibold text-gray-500">Dispatch &amp; date</legend>
           <div>
             <label htmlFor="ts-dispatch" className={labelCls}>Job (dispatch card)</label>
-            <select id="ts-dispatch" required disabled={Boolean(editing)} value={form.dispatch_card_id} onChange={(e) => set({ dispatch_card_id: e.target.value })} className={inputCls}>
+            <select id="ts-dispatch" required disabled={Boolean(editing || attendanceContext)} value={form.dispatch_card_id} onChange={(e) => set({ dispatch_card_id: e.target.value })} className={inputCls}>
               <option value="">Select a job</option>
+              {attendanceContext && !dispatchOptions.some((item) => item.id === attendanceContext.dispatchCardId) && (
+                <option value={attendanceContext.dispatchCardId}>{attendanceContext.dispatchCardId}</option>
+              )}
               {dispatchOptions.map((d) => <option key={d.id} value={d.id}>{d.label}</option>)}
             </select>
             <p className="mt-1 text-xs text-gray-500">The client comes from the job. Jobs are remembered on this device so you can start a Timesheet offline.</p>
@@ -206,7 +251,7 @@ export default function TimesheetFormModal({ isOpen, onClose, user, dispatches, 
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
             <div>
               <label htmlFor="ts-date" className={labelCls}>Work date</label>
-              <input id="ts-date" type="date" required value={form.work_date} onChange={(e) => set({ work_date: e.target.value })} className={inputCls} />
+              <input id="ts-date" type="date" required readOnly={Boolean(attendanceContext)} value={form.work_date} onChange={(e) => set({ work_date: e.target.value })} className={inputCls} />
             </div>
             <div>
               <label htmlFor="ts-start" className={labelCls}>Start time</label>
@@ -226,7 +271,16 @@ export default function TimesheetFormModal({ isOpen, onClose, user, dispatches, 
                   No schedule window set for this dispatch. Hours must be entered manually below.
                 </p>
           )}
-          {clockEvidence.length > 0 && (
+          {attendanceContext && (
+            <Notice variant={verifiedAttendance === null ? "error" : "info"}>
+              {verifiedAttendance === null || (!online && !verifiedAttendance)
+                ? "This attendance session could not be verified. Reopen the Timesheet when connected."
+                : verifiedAttendance
+                  ? "Attendance is linked. Confirm your worked hours and describe the work completed."
+                  : "Checking attendance for this Job Card."}
+            </Notice>
+          )}
+          {!attendanceContext && clockEvidence.length > 0 && (
             <Notice variant="info" data-evidence="timesheet-attendance-evidence">
               <div className="space-y-2 text-ux-body">
                 <div className="flex flex-wrap items-center justify-between gap-2">
@@ -258,6 +312,12 @@ export default function TimesheetFormModal({ isOpen, onClose, user, dispatches, 
 
         <fieldset className="space-y-4">
           <legend className="text-sm font-semibold text-gray-500">Worker</legend>
+          {attendanceContext && (
+            <p className="text-ux-body text-orac-text-secondary">
+              {user.name} · Technician{attendanceContext.trade && ` · ${attendanceContext.trade}`}
+              {attendanceContext.staffId && ` · Staff ID ${attendanceContext.staffId}`}
+            </p>
+          )}
           {isStaff && !editing && (
             <div>
               <label htmlFor="ts-worker-type" className={labelCls}>Who did the work</label>
@@ -378,7 +438,7 @@ export default function TimesheetFormModal({ isOpen, onClose, user, dispatches, 
             <p className="text-xs text-gray-500">Tick the declaration below, or attach the signed paper copy in the section underneath.</p>
             <div>
               <label htmlFor="ts-employee" className={labelCls}>Worker's full name</label>
-              <input id="ts-employee" value={form.employee_name} onChange={(e) => set({ employee_name: e.target.value })} className={inputCls} />
+                <input id="ts-employee" value={form.employee_name} readOnly={Boolean(attendanceContext && user.name)} onChange={(e) => set({ employee_name: e.target.value })} className={inputCls} />
             </div>
             <label className="flex items-start gap-2 text-sm text-gray-700">
               <input type="checkbox" checked={form.employee_attest} onChange={(e) => set({ employee_attest: e.target.checked })} className="mt-1" />
@@ -395,7 +455,8 @@ export default function TimesheetFormModal({ isOpen, onClose, user, dispatches, 
                 type="button"
                 onClick={() => {
                   isSubmittedRef.current = true;
-                  clearDraft(storage(), user.id, "timesheet", "new");
+                  clearDraft(storage(), user.id, "timesheet", draftKey);
+                  if (attendanceContext) { onClose(); return; }
                   setForm({ ...EMPTY_TIMESHEET_FORM(), client_request_id: newRequestId() });
                   setNote("");
                 }}
@@ -407,8 +468,8 @@ export default function TimesheetFormModal({ isOpen, onClose, user, dispatches, 
           </div>
           <div className="flex flex-wrap items-center gap-3">
             <button type="button" onClick={onClose} className="min-h-[44px] px-4 text-sm font-medium text-gray-600">Cancel</button>
-            <button type="submit" disabled={busy} className="min-h-[44px] rounded-lg border border-gray-300 bg-white px-5 text-sm font-semibold text-gray-700 disabled:opacity-50">{busy ? "Saving..." : editing ? "Save changes" : "Save as draft"}</button>
-            {!editing && <button type="button" disabled={busy} onClick={() => save(true)} className="min-h-[44px] rounded-lg bg-orac-blue px-5 text-sm font-semibold text-white disabled:opacity-50">Sign and submit</button>}
+            <button type="submit" disabled={busy || (attendanceContext && !verifiedAttendance)} className="min-h-[44px] rounded-lg border border-gray-300 bg-white px-5 text-sm font-semibold text-gray-700 disabled:opacity-50">{busy ? "Saving..." : editing ? "Save changes" : "Save as draft"}</button>
+            {!editing && <button type="button" disabled={busy || (attendanceContext && !verifiedAttendance)} onClick={() => save(true)} className="min-h-[44px] rounded-lg bg-orac-blue px-5 text-sm font-semibold text-white disabled:opacity-50">Sign and submit</button>}
           </div>
         </div>
       </form>

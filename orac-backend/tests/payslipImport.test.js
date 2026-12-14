@@ -14,7 +14,9 @@ const users = [
   { id: "inactive-finance", role: roles.FINANCE, is_active: false },
   { id: "tech-a", role: roles.TECHNICIAN, employee_code: "TEST-A" },
   { id: "tech-b", role: roles.TECHNICIAN, employee_code: "TEST-B" },
-  { id: "tech-c", role: roles.TECHNICIAN, employee_code: "TEST-B" }
+  { id: "tech-c", role: roles.TECHNICIAN, employee_code: "TEST-B" },
+  { id: "hr-worker", role: roles.HR, employee_code: "TEST-HR", is_active: true },
+  { id: "external", role: roles.CLIENT_VIEWER, employee_code: "TEST-EXTERNAL", is_active: true }
 ];
 const expected = { gross_minor: 52500, deductions_minor: 5000, net_minor: 47500 };
 const row = { employee_code: "TEST-A", ...expected };
@@ -82,6 +84,13 @@ test("Finance can preview a reconciled batch with no employee-level response dat
     } }
   });
   assert.deepEqual(await preview(batch), result);
+});
+
+test("Finance can match a mapped HR employee, and a Client Viewer with a code stays outside payroll", async () => {
+  assert.equal((await preview({ ...batch, rows: [{ ...row, employee_code: "TEST-HR" }] })).status, 200);
+  const external = await preview({ ...batch, rows: [{ ...row, employee_code: "TEST-EXTERNAL" }] });
+  assert.equal(external.status, 422);
+  assert.match(JSON.stringify(external.body), /UNKNOWN_EMPLOYEE/);
 });
 
 test("other roles, inactive Finance and missing fixture users are refused before validation", async () => {

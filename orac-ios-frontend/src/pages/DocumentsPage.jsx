@@ -85,7 +85,7 @@ function DocumentsWorkspace({ user }) {
 
   return <div data-evidence="documents-ready" className="space-y-6">
     <PageHeaderBanner eyebrow="Controlled records" title="Documents" subtitle="Download authorised PDF records across the quote-to-invoice workflow." iconPath={ICONS.document} />
-    {user.role === "Technician" && <OwnPayslipsPanel key={user.id} />}
+    {(user.role === "Technician" || user.can_view_own_payslips === true) && <OwnPayslipsPanel key={user.id} />}
     {error && <ErrorBanner message={error} />}
     {["Admin", "Finance"].includes(user.role) && (
       <div className="flex flex-wrap justify-end gap-2">

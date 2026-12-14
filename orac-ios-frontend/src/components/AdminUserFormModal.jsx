@@ -108,9 +108,17 @@ export default function AdminUserFormModal({ isOpen, data, clients, onClose, onS
             </Field>
             <div className="grid gap-3 sm:grid-cols-2">
               <Field id="user-national-id" label="National ID number" hint="Kept for payroll records only. Existing ID is not loaded into this form; leave blank to keep it unchanged."><Input id="user-national-id" name="national_id" maxLength={32} autoComplete="off" defaultValue={data?.national_id || ""} /></Field>
-              <Field id="user-employee-code" label="Pastel supplier / employee code" hint="Matches the Sage Pastel code used for finance reconciliation"><Input id="user-employee-code" name="employee_code" maxLength={32} autoComplete="off" defaultValue={data?.employee_code || ""} /></Field>
             </div>
             {isEdit && <label className="flex items-start gap-2 text-ux-caption text-orac-danger-text"><Input type="checkbox" name="clear_national_id" value="true" className="!w-auto mt-0.5" /><span>Clear the saved National ID from this Technician profile</span></label>}
+          </fieldset>
+        )}
+
+        {!isClientViewer(role) && (
+          <fieldset className={group}>
+            <legend className={legend}>Payroll</legend>
+            <Field id="user-employee-code" label="Payroll employee code" hint="Use the employee code from the approved payroll source. The Staff ID stays separate.">
+              <Input id="user-employee-code" name="employee_code" maxLength={32} autoComplete="off" defaultValue={data?.employee_code || ""} />
+            </Field>
           </fieldset>
         )}
 
