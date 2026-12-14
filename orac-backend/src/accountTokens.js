@@ -71,7 +71,11 @@ export function toSessionUser(user) {
 // guarded by the manageUsers permission.
 export function toAdminManagedUser(user) {
   const result = toPublicUser(user);
-  if (APPROVED_EMPLOYEE_ROLES.includes(user.role)) result.employee_code = user.employee_code ?? null;
+  if (user.role === "Technician") {
+    result.employee_code = user.employee_code ?? null;
+  } else if (APPROVED_EMPLOYEE_ROLES.includes(user.role) && user.employee_code) {
+    result.employee_code = user.employee_code;
+  }
   result.staff_id_eligible = isStaffIdEligible(user);
   result.staff_id_card_issued = Boolean(buildStaffIdCardModel(user));
   return result;

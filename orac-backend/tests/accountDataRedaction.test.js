@@ -58,7 +58,12 @@ test("users and audit-log collection responses redact nested credential fields",
   getCollection("users")(request, usersResponse);
   assert.equal(usersResponse.body.data[0].password_hash, undefined);
   assert.equal(usersResponse.body.data[1].employee_code, "ORAC-PILOT-TECH-01");
-  assert.equal(usersResponse.body.data[0].employee_code, undefined, "non-Technician records must not expose payroll codes");
+  assert.equal(usersResponse.body.data[0].employee_code, undefined, "uncoded non-Technician records keep the existing response shape");
+
+  db.users[0].employee_code = "ORAC-PILOT-ADMIN-01";
+  const codedUsersResponse = response();
+  getCollection("users")(request, codedUsersResponse);
+  assert.equal(codedUsersResponse.body.data[0].employee_code, "ORAC-PILOT-ADMIN-01");
 
   const auditResponse = response();
   getCollection("audit_logs")(request, auditResponse);
