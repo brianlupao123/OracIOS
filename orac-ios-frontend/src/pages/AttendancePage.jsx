@@ -105,7 +105,8 @@ export default function AttendancePage({ user }) {
       video: videoRef.current,
       acceptPayload: acceptAttendanceScanPayload,
       onToken: (token) => { stopScanRef.current = null; setBadge(token); setScanning(false); setScanMessage("Code scanned."); if (mode === "kiosk") setCheckRequest((n) => n + 1); },
-      onUnreadable: () => setScanMessage("Scan an ORAC Staff ID Card or attendance badge.")
+      onUnreadable: () => setScanMessage("Scan an ORAC Staff ID Card or attendance badge."),
+      onError: (error) => { setScanMessage(scanFailureMessage(error)); stopScan(); }
     }).then((stop) => { if (cancelled) stop(); else stopScanRef.current = stop; })
       .catch((error) => { if (!cancelled) { setScanMessage(scanFailureMessage(error)); setScanning(false); } });
     const onHide = () => { if (document.hidden) stopScan(); };
@@ -232,7 +233,7 @@ export default function AttendancePage({ user }) {
 
                 {mode === "kiosk" && (
                   <div role="group" aria-label="How to identify the technician" className="flex flex-col gap-2 sm:flex-row" data-evidence="attendance-entry-method">
-                    <Button variant={typing ? "secondary" : "primary"} aria-pressed={!typing} className="w-full sm:w-auto" onClick={() => chooseEntry("card")} disabled={busy}>Scan card</Button>
+                    <Button variant={typing ? "secondary" : "primary"} aria-pressed={!typing} className="w-full sm:w-auto" onClick={() => chooseEntry("card")} disabled={busy}>Card or badge</Button>
                     <Button variant={typing ? "primary" : "secondary"} aria-pressed={typing} className="w-full sm:w-auto" onClick={() => chooseEntry("staff_id")} disabled={busy}>Type printed Staff ID</Button>
                   </div>
                 )}
@@ -258,11 +259,11 @@ export default function AttendancePage({ user }) {
                         <Button variant="secondary" onClick={stopScan}>Stop scanning</Button>
                       </>
                     ) : (
-                      <Button variant="secondary" onClick={() => { setScanMessage(""); setScanning(true); }} disabled={busy}>Scan card or badge</Button>
+                      <Button variant="secondary" onClick={() => { setScanMessage(""); setScanning(true); }} disabled={busy}>Open camera scanner</Button>
                     )}
                   </div>
                 ) : (
-                  <Notice variant="info" data-evidence="attendance-no-scanner">This browser cannot scan QR codes. Type the card or badge code instead.</Notice>
+                  <Notice variant="info" data-evidence="attendance-no-scanner">Camera scanning is unavailable here. {mode === "kiosk" ? "Use Type printed Staff ID above." : "Enter the card or badge code."}</Notice>
                 )}
                 {scanMessage && <p className="text-ux-secondary text-orac-text-secondary" role="status">{scanMessage}</p>}
                 </>)}

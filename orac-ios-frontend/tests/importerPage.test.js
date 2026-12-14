@@ -56,5 +56,7 @@ test("the page never changes a currency or number display and adds no dependency
   const page = read("src/pages/ImporterPage.jsx");
   assert.doesNotMatch(page, /toLocale|formatMoney|\$\{Number|R \{/);
   const pkg = JSON.parse(read("package.json"));
-  assert.deepEqual(Object.keys(pkg.dependencies).sort(), ["react", "react-dom", "react-router-dom"]);
+  // Attendance uses jsQR for camera fallback. The import page still uses no extra package.
+  assert.deepEqual(Object.keys(pkg.dependencies).sort(), ["jsqr", "react", "react-dom", "react-router-dom"]);
+  assert.doesNotMatch(page, /jsqr/);
 });

@@ -77,11 +77,12 @@ export function acceptAttendanceScanPayload(raw) {
     : acceptScannedPayload(token);
 }
 
-// Browser QR scanning needs getUserMedia and the BarcodeDetector API. Never assumed.
+// A camera is required. When the native reader is missing, the scanner decodes frames on a canvas.
 export function scannerSupport(env = globalThis) {
   const hasCamera = Boolean(env?.navigator?.mediaDevices && typeof env.navigator.mediaDevices.getUserMedia === "function");
   const hasDetector = typeof env?.BarcodeDetector === "function";
-  return { supported: hasCamera && hasDetector, hasCamera, hasDetector };
+  const hasCanvas = typeof env?.document?.createElement === "function";
+  return { supported: hasCamera && (hasDetector || hasCanvas), hasCamera, hasDetector };
 }
 
 export function newClientEventId(cryptoImpl = globalThis.crypto) {

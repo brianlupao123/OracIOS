@@ -107,12 +107,13 @@ test("manual badge entry and PIN entry are always rendered, independent of scann
   assert.ok(supportCheck > 0 && inputs[0].index < supportCheck, "badge input sits before, not inside, the scanner conditional");
   assert.doesNotMatch(page, /support\.supported &&[^?]*<Input id="attendance-badge"/);
   assert.match(page, /id="attendance-pin"/);
-  assert.match(page, /This browser cannot scan QR codes\. Type the card or badge code instead\./);
+  assert.match(page, /Camera scanning is unavailable here\./);
 });
 
-test("scannerSupport needs both a camera API and BarcodeDetector", () => {
+test("scannerSupport accepts a camera with either the native reader or canvas", () => {
   const cam = { mediaDevices: { getUserMedia() {} } };
   assert.equal(model.scannerSupport({ navigator: cam, BarcodeDetector: class {} }).supported, true);
+  assert.equal(model.scannerSupport({ navigator: cam, document: { createElement() {} } }).supported, true);
   assert.equal(model.scannerSupport({ navigator: cam }).supported, false);
   assert.equal(model.scannerSupport({ navigator: {}, BarcodeDetector: class {} }).supported, false);
   assert.equal(model.scannerSupport({}).supported, false);
@@ -157,6 +158,47 @@ test("scanner delivers a valid badge once, stops the camera, and drops non-badge
   await f.tick(); assert.equal(unreadable, 1); assert.deepEqual(got, []); assert.equal(f.stopped.length, 0);
   await f.tick(); assert.deepEqual(got, [TOKEN]); assert.equal(f.stopped.length, 1); assert.equal(f.video.srcObject, null);
   await f.tick(); assert.equal(got.length, 1);
+});
+
+test("camera scanner decodes a Staff ID without the native QR reader", async () => {
+  const f = fakeScanEnv([]);
+  delete f.env.BarcodeDetector;
+  const rows = [
+    "1111111010001110001111111", "1000001010110110001000001", "1011101011010101101011101",
+    "1011101001111011001011101", "1011101010111110101011101", "1000001000111110001000001",
+    "1111111010101010101111111", "0000000001111010000000000", "1001111111101111110010111",
+    "1011100010111010001011111", "1010011010010010000110010", "1111000011000010111101011",
+    "1011011000000110100101101", "1001110101001001001001100", "1101001101100010110100110",
+    "1000110110101111010101110", "1011001110011000111111000", "0000000010010000100010111",
+    "1111111011101110101010100", "1000001010110100100011001", "1011101011110100111110010",
+    "1011101010101100100110001", "1011101001110100001011011", "1000001000011101000110010",
+    "1111111010111101000101111"
+  ];
+  const scale = 6;
+  const border = 4;
+  const size = (rows.length + 2 * border) * scale;
+  const data = new Uint8ClampedArray(size * size * 4).fill(255);
+  for (let y = 0; y < size; y += 1) {
+    for (let x = 0; x < size; x += 1) {
+      if (rows[Math.floor(y / scale) - border]?.[Math.floor(x / scale) - border] !== "1") continue;
+      const pixel = 4 * (y * size + x);
+      data.fill(0, pixel, pixel + 3);
+    }
+  }
+  Object.assign(f.video, { videoWidth: size, videoHeight: size });
+  f.env.document = { createElement: () => ({
+    getContext: () => ({ drawImage() {}, getImageData: () => ({ data }) })
+  }) };
+  const tokens = [];
+  await startBadgeScan({
+    video: f.video, env: f.env,
+    onToken: (token) => tokens.push(token),
+    acceptPayload: model.acceptAttendanceScanPayload
+  });
+  await f.tick();
+  assert.deepEqual(tokens, ["SID1-0123456789ABCDEF0123"]);
+  assert.equal(f.stopped.length, 1);
+  assert.equal(f.video.srcObject, null);
 });
 
 test("scanner stop() releases the camera and is safe to call twice", async () => {
