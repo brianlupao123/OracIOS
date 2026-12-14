@@ -20,7 +20,8 @@ export function createStore(_filePath, databasePool = pool, { lockWaitMs = WRITE
     let timer;
     const waited = await Promise.race([
       previous.then(() => "ready"),
-      new Promise((resolve) => { timer = setTimeout(() => resolve("timeout"), lockWaitMs); timer.unref?.(); })
+      // Not unref'd: the wait must be able to end even when nothing else keeps the process busy.
+      new Promise((resolve) => { timer = setTimeout(() => resolve("timeout"), lockWaitMs); })
     ]);
     clearTimeout(timer);
     if (waited === "timeout") {
