@@ -15,7 +15,7 @@ import {
   createMineSite, updateMineSite, createPlant, updatePlant,
   createPlantSection, updatePlantSection, createEquipmentTag, updateEquipmentTag,
   createCatalogItem, updateCatalogItem, getCompanyProfile, updateCompanyProfile,
-  assignCommercialOwnership, getStaffIdDuplicates
+  assignCommercialOwnership, getStaffIdDuplicates, getStaffIdNumberingPreview
 } from "../../controllers/adminController.js";
 import { approveAccessRequest, rejectAccessRequest, issueAccessRequestSetupLink, emailAccessRequestSetupLink } from "../../controllers/accessRequestsController.js";
 import { getStaffIdCard, postIssueStaffIdCard, postReissueStaffIdCard } from "../../controllers/staffIdCardController.js";
@@ -37,6 +37,8 @@ adminRouter.post("/admin/retention/preview", getRetentionPreview);
 adminRouter.post("/admin/users", validate(AdminCreateUserSchema), createUser);
 adminRouter.patch("/admin/users/:id", validate(AdminUpdateUserSchema), updateUser);
 adminRouter.get("/admin/staff-id/duplicates", getStaffIdDuplicates);
+// Read-only six-digit numbering preview for existing staff. Nothing is reserved or written.
+adminRouter.get("/admin/staff-id/numbering-preview", getStaffIdNumberingPreview);
 adminRouter.post("/admin/staff-id/verify", verifyStaffCard);
 adminRouter.get("/admin/users/:id/staff-id-card/settings", getStaffCardSettings);
 adminRouter.put("/admin/users/:id/staff-id-card/settings", saveStaffCardSettings);

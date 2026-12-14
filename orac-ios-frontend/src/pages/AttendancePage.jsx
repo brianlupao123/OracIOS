@@ -2,8 +2,8 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { Link } from "react-router-dom";
 import { attendance, attendancePortal } from "../api/client.js";
 import {
-  acceptAttendanceScanPayload, attendanceModeFor, createAttemptTracker, describeAttendanceError, describeStatus, isValidPin, normalizeBadgeToken,
-  performClockAction, sanitizePinInput, scannerSupport
+  acceptAttendanceScanPayload, attendanceModeFor, createAttemptTracker, describeAttendanceError, describeStatus, describeTimesheetDraft, isValidPin,
+  normalizeBadgeToken, normalizeTypedStaffId, performClockAction, performWorkerCheck, sanitizePinInput, scannerSupport
 } from "../attendanceModel.js";
 import { startBadgeScan, scanFailureMessage } from "../attendanceScanner.js";
 import { formatDateTime } from "../lib/format.js";
@@ -26,10 +26,15 @@ import Select from "../components/ui/Select.jsx";
 // entered it. Badge, PIN and scan data live only in this component's memory: never in browser storage, the URL, the
 // console or any offline queue. This is a div group, not a <form>, so a stray submit can never put fields in the URL.
 // Evidence only: nothing here shows or computes hours.
+//
+// Mine-site kiosk (Brian, 14 Dec 2026): the Supervisor picks the Job Card, scans the card QR or, if it will not scan,
+// types the printed Staff ID, checks the worker's photo and induction ("Check worker", read-only, no PIN), and the
+// Technician types their own PIN. A kiosk clock-in starts the day's draft Timesheet on the server and a clock-out
+// completes its time window; hours are still entered and reviewed in Timesheets.
 
 const COPY = {
   own: { title: "My attendance", subtitle: "Clock in and out with your Staff ID Card or badge and your PIN." },
-  kiosk: { title: "Shared kiosk", subtitle: "Clock a technician in or out using their Staff ID Card or badge and their PIN." }
+  kiosk: { title: "Shared kiosk", subtitle: "Clock a technician in or out with their Staff ID Card (or the printed Staff ID) and their PIN." }
 };
 
 export default function AttendancePage({ user }) {
@@ -47,6 +52,11 @@ export default function AttendancePage({ user }) {
   const [openTimesheetContext, setOpenTimesheetContext] = useState(null);
   const [timesheetNotice, setTimesheetNotice] = useState("");
   const [scanning, setScanning] = useState(false);
+  const [entryMethod, setEntryMethod] = useState("card"); // kiosk only: "card" (QR / code) or "staff_id" (typed)
+  const [typedStaffId, setTypedStaffId] = useState("");
+  const [workerCheck, setWorkerCheck] = useState(null);
+  const [checking, setChecking] = useState(false);
+  const [checkRequest, setCheckRequest] = useState(0);
   const [scanMessage, setScanMessage] = useState("");
   const [online, setOnline] = useState(() => (typeof navigator !== "undefined" && typeof navigator.onLine === "boolean" ? navigator.onLine : true));
   const tracker = useMemo(() => createAttemptTracker(), []);
@@ -94,19 +104,27 @@ export default function AttendancePage({ user }) {
     startBadgeScan({
       video: videoRef.current,
       acceptPayload: acceptAttendanceScanPayload,
-      onToken: (token) => { stopScanRef.current = null; setBadge(token); setScanning(false); setScanMessage("Code scanned."); },
+      onToken: (token) => { stopScanRef.current = null; setBadge(token); setScanning(false); setScanMessage("Code scanned."); if (mode === "kiosk") setCheckRequest((n) => n + 1); },
       onUnreadable: () => setScanMessage("Scan an ORAC Staff ID Card or attendance badge.")
     }).then((stop) => { if (cancelled) stop(); else stopScanRef.current = stop; })
       .catch((error) => { if (!cancelled) { setScanMessage(scanFailureMessage(error)); setScanning(false); } });
     const onHide = () => { if (document.hidden) stopScan(); };
     document.addEventListener("visibilitychange", onHide);
     return () => { cancelled = true; document.removeEventListener("visibilitychange", onHide); if (stopScanRef.current) { stopScanRef.current(); stopScanRef.current = null; } };
-  }, [scanning, stopScan]);
+  }, [scanning, stopScan, mode]);
 
   const pinLength = status.pinLength || 6;
   const badgeReady = Boolean(normalizeBadgeToken(badge));
+  const typing = mode === "kiosk" && entryMethod === "staff_id";
+  const typedId = typing ? normalizeTypedStaffId(typedStaffId) : "";
+  const credentialReady = typing ? Boolean(typedId) : badgeReady;
+  // The worker check belongs to one credential on one Job Card; changing either asks for a new check.
+  const credentialKey = `${typing ? `staff-id:${typedId}` : normalizeBadgeToken(badge)}|${dispatchCardId}`;
+  const checkedWorker = mode === "kiosk" && workerCheck?.key === credentialKey ? workerCheck.worker : null;
   const pinReady = isValidPin(pin, pinLength);
-  const canSubmit = status.phase === "ready" && badgeReady && pinReady && !busy && online;
+  // Kiosk: the Job Card and a passed worker check are required for both clock-in and clock-out.
+  const canSubmit = status.phase === "ready" && credentialReady && pinReady && !busy && online
+    && (mode !== "kiosk" || (Boolean(dispatchCardId) && Boolean(checkedWorker)));
   const canClockIn = canSubmit && Boolean(dispatchCardId);
   const timesheetContext = mode === "own" && result?.timesheetContext?.employeeId === user?.id
     ? result.timesheetContext : null;
@@ -122,16 +140,30 @@ export default function AttendancePage({ user }) {
     };
   }
 
-  const resetAll = () => { stopScan(); setBadge(""); setPin(""); setNotice(null); setResult(null); setScanMessage(""); tracker.settle(); };
+  const clearWorker = () => { setBadge(""); setTypedStaffId(""); setWorkerCheck(null); };
+  const resetAll = () => { stopScan(); clearWorker(); setPin(""); setNotice(null); setResult(null); setScanMessage(""); tracker.settle(); };
+  const chooseEntry = (method) => { stopScan(); setEntryMethod(method); clearWorker(); setPin(""); setNotice(null); setScanMessage(""); };
+
+  const runCheck = useCallback(async () => {
+    if (mode !== "kiosk" || !credentialReady || !dispatchCardId || checking || !online) return;
+    const key = credentialKey;
+    setChecking(true); setNotice(null);
+    const outcome = await performWorkerCheck({ api: attendance, badgeToken: typing ? "" : badge, staffId: typing ? typedStaffId : "", dispatchCardId });
+    setChecking(false);
+    setWorkerCheck(outcome.ok ? { key, worker: outcome.worker } : null);
+    if (!outcome.ok) setNotice(outcome.info);
+  }, [mode, credentialReady, dispatchCardId, checking, online, credentialKey, typing, badge, typedStaffId]);
+
+  useEffect(() => { if (checkRequest) runCheck(); }, [checkRequest]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const run = async (action) => {
     if (!canSubmit || (action === "clock_in" && !dispatchCardId)) return;
     stopScan(); setBusy(true); setNotice(null); setTimesheetNotice("");
-    const outcome = await performClockAction({ api: attendance, action, badgeToken: badge, pin, dispatchCardId, tracker, pinLength, operator: { name: user?.name } });
+    const outcome = await performClockAction({ api: attendance, action, badgeToken: typing ? "" : badge, staffId: typing ? typedStaffId : "", pin, dispatchCardId, tracker, pinLength, operator: { name: user?.name } });
     setBusy(false); setPin("");
-    if (outcome.ok) { setBadge(""); setScanMessage(""); setResult(outcome.summary); setHistoryTick((t) => t + 1); if (mode === "own") setSelfOpenDispatchId(outcome.summary.state === "in" ? (dispatchCardId || selfOpenDispatchId) : ""); return; }
+    if (outcome.ok) { setBadge(""); setTypedStaffId(""); setWorkerCheck(null); setScanMessage(""); setResult(outcome.summary); setHistoryTick((t) => t + 1); if (mode === "own") setSelfOpenDispatchId(outcome.summary.state === "in" ? (dispatchCardId || selfOpenDispatchId) : ""); return; }
     if (outcome.info.kind === "disabled") { setStatus({ phase: "disabled", message: outcome.info.message }); return; }
-    if (outcome.info.code === "ATTENDANCE_PIN_LOCKED" || outcome.info.code === "ATTENDANCE_PIN_NOT_SET") setBadge("");
+    if (outcome.info.code === "ATTENDANCE_PIN_LOCKED" || outcome.info.code === "ATTENDANCE_PIN_NOT_SET") clearWorker();
     setNotice(outcome.info);
   };
 
@@ -144,7 +176,7 @@ export default function AttendancePage({ user }) {
 
       {mode === "kiosk" && (
         <Notice variant="info" data-evidence="attendance-kiosk-attribution">
-          Signed in as {user?.name || "Supervisor"}. Every action here is recorded as entered by you, on the technician’s behalf. Use the technician’s Staff ID Card or badge and their own PIN each time.
+          Signed in as {user?.name || "Supervisor"}. Every action here is recorded as entered by you, on the technician’s behalf. Choose the Job Card, scan the technician’s Staff ID Card (or type the printed Staff ID if the QR will not scan), check their photo, then they type their own PIN.
         </Notice>
       )}
 
@@ -198,6 +230,21 @@ export default function AttendancePage({ user }) {
                       </p>;
                 })()}
 
+                {mode === "kiosk" && (
+                  <div role="group" aria-label="How to identify the technician" className="flex flex-col gap-2 sm:flex-row" data-evidence="attendance-entry-method">
+                    <Button variant={typing ? "secondary" : "primary"} aria-pressed={!typing} className="w-full sm:w-auto" onClick={() => chooseEntry("card")} disabled={busy}>Scan card</Button>
+                    <Button variant={typing ? "primary" : "secondary"} aria-pressed={typing} className="w-full sm:w-auto" onClick={() => chooseEntry("staff_id")} disabled={busy}>Type printed Staff ID</Button>
+                  </div>
+                )}
+
+                {typing && (
+                  <Field id="attendance-staff-id" label="Printed Staff ID" required hint="Type the number printed on the card, for example 260001. Use this only when the QR will not scan.">
+                    <Input id="attendance-staff-id" type="text" autoComplete="off" autoCapitalize="characters" autoCorrect="off" spellCheck={false} maxLength={20}
+                      value={typedStaffId} onChange={(event) => setTypedStaffId(event.target.value)} disabled={busy} />
+                  </Field>
+                )}
+
+                {!typing && (<>
                 <Field id="attendance-badge" label="Card or badge code" required hint={badgeReady ? "Code captured. It is cleared after each action." : "Scan the QR on your Staff ID Card or attendance badge, or type its code."}>
                   <Input id="attendance-badge" type="password" autoComplete="off" autoCapitalize="off" autoCorrect="off" spellCheck={false}
                     value={badge} onChange={(event) => setBadge(event.target.value)} disabled={busy} />
@@ -218,6 +265,19 @@ export default function AttendancePage({ user }) {
                   <Notice variant="info" data-evidence="attendance-no-scanner">This browser cannot scan QR codes. Type the card or badge code instead.</Notice>
                 )}
                 {scanMessage && <p className="text-ux-secondary text-orac-text-secondary" role="status">{scanMessage}</p>}
+                </>)}
+
+                {mode === "kiosk" && (
+                  <div className="space-y-3">
+                    <Button variant="secondary" className="w-full sm:w-auto" loading={checking}
+                      disabled={!credentialReady || !dispatchCardId || checking || busy || !online} onClick={runCheck}>Check worker</Button>
+                    {checkedWorker
+                      ? <WorkerCheckCard worker={checkedWorker} />
+                      : credentialReady && dispatchCardId && !checking && (
+                        <p className="text-ux-caption text-orac-text-secondary" data-evidence="attendance-check-needed">Check the worker before clocking them in or out.</p>
+                      )}
+                  </div>
+                )}
 
                 <Field id="attendance-pin" label={`${pinLength}-digit PIN`} required hint={mode === "kiosk" ? "The technician types their own PIN." : undefined}>
                   <Input id="attendance-pin" type="password" inputMode="numeric" pattern="[0-9]*" autoComplete="off" maxLength={pinLength}
@@ -244,6 +304,11 @@ export default function AttendancePage({ user }) {
                     </p>
                     {result.state === "in" && result.openSince && <p className="text-ux-body text-orac-text-secondary">Clocked in since {formatDateTime(result.openSince)}.</p>}
                     {mode === "kiosk" && <p className="text-ux-body text-orac-text-secondary">Entered by {result.recordedBy || user?.name || "you"} on the shared kiosk.</p>}
+                    {result.timesheetDraft && (
+                      <Notice variant={result.timesheetDraft.outcome === "locked" ? "warning" : "info"} data-evidence="attendance-timesheet-draft">
+                        {describeTimesheetDraft(result.timesheetDraft)} <Link className="underline" to="/worksheets">Open Timesheets</Link>
+                      </Notice>
+                    )}
                     {result.evidenceOnly && <p className="text-ux-secondary text-orac-text-muted">Attendance evidence only. It does not compute hours, pay or billing.</p>}
                     {timesheetContext && (
                       <Button variant="secondary" onClick={() => setOpenTimesheetContext(timesheetContext)}>Start Timesheet</Button>
@@ -283,6 +348,29 @@ export default function AttendancePage({ user }) {
             resumableTimesheet={resumableTimesheet} onResumeTimesheet={setOpenTimesheetContext} />
         </div>
       )}
+    </div>
+  );
+}
+
+// What the Supervisor sees at the gate: photo, name, trade, Staff ID, Job Card and induction. Nothing else (no
+// contact details, National ID, payroll number, bank details or pay) is sent by the server or shown here.
+function WorkerCheckCard({ worker }) {
+  const tone = worker.induction.status === "PASSED" ? "success" : worker.induction.status === "BLOCKED" ? "warning" : "info";
+  return (
+    <div className="space-y-3 rounded-lg border border-orac-border-default p-3" data-evidence="attendance-worker-check">
+      <div className="flex items-center gap-3">
+        {worker.photo
+          ? <img src={worker.photo} alt={`Photo on ${worker.name}'s Staff ID card`} className="h-20 w-16 flex-none rounded-md border border-orac-border-default object-cover" />
+          : <div className="flex h-20 w-16 flex-none items-center justify-center rounded-md border border-dashed border-orac-border-default text-ux-caption text-orac-text-muted">No photo</div>}
+        <div className="min-w-0">
+          <p className="text-ux-section font-semibold text-orac-text-primary">{worker.name}</p>
+          <p className="text-ux-body text-orac-text-secondary">{[worker.trade, worker.staffId && `Staff ID ${worker.staffId}`].filter(Boolean).join(" · ")}</p>
+          <p className="text-ux-caption text-orac-text-secondary">Job Card {worker.jobNumber}{worker.site ? ` · ${worker.site}` : ""}</p>
+          <p className="text-ux-caption text-orac-text-secondary">{worker.clockedIn ? "Currently clocked in" : "Currently clocked out"}</p>
+        </div>
+      </div>
+      <Notice variant={tone} data-evidence="attendance-worker-induction">{worker.induction.message || worker.induction.status}</Notice>
+      <p className="text-ux-caption text-orac-text-muted">Compare the photo with the person in front of you before they type their PIN.</p>
     </div>
   );
 }

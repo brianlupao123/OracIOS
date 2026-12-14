@@ -8,14 +8,14 @@ import { Router } from "express";
 import { validate } from "../middleware/validate.js";
 import {
   IssueAttendanceBadgeSchema, WithdrawAttendanceBadgeSchema, SetAttendancePinSchema, ClearAttendancePinSchema, ClockActionSchema, AttendanceReviewSchema,
-  IssueAttendancePinEnrolmentChallengeSchema, RevokeAttendancePinEnrolmentChallengeSchema
+  IssueAttendancePinEnrolmentChallengeSchema, RevokeAttendancePinEnrolmentChallengeSchema, KioskIdentifySchema
 } from "./schemas.js";
 import {
   getAttendanceStatus, issueAttendanceBadge, listAttendanceBadges, withdrawAttendanceBadge,
   getOwnPinStatus, setOwnAttendancePin, clearAttendancePin,
   issueAttendancePinEnrolmentChallenge, revokeAttendancePinEnrolmentChallenge
 } from "./credentialController.js";
-import { clockIn, clockOut } from "./clockController.js";
+import { clockIn, clockOut, identifyKioskWorker } from "./clockController.js";
 import {
   listAttendanceDispatches, listAttendanceTechnicians, listAttendanceHistory, reviewAttendanceEvent, getAttendanceTimesheetEvidence,
   getAttendanceHoursProposal
@@ -44,5 +44,7 @@ attendanceRouter.post("/attendance/pin-enrolment/challenges", validate(IssueAtte
 attendanceRouter.post("/attendance/pin-enrolment/challenges/:id/revoke", validate(RevokeAttendancePinEnrolmentChallengeSchema), revokeAttendancePinEnrolmentChallenge);
 attendanceRouter.post("/attendance/clock-in", validate(ClockActionSchema), clockIn);
 attendanceRouter.post("/attendance/clock-out", validate(ClockActionSchema), clockOut);
+// Supervisor kiosk read-only worker check (no PIN). Listed as read-only in persistenceMiddleware: never writes.
+attendanceRouter.post("/attendance/kiosk/identify", validate(KioskIdentifySchema), identifyKioskWorker);
 
 export default attendanceRouter;

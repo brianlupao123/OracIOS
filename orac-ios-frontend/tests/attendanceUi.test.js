@@ -79,7 +79,12 @@ test("the page refuses to render any control for a role with no attendance mode"
 test("kiosk mode has no technician picker or technician id; badge and PIN are always required", () => {
   const page = read("../src/pages/AttendancePage.jsx");
   assert.doesNotMatch(page, /technician_id|technicianId|SearchableSelect|TechnicianPicker/);
-  assert.match(page, /canSubmit = status\.phase === "ready" && badgeReady && pinReady/);
+  // Mine-site kiosk: the credential is the card code or, at a kiosk only, the typed printed Staff ID; the PIN is
+  // always required, and a kiosk also needs the Job Card and a passed worker check for both clock actions.
+  assert.match(page, /canSubmit = status\.phase === "ready" && credentialReady && pinReady/);
+  assert.match(page, /const credentialReady = typing \? Boolean\(typedId\) : badgeReady;/);
+  assert.match(page, /const typing = mode === "kiosk" && entryMethod === "staff_id";/);
+  assert.match(page, /mode !== "kiosk" \|\| \(Boolean\(dispatchCardId\) && Boolean\(checkedWorker\)\)/);
   assert.match(page, /mode === "kiosk"/);
   assert.match(page, /Entered by/);
   assert.match(page, /recorded as entered by you/);
@@ -216,12 +221,14 @@ function installBrowserDoubles() {
 
 test("the attendance client exposes exactly status, clockIn, clockOut on the existing routes", async () => {
   const { attendance } = await loadClient();
-  assert.deepEqual(Object.keys(attendance).sort(), ["clockIn", "clockOut", "status"]);
+  assert.deepEqual(Object.keys(attendance).sort(), ["clockIn", "clockOut", "identifyWorker", "status"]);
   const d = installBrowserDoubles();
   await attendance.status();
   await attendance.clockIn({ badge_token: TOKEN, pin: PIN, client_event_id: "x" });
   await attendance.clockOut({ badge_token: TOKEN, pin: PIN, client_event_id: "x" });
-  assert.deepEqual(d.calls.map((c) => [c.method, c.url]), [["GET", "http://api.test/attendance/status"], ["POST", "http://api.test/attendance/clock-in"], ["POST", "http://api.test/attendance/clock-out"]]);
+  await attendance.identifyWorker({ staff_id: "260001", dispatch_card_id: "job_1" });
+  assert.deepEqual(d.calls.map((c) => [c.method, c.url]), [["GET", "http://api.test/attendance/status"], ["POST", "http://api.test/attendance/clock-in"], ["POST", "http://api.test/attendance/clock-out"], ["POST", "http://api.test/attendance/kiosk/identify"]]);
+  assert.deepEqual(d.calls[3].body, { staff_id: "260001", dispatch_card_id: "job_1" }, "the worker check never carries a PIN");
   assert.ok(d.calls.every((c) => !c.url.includes("?") && !c.url.includes(TOKEN) && !c.url.includes(PIN)), "no secret or query in any URL");
 });
 
@@ -407,9 +414,10 @@ test("the page clears the PIN after every action and the badge after success; fi
   assert.match(page, /setBusy\(false\); setPin\(""\)/);
   assert.match(page, /if \(outcome\.ok\) \{ setBadge\(""\)/);
   assert.equal((page.match(/type="password"/g) || []).length, 2);
-  assert.equal((page.match(/autoComplete="off"/g) || []).length, 2);
+  assert.equal((page.match(/autoComplete="off"/g) || []).length, 3, "card code, PIN and the printed Staff ID (not a secret, so not masked)");
   assert.match(page, /!online/);
-  assert.doesNotMatch(page, /defaultValue|name="(pin|badge)/);
+  assert.doesNotMatch(page, /defaultValue|name="(pin|badge|staff)/);
+  assert.match(page, /if \(outcome\.ok\) \{ setBadge\(""\); setTypedStaffId\(""\); setWorkerCheck\(null\)/, "the typed Staff ID and worker check are cleared after success too");
 });
 
 test("the page is responsive: single column on phones, two columns from lg, full-width buttons on small screens", () => {
@@ -423,4 +431,79 @@ test("the page is responsive: single column on phones, two columns from lg, full
 test("evidence-only boundary: no hours, pay or billing fields are read or computed", () => {
   const code = read("../src/attendanceModel.js") + read("../src/pages/AttendancePage.jsx");
   assert.doesNotMatch(code.replace(/\/\/.*$/gm, ""), /elapsed|hours_worked|payroll|billable|hourly_rate|invoice/i);
+});
+
+// ---------- mine-site kiosk: typed Staff ID, check worker, draft Timesheet ----------
+test("typed printed Staff ID: normalised, sent as staff_id instead of badge_token, never both", () => {
+  for (const [raw, want] of [["260001", "260001"], [" 260 001 ", "260001"], ["26-0001", "260001"], ["orw-abcdef", "ORW-ABCDEF"], ["2600011", ""], ["abc", ""]]) {
+    assert.equal(model.normalizeTypedStaffId(raw), want, raw);
+  }
+  const typed = model.buildClockPayload({ staffId: " 260 001 ", badgeToken: TOKEN, pin: PIN, clientEventId: "id-3", dispatchCardId: "job_1" });
+  assert.deepEqual(typed, { staff_id: "260001", pin: PIN, client_event_id: "id-3", dispatch_card_id: "job_1" });
+  assert.deepEqual(Object.keys(model.buildClockPayload({ staffId: "260001", pin: PIN, clientEventId: "x" })).sort(), [...model.TYPED_CLOCK_PAYLOAD_KEYS].sort());
+  assert.throws(() => model.buildClockPayload({ staffId: "26001", pin: PIN, clientEventId: "x" }), /six-digit Staff ID/);
+});
+
+test("the typed Staff ID keys are accepted by the backend schema, which takes exactly one of card code or Staff ID", { skip: !backendPresent }, () => {
+  const block = backend("schemas.js").slice(backend("schemas.js").indexOf("export const ClockActionSchema"));
+  for (const key of model.TYPED_CLOCK_PAYLOAD_KEYS) assert.match(block, new RegExp(`\\b${key}:`), key);
+  assert.match(backend("schemas.js"), /Boolean\(body\.badge_token\) !== Boolean\(body\.staff_id\)/);
+  assert.match(backend("routes.js"), /"\/attendance\/kiosk\/identify"/);
+});
+
+test("a typed Staff ID uses its own submission reference, so a retry never reuses a card attempt's id", async () => {
+  const calls = [];
+  const api = { clockIn: async (payload) => { calls.push(payload); throw Object.assign(new Error("x"), { network: true }); } };
+  const tracker = model.createAttemptTracker();
+  await model.performClockAction({ api, action: "clock_in", badgeToken: TOKEN, pin: PIN, dispatchCardId: "job_1", tracker });
+  await model.performClockAction({ api, action: "clock_in", staffId: "260001", pin: PIN, dispatchCardId: "job_1", tracker });
+  await model.performClockAction({ api, action: "clock_in", staffId: "260 001", pin: PIN, dispatchCardId: "job_1", tracker });
+  assert.notEqual(calls[0].client_event_id, calls[1].client_event_id);
+  assert.equal(calls[1].client_event_id, calls[2].client_event_id, "the same typed number retried after no answer keeps its id");
+  assert.equal(calls[1].badge_token, undefined);
+});
+
+test("check worker: Job Card required, no PIN sent, only whitelisted fields kept, refusals use fixed wording", async () => {
+  const sent = [];
+  const reply = { technician: { name: "Fictional Tech One", trade: "Fitter", staff_id: "260001", photo_data_url: "data:image/png;base64,QUJD", email: "x@example.invalid", national_id: "FICT" },
+    job_card: { id: "job_1", number: "FX-JOB-9001", site: "FICTIONAL MINE A" }, induction: { status: "PASSED", message: "Induction and medical clearance are current for this site." },
+    clock_state: "out", entry_method: "typed_staff_id", payroll_number: "FICT-PAY" };
+  const api = { identifyWorker: async (payload) => { sent.push(payload); return reply; } };
+  const noJob = await model.performWorkerCheck({ api, staffId: "260001", dispatchCardId: "" });
+  assert.deepEqual([noJob.ok, noJob.info.message, sent.length], [false, "Choose the Job Card before clocking a technician in or out.", 0]);
+  const ok = await model.performWorkerCheck({ api, staffId: "260 001", dispatchCardId: "job_1" });
+  assert.deepEqual(sent[0], { staff_id: "260001", dispatch_card_id: "job_1" });
+  assert.deepEqual(ok.worker, { name: "Fictional Tech One", trade: "Fitter", staffId: "260001", photo: "data:image/png;base64,QUJD", jobNumber: "FX-JOB-9001",
+    site: "FICTIONAL MINE A", induction: { status: "PASSED", message: "Induction and medical clearance are current for this site." }, clockedIn: false, typed: true });
+  assert.doesNotMatch(JSON.stringify(ok), /example\.invalid|FICT-PAY|"FICT"/);
+  assert.equal(model.summarizeWorkerCheck({ ...reply, technician: { ...reply.technician, photo_data_url: "javascript:alert(1)" } }).photo, "", "only image data URLs are shown");
+  assert.equal(model.summarizeWorkerCheck({ ...reply, induction: { status: "MAYBE" } }), null, "unexpected bodies are refused");
+  const refused = await model.performWorkerCheck({ api: { identifyWorker: async () => { throw Object.assign(new Error("server text"), { status: 404, code: "ATTENDANCE_WORKER_NOT_FOUND" }); } }, staffId: "269999", dispatchCardId: "job_1" });
+  assert.equal(refused.info.message, "No technician on this Job Card matches that card or Staff ID.");
+});
+
+test("draft Timesheet feedback: read from the server, worded for review, never computes hours", () => {
+  const data = OK_DATA("clock_in", { event: { ...OK_DATA().event, capture_channel: "shared_kiosk" },
+    timesheet_draft: { id: "ws_1", status: "Draft", work_date: "2026-12-14", dispatch_card_id: "job_1", start_time: null, end_time: null, clock_in_time: "07:00", clock_out_time: null, times_note: null, outcome: "created" } });
+  const s = model.summarizeClockResult(data, { name: "Fictional Supervisor" });
+  assert.deepEqual([s.timesheetDraft.outcome, s.timesheetDraft.clockInTime, s.timesheetContext], ["created", "07:00", undefined]);
+  assert.match(model.describeTimesheetDraft(s.timesheetDraft), /^Draft Timesheet started for 2026-12-14, clock-in 07:00\. Normal, 1\.5 and 2\.0 hours are entered and checked in Timesheets before they count\.$/);
+  const done = model.summarizeTimesheetDraft({ id: "ws_1", outcome: "completed", status: "Draft", work_date: "2026-12-14", start_time: "07:00", end_time: "16:00" });
+  assert.match(model.describeTimesheetDraft(done), /time window recorded: 07:00 to 16:00/);
+  assert.match(model.describeTimesheetDraft(model.summarizeTimesheetDraft({ id: "ws_1", outcome: "linked" })), /No second Timesheet was made/);
+  assert.match(model.describeTimesheetDraft(model.summarizeTimesheetDraft({ id: "ws_1", outcome: "locked", status: "Approved" })), /already approved, so it was not changed/);
+  assert.equal(model.summarizeTimesheetDraft({ id: "ws_1", outcome: "approved" }), null, "unknown outcomes are dropped");
+  assert.equal(model.summarizeTimesheetDraft({ id: "ws_1", outcome: "created", start_time: "<b>" }).startTime, "");
+});
+
+test("kiosk page: entry method toggle, typed field, check worker panel and draft notice are wired; photo panel shows no personal fields", () => {
+  const page = read("../src/pages/AttendancePage.jsx");
+  assert.match(page, /Type printed Staff ID/);
+  assert.match(page, /<Input id="attendance-staff-id" type="text"/);
+  assert.match(page, />Check worker</);
+  assert.match(page, /data-evidence="attendance-worker-check"/);
+  assert.match(page, /data-evidence="attendance-timesheet-draft"/);
+  assert.match(page, /performWorkerCheck\(\{ api: attendance/);
+  const card = page.slice(page.indexOf("function WorkerCheckCard"));
+  assert.doesNotMatch(card.replace(/\/\/.*$/gm, ""), /email|phone|national|payment|bank|payroll|salary/i);
 });

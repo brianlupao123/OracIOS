@@ -85,6 +85,8 @@ export function classifyTimesheet(ws, { today = new Date().toISOString().slice(0
   const type = isIsoDate(ws.work_date) ? dayTypeOf(ws.work_date) : null;
   if (!isIsoDate(ws.work_date)) flags.push({ code: "INVALID_DATE", severity: "blocking", message: "Work date is not a valid date." });
   if (total > 24) flags.push({ code: "HOURS_EXCEED_24", severity: "blocking", message: `Total ${total} hours is more than 24.` });
+  // Only a draft started from attendance clock events can hold zero hours (normaliseBreakdown refuses it otherwise).
+  if (total <= 0) flags.push({ code: "HOURS_NOT_ENTERED", severity: "blocking", message: "Normal, 1.5 and 2.0 hours have not been entered yet." });
   if (type === "weekday" && ot_15 > WEEKDAY_OT15_REVIEW_THRESHOLD_HOURS) {
     flags.push({ code: "WEEKDAY_OT15_OVER_THRESHOLD", severity: "warning", message: `${ot_15} hours at 1.5 on a weekday is above the ${WEEKDAY_OT15_REVIEW_THRESHOLD_HOURS}-hour review threshold. Reviewer check, not a limit.` });
   }

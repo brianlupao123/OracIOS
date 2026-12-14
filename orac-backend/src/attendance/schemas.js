@@ -35,12 +35,25 @@ export const RedeemAttendancePinEnrolmentChallengeSchema = z.object({
 
 // Clock action body. No time, sequence, hash, channel, hours or location field exists: zod strips anything extra.
 // The PIN is format-checked in the handler (never echoed). client_event_id is the retry-safe UUID v4 the event store uses.
+// The worker is identified by EITHER the scanned card/badge code OR, at a Supervisor's kiosk only, the printed
+// Staff ID typed when the QR cannot be scanned. Exactly one of the two must be sent.
+const oneCredential = (body) => Boolean(body.badge_token) !== Boolean(body.staff_id);
+const ONE_CREDENTIAL = { message: "Scan the card or type the printed Staff ID (one of the two)." };
+
 export const ClockActionSchema = z.object({
-  badge_token: z.string().min(1, "Badge is required").max(128, "Badge not accepted"),
+  badge_token: z.string().min(1, "Badge is required").max(128, "Badge not accepted").optional(),
+  staff_id: z.string().trim().min(1, "Staff ID is required").max(20, "Staff ID not accepted").optional(),
   pin: z.string().max(32, "Invalid PIN"),
   client_event_id: z.string().regex(/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i, "client_event_id must be a UUID version 4"),
   dispatch_card_id: z.string().trim().min(1).max(100).optional()
-});
+}).refine(oneCredential, ONE_CREDENTIAL);
+
+// Supervisor kiosk "who is this?" check before the Technician types their PIN. No PIN, so no PIN attempt is used.
+export const KioskIdentifySchema = z.object({
+  badge_token: z.string().min(1).max(128, "Badge not accepted").optional(),
+  staff_id: z.string().trim().min(1).max(20, "Staff ID not accepted").optional(),
+  dispatch_card_id: z.string().trim().min(1, "Choose the Job Card first").max(100)
+}).refine(oneCredential, ONE_CREDENTIAL);
 
 export const AttendanceReviewSchema = z.object({
   status: z.enum(["acknowledged", "exception_noted", "resolved"]),

@@ -840,6 +840,12 @@ export const submitWorksheet = (req, res) => {
   }
 
   if (isTimesheetV2(worksheet)) {
+    // A draft started from attendance clock events begins with zero hours; it can only go forward once the
+    // reviewer has entered Normal, 1.5 and 2.0 hours.
+    const { normal = 0, ot_15 = 0, ot_20 = 0 } = worksheet.hours_breakdown || {};
+    if (Number(normal) + Number(ot_15) + Number(ot_20) <= 0) {
+      return res.status(400).json({ success: false, code: "HOURS_NOT_ENTERED", message: "Enter the Normal, 1.5 and 2.0 hours before submitting this Timesheet." });
+    }
     const missing = employeeSignoffMissing(worksheet);
     if (missing.length) return res.status(400).json({ success: false, code: "SIGNOFF_INCOMPLETE", message: `The worker's sign-off is incomplete (${missing.join(", ")}). Add it before submitting.` });
   }

@@ -4,7 +4,7 @@ import { createClientRecord, createCatalogItemRecord, MasterDataRuleError } from
 import { AssignCommercialOwnershipSchema } from "../schemas.js";
 import bcrypt from "bcrypt";
 import { toAdminManagedUser, toPublicUser } from "../accountTokens.js";
-import { assignStaffId, isStaffIdEligible, findDuplicateWorkerRefs } from "../workerRef.js";
+import { assignStaffId, isStaffIdEligible, findDuplicateWorkerRefs, previewStaffNumbering } from "../workerRef.js";
 import { revokeSessions } from "../middleware/auth.js";
 import {
   validateParentAssignment,
@@ -174,6 +174,15 @@ export const getStaffIdDuplicates = (req, res) => {
   const actor = getActor(req);
   requirePermission(actor, "manageUsers");
   res.json({ success: true, data: findDuplicateWorkerRefs(req.db) });
+};
+
+// Read-only preview of the six-digit Staff ID numbering for existing staff (see previewStaffNumbering).
+// Admin-only. A GET, so persistenceMiddleware never writes: no number is reserved and no card changes.
+export const getStaffIdNumberingPreview = (req, res) => {
+  const actor = getActor(req);
+  requirePermission(actor, "manageUsers");
+  res.set("Cache-Control", "no-store");
+  res.json({ success: true, data: previewStaffNumbering(req.db) });
 };
 
 // ── Clients (top of the master-data hierarchy; no parent of their own) ──

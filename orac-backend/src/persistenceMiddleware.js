@@ -22,6 +22,7 @@ export function persistenceMiddleware(store) {
         || req.path === "/pastel-batches/check"
         || req.path === "/admin/retention/preview"
         || req.path === "/admin/staff-id/verify"
+        || req.path === "/attendance/kiosk/identify"
         || req.path === "/worksheet_registers/preview"
         || req.path === "/imports/payslips/preview"
         || req.path === "/public/google-profile"));

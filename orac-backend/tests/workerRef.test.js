@@ -9,7 +9,7 @@ import { toPublicUser } from "../src/accountTokens.js";
 import { createUser, updateUser, getStaffIdDuplicates } from "../src/controllers/adminController.js";
 import { approveAccessRequest } from "../src/controllers/accessRequestsController.js";
 
-test("format: ORW- plus 6 Crockford base32 characters", () => {
+test("format: legacy ORW- plus 6 Crockford base32 characters is still accepted (existing cards keep working)", () => {
   for (let i = 0; i < 500; i += 1) assert.match(newWorkerRef(), WORKER_REF_RE);
 });
 
@@ -23,10 +23,9 @@ test("assignWorkerRef (migration/backfill path) stays Technician-only; existing 
 });
 
 test("collisions are skipped, including inactive and retired references", () => {
-  const seq = [Buffer.from([0, 0, 0, 0, 0, 0]), Buffer.from([1, 1, 1, 1, 1, 1]), Buffer.from([2, 2, 2, 2, 2, 2])];
-  let i = 0; const random = () => seq[i++];
-  const db = { users: [{ id: "old", role: "Technician", is_active: false, worker_ref: "ORW-000000" }, { id: "new", role: "Technician" }], retired_worker_refs: ["ORW-111111"] };
-  assert.equal(assignWorkerRef(db, db.users[1], random), "ORW-222222");
+  const nowMs = Date.parse("2026-12-14T08:00:00Z");
+  const db = { users: [{ id: "old", role: "Technician", is_active: false, worker_ref: "260001" }, { id: "new", role: "Technician" }], retired_worker_refs: ["260002"] };
+  assert.equal(assignWorkerRef(db, db.users[1], { nowMs }), "260003");
 });
 
 test("backfill is idempotent and reports counts without names", () => {

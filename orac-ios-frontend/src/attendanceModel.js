@@ -18,6 +18,8 @@ export const MAX_BADGE_TOKEN_LENGTH = 128; // ClockActionSchema badge_token max
 export const BADGE_TOKEN_SHAPE = /^ORAC-B1\.[A-Za-z0-9_-]{8,64}\.\d{10}\.[0-9a-f]{32}$/;
 export const CLOCK_ACTIONS = Object.freeze(["clock_in", "clock_out"]);
 export const CLOCK_PAYLOAD_KEYS = Object.freeze(["badge_token", "pin", "client_event_id"]);
+// Supervisor kiosk only: the printed Staff ID typed when the card QR cannot be scanned, instead of badge_token.
+export const TYPED_CLOCK_PAYLOAD_KEYS = Object.freeze(["staff_id", "pin", "client_event_id"]);
 
 // Mirrors permissions.js clockAttendance: [Technician, Supervisor]. The server still decides every request.
 const ROLE_MODES = Object.freeze({ Technician: "own", Supervisor: "kiosk" });
@@ -108,12 +110,25 @@ export function createAttemptTracker(makeId = newClientEventId) {
   };
 }
 
-export function buildClockPayload({ badgeToken, pin, clientEventId, dispatchCardId, pinLength = DEFAULT_PIN_LENGTH }) {
-  const token = normalizeBadgeToken(badgeToken);
-  if (!token) throw new Error("A badge is required.");
+// Printed Staff ID as a Supervisor might type it: six digits (spaces or dashes ignored) or a legacy ORW- reference.
+// Mirrors normalizeTypedStaffId in orac-backend/src/workerRef.js. The number is printed on the card, so it is not a
+// secret; the Technician's PIN still proves who is present.
+export function normalizeTypedStaffId(raw) {
+  if (typeof raw !== "string") return "";
+  const text = raw.trim().toUpperCase();
+  if (/^ORW[-\s]?[0-9A-Z]{6}$/.test(text)) return `ORW-${text.replace(/^ORW[-\s]?/, "")}`;
+  const digits = text.replace(/[\s-]/g, "");
+  return /^\d{6}$/.test(digits) ? digits : "";
+}
+
+export function buildClockPayload({ badgeToken, staffId, pin, clientEventId, dispatchCardId, pinLength = DEFAULT_PIN_LENGTH }) {
+  const typed = staffId ? normalizeTypedStaffId(staffId) : "";
+  if (staffId && !typed) throw new Error("Type the six-digit Staff ID printed on the card.");
+  const token = typed ? "" : normalizeBadgeToken(badgeToken);
+  if (!typed && !token) throw new Error("A badge is required.");
   if (!isValidPin(pin, pinLength)) throw new Error(`The PIN must be exactly ${pinLength} digits.`);
   if (typeof clientEventId !== "string" || !clientEventId) throw new Error("A submission reference is required.");
-  const payload = { badge_token: token, pin, client_event_id: clientEventId };
+  const payload = typed ? { staff_id: typed, pin, client_event_id: clientEventId } : { badge_token: token, pin, client_event_id: clientEventId };
   if (typeof dispatchCardId === "string" && dispatchCardId.trim()) {
     payload.dispatch_card_id = dispatchCardId.trim();
   }
@@ -134,7 +149,11 @@ const MESSAGES = Object.freeze({
   ATTENDANCE_DISPATCH_INACTIVE: "This dispatch is no longer active for attendance.",
   ATTENDANCE_NOT_ON_DISPATCH_ROSTER: "You are not assigned to this dispatch's roster.",
   ATTENDANCE_SUPERVISOR_NOT_ASSIGNED: "You are not assigned as Supervisor for this dispatch.",
-  ATTENDANCE_DISPATCH_MISMATCH: "The open shift was started on a different dispatch."
+  ATTENDANCE_DISPATCH_MISMATCH: "The open shift was started on a different dispatch.",
+  ATTENDANCE_JOB_CARD_REQUIRED: "Choose the Job Card before clocking a technician in or out.",
+  ATTENDANCE_TYPED_ID_KIOSK_ONLY: "Type a printed Staff ID only at a Supervisor's kiosk. Scan your card instead.",
+  ATTENDANCE_KIOSK_ONLY: "Only a Supervisor's kiosk can check a technician's card.",
+  ATTENDANCE_WORKER_NOT_FOUND: "No technician on this Job Card matches that card or Staff ID."
 });
 const GENERIC = "The attendance action could not be completed.";
 const NETWORK = "No confirmation was received, so this action may or may not have been recorded. Check your connection and try again; retrying will not record it twice. Clock actions are never saved offline.";
@@ -176,6 +195,7 @@ export function summarizeClockResult(data, operator) {
     channel: data.event.capture_channel === "shared_kiosk" ? "shared_kiosk" : data.event.capture_channel === "self_phone" ? "self_phone" : null,
     recordedBy: operator?.name || null,
     evidenceOnly: data.evidence_only === true,
+    timesheetDraft: summarizeTimesheetDraft(data.timesheet_draft),
     ...(canStartTimesheet ? {
       timesheetContext: {
         employeeId: data.technician.id,
@@ -189,16 +209,86 @@ export function summarizeClockResult(data, operator) {
   };
 }
 
+// The day's draft Timesheet a Supervisor kiosk clock-in starts (and a clock-out completes). Only these fields are
+// read; nothing about hours is computed here. Unknown outcomes are dropped rather than guessed.
+const DRAFT_OUTCOMES = Object.freeze(["created", "linked", "completed", "locked", "unchanged"]);
+const HHMM = /^\d{2}:\d{2}$/;
+export function summarizeTimesheetDraft(draft) {
+  if (!draft || !DRAFT_OUTCOMES.includes(draft.outcome) || typeof draft.id !== "string") return null;
+  return {
+    id: draft.id,
+    outcome: draft.outcome,
+    status: typeof draft.status === "string" ? draft.status : "",
+    workDate: /^\d{4}-\d{2}-\d{2}$/.test(draft.work_date || "") ? draft.work_date : "",
+    startTime: HHMM.test(draft.start_time || "") ? draft.start_time : "",
+    endTime: HHMM.test(draft.end_time || "") ? draft.end_time : "",
+    clockInTime: HHMM.test(draft.clock_in_time || "") ? draft.clock_in_time : "",
+    clockOutTime: HHMM.test(draft.clock_out_time || "") ? draft.clock_out_time : "",
+    note: typeof draft.times_note === "string" ? draft.times_note : ""
+  };
+}
+
+const STATUS_WORDS = Object.freeze({ Submitted: "submitted", Client_Acknowledged: "acknowledged by the customer", Approved: "approved" });
+export function describeTimesheetDraft(draft) {
+  if (!draft) return "";
+  const review = "Normal, 1.5 and 2.0 hours are entered and checked in Timesheets before they count.";
+  switch (draft.outcome) {
+    case "created": return `Draft Timesheet started for ${draft.workDate || "today"}${draft.clockInTime ? `, clock-in ${draft.clockInTime}` : ""}. ${review}`;
+    case "linked": return "Added to this day's existing draft Timesheet. No second Timesheet was made.";
+    case "completed": return draft.startTime && draft.endTime
+      ? `Draft Timesheet time window recorded: ${draft.startTime} to ${draft.endTime}.${draft.note ? ` ${draft.note}` : ""} ${review}`
+      : `Clock-out linked to the draft Timesheet. ${draft.note || "The start and end times were not filled in."}`;
+    case "locked": return `This day's Timesheet is already ${STATUS_WORDS[draft.status] || "past Draft"}, so it was not changed.`;
+    case "unchanged": return "This action was already saved. The same draft Timesheet is kept.";
+    default: return "";
+  }
+}
+
+// Supervisor kiosk "check worker": only the fields the screen shows. Anything unexpected is refused, not guessed.
+const INDUCTION_STATES = Object.freeze(["PASSED", "BLOCKED", "NOT_APPLICABLE"]);
+export function summarizeWorkerCheck(data) {
+  const tech = data?.technician;
+  if (!tech?.name || !data?.job_card?.id || !INDUCTION_STATES.includes(data?.induction?.status)) return null;
+  const photo = typeof tech.photo_data_url === "string" && /^data:image\/(png|jpeg|webp);base64,/.test(tech.photo_data_url) ? tech.photo_data_url : "";
+  return {
+    name: tech.name,
+    trade: tech.trade || "",
+    staffId: tech.staff_id || "",
+    photo,
+    jobNumber: data.job_card.number || data.job_card.id,
+    site: data.job_card.site || "",
+    induction: { status: data.induction.status, message: typeof data.induction.message === "string" ? data.induction.message : "" },
+    clockedIn: data.clock_state === "in",
+    typed: data.entry_method === "typed_staff_id"
+  };
+}
+
+export async function performWorkerCheck({ api, badgeToken, staffId, dispatchCardId }) {
+  const typed = staffId ? normalizeTypedStaffId(staffId) : "";
+  const token = typed ? "" : normalizeBadgeToken(badgeToken);
+  if (!dispatchCardId) return { ok: false, info: { kind: "invalid", message: MESSAGES.ATTENDANCE_JOB_CARD_REQUIRED, definite: true }, local: true };
+  if (!typed && !token) return { ok: false, info: { kind: "invalid", message: staffId ? "Type the six-digit Staff ID printed on the card." : "Scan the card or type its code first.", definite: true }, local: true };
+  const payload = typed ? { staff_id: typed, dispatch_card_id: dispatchCardId } : { badge_token: token, dispatch_card_id: dispatchCardId };
+  try {
+    const worker = summarizeWorkerCheck(await api.identifyWorker(payload));
+    return worker ? { ok: true, worker } : { ok: false, info: { kind: "error", message: GENERIC, definite: true } };
+  } catch (error) {
+    return { ok: false, info: describeAttendanceError(error) };
+  }
+}
+
 // The whole clock call in one place so it can be tested without React. `api` is the attendance client.
-export async function performClockAction({ api, action, badgeToken, pin, dispatchCardId = "", tracker, pinLength = DEFAULT_PIN_LENGTH, operator }) {
+export async function performClockAction({ api, action, badgeToken, staffId = "", pin, dispatchCardId = "", tracker, pinLength = DEFAULT_PIN_LENGTH, operator }) {
   if (!CLOCK_ACTIONS.includes(action)) throw new Error("Unknown attendance action.");
-  const token = normalizeBadgeToken(badgeToken);
+  const typed = staffId ? normalizeTypedStaffId(staffId) : "";
+  const token = typed ? "" : normalizeBadgeToken(badgeToken);
   let payload;
   try {
     payload = buildClockPayload({
       badgeToken: token,
+      staffId,
       pin,
-      clientEventId: tracker.idFor(action, token, dispatchCardId),
+      clientEventId: tracker.idFor(action, typed ? `staff-id:${typed}` : token, dispatchCardId),
       dispatchCardId,
       pinLength
     });

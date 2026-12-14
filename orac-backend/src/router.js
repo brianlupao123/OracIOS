@@ -42,6 +42,8 @@ import serviceRequestsRoutes from "./modules/service-requests/routes.js";
 import uploadsRoutes from "./modules/uploads/routes.js";
 import ganttRoutes from "./modules/operations/ganttRoutes.js";
 import attendanceRoutes from "./attendance/routes.js";
+import { onClockEvent } from "./attendance/clockEventHooks.js";
+import { kioskTimesheetClockHook } from "./kioskTimesheetDraft.js";
 
 const router = express.Router();
 
@@ -94,6 +96,9 @@ router.use(communicationsRoutes);
 router.use(serviceRequestsRoutes);
 router.use(uploadsRoutes);
 router.use(ganttRoutes);
+// Mine-site kiosk: a Supervisor kiosk clock-in starts the day's draft Timesheet and a clock-out completes its time
+// window. Attendance stays evidence-only; the Timesheet side subscribes to its saved clock events here.
+onClockEvent(kioskTimesheetClockHook);
 router.use(attendanceRoutes);
 
 export default router;

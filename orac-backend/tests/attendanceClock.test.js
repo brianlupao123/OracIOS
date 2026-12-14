@@ -288,10 +288,13 @@ test("a Technician session cannot present another technician's badge, and cannot
 
 test("a Supervisor presenting a technician's badge + PIN records it as shared_kiosk, attributed to the Supervisor", async () => {
   const { db, tech } = await world();
-  const r = await call(clockIn, db, "u_supervisor", { badge_token: tech, pin: PIN });
+  // Mine-site rule: a kiosk action must name its Job Card. Refused before the PIN is tried, so no attempt is used.
+  const noJob = await call(clockIn, db, "u_supervisor", { badge_token: tech, pin: "000001" });
+  assert.deepEqual([noJob.status, noJob.body.code, db.attendance_pin_credentials[0].failed_attempts, db.attendance_events.length], [400, "ATTENDANCE_JOB_CARD_REQUIRED", 0, 0]);
+  const r = await call(clockIn, db, "u_supervisor", { badge_token: tech, pin: PIN, dispatch_card_id: "d1" });
   assert.equal(r.status, 201);
   assert.deepEqual([r.body.data.event.capture_channel, db.attendance_events[0].technician_id, db.attendance_events[0].recorded_by_user_id], ["shared_kiosk", "u_tech", "u_supervisor"]);
-  const bad = await call(clockIn, db, "u_supervisor", { badge_token: tech, pin: "000001" });
+  const bad = await call(clockIn, db, "u_supervisor", { badge_token: tech, pin: "000001", dispatch_card_id: "d1" });
   assert.equal(bad.status, 403); assert.equal(db.audit_logs.at(-1).actor_id, "u_supervisor");
   assert.equal(db.audit_logs.at(-1).entity_id, "u_tech");
 });
@@ -321,7 +324,11 @@ test("wiring: routes sit in the existing attendance router (after the auth wall)
   assert.match(routes, /post\("\/attendance\/clock-out", validate\(ClockActionSchema\), clockOut\)/);
   const router = read("../src/router.js").split("\n");
   assert.ok(router.findIndex((l) => /^router\.use\(attendanceRoutes\);/.test(l)) > router.findIndex((l) => /^router\.use\(authMiddleware\);/.test(l)));
-  assert.equal(/clock/i.test(router.slice(0, router.findIndex((l) => /^router\.use\(authMiddleware\);/.test(l))).join("\n")), false, "no clock route before the auth wall");
+  // Import lines are not routes: router.js imports the kiosk draft Timesheet's clock-event subscriber at the top
+  // (registered after the auth wall). Anything else mentioning "clock" before the wall still fails.
+  const beforeWall = router.slice(0, router.findIndex((l) => /^router\.use\(authMiddleware\);/.test(l))).filter((l) => !/^import /.test(l));
+  assert.equal(/clock/i.test(beforeWall.join("\n")), false, "no clock route before the auth wall");
+  assert.ok(router.findIndex((l) => /^onClockEvent\(/.test(l)) > router.findIndex((l) => /^router\.use\(authMiddleware\);/.test(l)), "the subscription is registered after the auth wall");
   const code = read("../src/attendance/clockController.js").replace(/^\s*\/\/.*$/gm, "");
   assert.equal(/attendance_events\s*(=[^=]|\.(push|splice|pop|shift|sort))|jobActuals|recalculateVariance|\.timesheets\b|db\.invoices|hourly_rate|hours_logged|Date\.now\(|body\.(server_time|seq|capture_channel)/.test(code), false);
   assert.equal(/localStorage|navigator\.geolocation|latitude/.test(code), false);

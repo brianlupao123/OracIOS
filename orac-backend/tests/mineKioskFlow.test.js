@@ -1,0 +1,288 @@
+// Mine-site Supervisor kiosk (Brian, 14 Dec 2026): card QR or typed printed Staff ID, the Technician's private PIN,
+// an assigned Job Card, a minimal "check worker" view, ONE draft Timesheet started at clock-in and its time window
+// completed at clock-out. Real handlers, real event store, real PIN code, real permission table, and the same
+// clock-event subscription router.js registers. Fictional data only.
+import test from "node:test";
+import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
+import { readFileSync } from "node:fs";
+import { clockIn, clockOut, identifyKioskWorker } from "../src/attendance/clockController.js";
+import { ClockActionSchema, KioskIdentifySchema } from "../src/attendance/schemas.js";
+import { onClockEvent } from "../src/attendance/clockEventHooks.js";
+import { kioskTimesheetClockHook, OVERNIGHT_NOTE, SEVERAL_SESSIONS_NOTE, KIOSK_DRAFT_ORIGIN } from "../src/kioskTimesheetDraft.js";
+import { snapshotStaffCard, staffCardAssetsForWrite, findStaffCardAssets } from "../src/staffCardAssets.js";
+import { createPinCredential } from "../src/attendance/pin.js";
+import { submitWorksheet } from "../src/controllers/dispatchController.js";
+import { classifyTimesheet } from "../src/timesheetModel.js";
+
+const unsubscribe = onClockEvent(kioskTimesheetClockHook);
+const H = 3600000;
+const T0 = Date.parse("2026-12-14T05:00:00.000Z"); // 07:00 in Harare
+const PIN = { tech: "482915", legacy: "730184", other: "591736" };
+
+async function world() {
+  const db = {
+    users: [
+      { id: "u_tech", name: "Fictional Tech One", role: "Technician", trade: "Fitter", worker_ref: "260001", is_active: true,
+        email: "tech.one@example.invalid", national_id: "FICT-NID-0001", phone_number: "+000-0000-0001", employee_code: "FICT-EMP-1",
+        payment_details: { bank_name: "Fictional Bank", account_number: "FICT-ACC-1" } },
+      { id: "u_tech_legacy", name: "Fictional Tech Legacy", role: "Technician", trade: "Welder", worker_ref: "ORW-ABCDEF", is_active: true },
+      { id: "u_tech_other", name: "Fictional Tech Other", role: "Technician", trade: "Rigger", worker_ref: "260003", is_active: true },
+      { id: "u_supervisor", name: "Fictional Supervisor", role: "Supervisor", worker_ref: "260004", is_active: true },
+      { id: "u_sup_other", name: "Fictional Other Supervisor", role: "Supervisor", worker_ref: "260005", is_active: true }
+    ],
+    dispatch_cards: [
+      { id: "job_mine", dispatch_number: "FX-JOB-9001", status: "active", mine_site: "FICTIONAL MINE A", scheduled_start: "2026-12-14T05:00:00.000Z",
+        assigned_technician_ids: ["u_tech", "u_tech_legacy"], assigned_supervisor_id: "u_supervisor" },
+      { id: "job_other", dispatch_number: "FX-JOB-9002", status: "active", assigned_technician_ids: ["u_tech_other"], assigned_supervisor_id: "u_sup_other" }
+    ],
+    invoices: [], attendance_events: [], audit_logs: [], field_worksheets: [], attendance_badges: [],
+    mine_site_inductions: [{ technician_id: "u_tech", mine_site: "FICTIONAL MINE A", medical_fit_to_work_pass: true, expiry_date: "2027-06-30", induction_card_number: "FICT-IND-1" }],
+    attendance_pin_credentials: [
+      await createPinCredential("u_tech", PIN.tech, "x", "u_tech"),
+      await createPinCredential("u_tech_legacy", PIN.legacy, "x", "u_tech_legacy"),
+      await createPinCredential("u_tech_other", PIN.other, "x", "u_tech_other")
+    ]
+  };
+  for (const id of ["u_tech", "u_tech_legacy", "u_tech_other"]) {
+    const card = staffCardAssetsForWrite(db, id);
+    card.attendance_enabled = true;
+    card.photo_data_url = "data:image/png;base64,RklDVElPTkFM";
+    snapshotStaffCard(db, id, T0 - 24 * H);
+  }
+  return { db, qr: (id) => findStaffCardAssets(db, id).issued.code, pinRow: (id) => db.attendance_pin_credentials.find((row) => row.technician_id === id) };
+}
+
+let ids = 0;
+function call(handler, db, userId, body, { at = T0, clientEventId } = {}) {
+  const res = { code: 200, headers: {}, body: null,
+    status(c) { this.code = c; return this; }, json(b) { this.body = b; return this; }, set(k, v) { this.headers[k] = v; return this; } };
+  const withEvent = handler === identifyKioskWorker ? body : { client_event_id: clientEventId || randomUUID(), ...body };
+  const req = { db, params: {}, user: { id: userId, role: db.users.find((u) => u.id === userId)?.role, is_active: true },
+    body: withEvent, nowMs: () => at,
+    store: { id: (prefix) => `${prefix}_test_${++ids}`,
+      audit: (d, actor, type, id, action, o, n) => d.audit_logs.push({ actor_id: actor?.id, entity_type: type, entity_id: id, action, new_values: n }) } };
+  return Promise.resolve(handler(req, res)).then(() => ({ req, status: res.code, body: res.body }), (error) => ({ req, status: error.status, thrown: error.message }));
+}
+const sheets = (db) => db.field_worksheets;
+
+test.beforeEach(() => { process.env.ORAC_ATTENDANCE_ENABLED = "enabled"; });
+test.after(() => { delete process.env.ORAC_ATTENDANCE_ENABLED; unsubscribe(); });
+
+test("card QR path: kiosk clock-in starts ONE draft Timesheet; clock-out completes its recorded window (site time)", async () => {
+  const { db, qr } = await world();
+  const inn = await call(clockIn, db, "u_supervisor", { badge_token: qr("u_tech"), pin: PIN.tech, dispatch_card_id: "job_mine" });
+  assert.equal(inn.status, 201);
+  assert.equal(inn.body.data.event.capture_channel, "shared_kiosk");
+  assert.deepEqual(inn.body.data.timesheet_draft, { id: sheets(db)[0].id, status: "Draft", work_date: "2026-12-14", dispatch_card_id: "job_mine",
+    start_time: null, end_time: null, clock_in_time: "07:00", clock_out_time: null, times_note: null, outcome: "created" });
+  const sheet = sheets(db)[0];
+  assert.equal(sheets(db).length, 1);
+  assert.deepEqual([sheet.technician_id, sheet.created_by, sheet.created_from, sheet.status, sheet.timesheet_version, sheet.hours],
+    ["u_tech", "u_supervisor", KIOSK_DRAFT_ORIGIN, "Draft", 2, 0]);
+  assert.deepEqual(sheet.hours_breakdown, { normal: 0, ot_15: 0, ot_20: 0 }, "hours are never filled from clock events");
+  assert.deepEqual(sheet.attendance_evidence_ids, [db.attendance_events[0].id]);
+  assert.equal(sheet.server_checks.flags.find((flag) => flag.code === "HOURS_NOT_ENTERED")?.severity, "blocking");
+  assert.equal(sheet.approved_by, null); assert.equal(sheet.submitted_at, null);
+
+  const out = await call(clockOut, db, "u_supervisor", { badge_token: qr("u_tech"), pin: PIN.tech, dispatch_card_id: "job_mine" }, { at: T0 + 9 * H });
+  assert.equal(out.status, 201);
+  assert.deepEqual([out.body.data.timesheet_draft.outcome, out.body.data.timesheet_draft.id], ["completed", sheet.id]);
+  assert.deepEqual([sheet.start_time, sheet.end_time, sheet.attendance_window.times_set], ["07:00", "16:00", true]);
+  assert.deepEqual(sheet.attendance_evidence_ids, db.attendance_events.map((event) => event.id));
+  assert.deepEqual(sheet.hours_breakdown, { normal: 0, ot_15: 0, ot_20: 0 }, "Normal / 1.5 / 2.0 stay for the reviewer");
+  assert.equal(sheet.status, "Draft", "clock-out never submits or approves");
+  assert.equal(out.body.data.timesheet_context, undefined);
+  assert.deepEqual(db.audit_logs.filter((row) => row.entity_type === "field_worksheet").map((row) => row.action),
+    ["WORKSHEET_CREATED_FROM_ATTENDANCE", "WORKSHEET_ATTENDANCE_WINDOW_COMPLETED"]);
+});
+
+test("typed printed Staff ID path (QR unreadable): same PIN, same Job Card rule, same single draft", async () => {
+  const { db, qr } = await world();
+  const inn = await call(clockIn, db, "u_supervisor", { staff_id: " 260 001 ", pin: PIN.tech, dispatch_card_id: "job_mine" });
+  assert.equal(inn.status, 201);
+  assert.ok(db.attendance_events[0].badge_id.startsWith("staff-id-"), "the typed ID is stored as a one-way credential id");
+  assert.equal(inn.body.data.timesheet_draft.outcome, "created");
+  // Mixed paths on one shift: clock out by scanning the card.
+  const out = await call(clockOut, db, "u_supervisor", { badge_token: qr("u_tech"), pin: PIN.tech, dispatch_card_id: "job_mine" }, { at: T0 + 8 * H });
+  assert.equal(out.body.data.timesheet_draft.outcome, "completed");
+  assert.equal(sheets(db).length, 1);
+  // A legacy ORW- reference typed in any case still works.
+  const legacy = await call(clockIn, db, "u_supervisor", { staff_id: "orw-abcdef", pin: PIN.legacy, dispatch_card_id: "job_mine" });
+  assert.equal(legacy.status, 201);
+  assert.equal(sheets(db).length, 2, "one draft per worker");
+});
+
+test("exactly one of card code or typed Staff ID; a typed Staff ID is kiosk-only and never spends a PIN attempt", async () => {
+  const base = { pin: "482915", client_event_id: randomUUID() };
+  assert.equal(ClockActionSchema.safeParse({ ...base }).success, false);
+  assert.equal(ClockActionSchema.safeParse({ ...base, badge_token: "SID1-00", staff_id: "260001" }).success, false);
+  assert.equal(ClockActionSchema.safeParse({ ...base, staff_id: "260001" }).success, true);
+  assert.equal(KioskIdentifySchema.safeParse({ staff_id: "260001" }).success, false, "identify needs the Job Card");
+  assert.equal(KioskIdentifySchema.safeParse({ staff_id: "260001", dispatch_card_id: "job_mine", pin: "482915" }).data.pin, undefined, "identify never carries a PIN");
+
+  const { db, pinRow } = await world();
+  const own = await call(clockIn, db, "u_tech", { staff_id: "260001", pin: "000001", dispatch_card_id: "job_mine" });
+  assert.deepEqual([own.status, own.body.code], [400, "ATTENDANCE_TYPED_ID_KIOSK_ONLY"]);
+  assert.deepEqual([pinRow("u_tech").failed_attempts, db.attendance_events.length, sheets(db).length], [0, 0, 0]);
+});
+
+test("wrong PIN on either path is refused uniformly, counted toward the lock, and records nothing", async () => {
+  const { db, qr, pinRow } = await world();
+  const typed = await call(clockIn, db, "u_supervisor", { staff_id: "260001", pin: "000001", dispatch_card_id: "job_mine" });
+  const scanned = await call(clockIn, db, "u_supervisor", { badge_token: qr("u_tech"), pin: "000001", dispatch_card_id: "job_mine" });
+  const unknown = await call(clockIn, db, "u_supervisor", { staff_id: "269999", pin: PIN.tech, dispatch_card_id: "job_mine" });
+  for (const r of [typed, scanned, unknown]) assert.deepEqual([r.status, r.body.code, r.body.message], [403, "ATTENDANCE_CREDENTIALS_INVALID", "Badge or PIN not accepted."]);
+  assert.deepEqual([typed.req.persistOnFailure, scanned.req.persistOnFailure, unknown.req.persistOnFailure], [true, true, undefined]);
+  assert.equal(pinRow("u_tech").failed_attempts, 2, "both paths share the one PIN counter and lock");
+  assert.equal(typed.body.attempts_remaining, undefined, "never says which half was wrong");
+  assert.deepEqual([db.attendance_events.length, sheets(db).length], [0, 0]);
+});
+
+test("a typed Staff ID only works while the worker holds a current attendance card and an active account", async () => {
+  const { db, qr } = await world();
+  const card = findStaffCardAssets(db, "u_tech");
+  const oldCode = qr("u_tech");
+  snapshotStaffCard(db, "u_tech", T0); // reissue: the old printed QR stops, the Staff ID number carries on
+  assert.equal((await call(clockIn, db, "u_supervisor", { badge_token: oldCode, pin: PIN.tech, dispatch_card_id: "job_mine" })).body.code, "ATTENDANCE_CREDENTIALS_INVALID");
+  assert.equal((await call(clockIn, db, "u_supervisor", { staff_id: "260001", pin: PIN.tech, dispatch_card_id: "job_mine" })).status, 201);
+
+  const { db: db2 } = await world();
+  findStaffCardAssets(db2, "u_tech").issued.attendance_expires_at = new Date(T0 - 1000).toISOString();
+  assert.equal((await call(clockIn, db2, "u_supervisor", { staff_id: "260001", pin: PIN.tech, dispatch_card_id: "job_mine" })).body.code, "ATTENDANCE_CREDENTIALS_INVALID");
+  const { db: db3 } = await world();
+  db3.users.find((u) => u.id === "u_tech").is_active = false;
+  assert.equal((await call(clockIn, db3, "u_supervisor", { staff_id: "260001", pin: PIN.tech, dispatch_card_id: "job_mine" })).body.code, "ATTENDANCE_CREDENTIALS_INVALID");
+  assert.ok(card.superseded_codes.includes(oldCode));
+});
+
+test("unauthorized Job Card: refused before the PIN is tried, so no attempt is spent, and nothing is recorded", async () => {
+  const { db, qr, pinRow } = await world();
+  const cases = [
+    ["u_sup_other", { staff_id: "260001", dispatch_card_id: "job_mine" }, 403, "ATTENDANCE_SUPERVISOR_NOT_ASSIGNED"],
+    ["u_supervisor", { badge_token: qr("u_tech_other"), dispatch_card_id: "job_mine" }, 403, "ATTENDANCE_NOT_ON_DISPATCH_ROSTER"],
+    ["u_supervisor", { staff_id: "260003", dispatch_card_id: "job_mine" }, 403, "ATTENDANCE_NOT_ON_DISPATCH_ROSTER"],
+    ["u_supervisor", { staff_id: "260001", dispatch_card_id: "job_unknown" }, 400, "ATTENDANCE_DISPATCH_UNKNOWN"],
+    ["u_supervisor", { staff_id: "260001" }, 400, "ATTENDANCE_JOB_CARD_REQUIRED"]
+  ];
+  for (const [actor, body, status, code] of cases) {
+    const r = await call(clockIn, db, actor, { ...body, pin: "000001" });
+    assert.deepEqual([r.status, r.body.code], [status, code], `${actor} ${JSON.stringify(body)}`);
+  }
+  db.invoices.push({ id: "inv_fict", dispatch_card_id: "job_mine", status: "Issued" });
+  assert.equal((await call(clockIn, db, "u_supervisor", { staff_id: "260001", pin: PIN.tech, dispatch_card_id: "job_mine" })).body.code, "ATTENDANCE_DISPATCH_INACTIVE");
+  assert.deepEqual([pinRow("u_tech").failed_attempts, pinRow("u_tech_other").failed_attempts], [0, 0]);
+  assert.deepEqual([db.attendance_events.length, sheets(db).length], [0, 0]);
+});
+
+test("repeated scans never create a second draft: retry, double scan, and a second shift on the same day", async () => {
+  const { db, qr } = await world();
+  const body = { badge_token: qr("u_tech"), pin: PIN.tech, dispatch_card_id: "job_mine" };
+  const clientEventId = randomUUID();
+  const first = await call(clockIn, db, "u_supervisor", body, { clientEventId });
+  const retry = await call(clockIn, db, "u_supervisor", body, { clientEventId, at: T0 + 30000 });
+  assert.deepEqual([retry.status, retry.body.data.replayed, retry.body.data.timesheet_draft.outcome, retry.body.data.timesheet_draft.id],
+    [200, true, "unchanged", first.body.data.timesheet_draft.id]);
+  const doubleScan = await call(clockIn, db, "u_supervisor", { ...body, staff_id: undefined }, { at: T0 + 60000 });
+  assert.deepEqual([doubleScan.status, doubleScan.body.code], [409, "ATTENDANCE_ALREADY_CLOCKED_IN"]);
+  await call(clockOut, db, "u_supervisor", body, { at: T0 + 5 * H });
+  const again = await call(clockIn, db, "u_supervisor", { staff_id: "260001", pin: PIN.tech, dispatch_card_id: "job_mine" }, { at: T0 + 6 * H });
+  assert.deepEqual([again.body.data.timesheet_draft.outcome, again.body.data.timesheet_draft.id], ["linked", first.body.data.timesheet_draft.id]);
+  const lastOut = await call(clockOut, db, "u_supervisor", body, { at: T0 + 10 * H });
+  const sheet = sheets(db)[0];
+  assert.equal(sheets(db).length, 1);
+  assert.deepEqual([sheet.start_time, sheet.end_time, lastOut.body.data.timesheet_draft.times_note], ["07:00", "17:00", SEVERAL_SESSIONS_NOTE]);
+  assert.equal(sheet.attendance_evidence_ids.length, 4);
+});
+
+test("the same draft is found again after the store is saved and reloaded", async () => {
+  const { db, qr } = await world();
+  const inn = await call(clockIn, db, "u_supervisor", { staff_id: "260001", pin: PIN.tech, dispatch_card_id: "job_mine" });
+  const reloaded = JSON.parse(JSON.stringify(db)); // what the store writes and reads back
+  const out = await call(clockOut, reloaded, "u_supervisor", { badge_token: qr("u_tech"), pin: PIN.tech, dispatch_card_id: "job_mine" }, { at: T0 + 9 * H });
+  assert.deepEqual([out.body.data.timesheet_draft.id, out.body.data.timesheet_draft.outcome, reloaded.field_worksheets.length],
+    [inn.body.data.timesheet_draft.id, "completed", 1]);
+});
+
+test("an overnight shift is not guessed: times stay empty with a note for the reviewer", async () => {
+  const { db, qr } = await world();
+  const night = Date.parse("2026-12-14T19:00:00.000Z"); // 21:00 Harare
+  await call(clockIn, db, "u_supervisor", { badge_token: qr("u_tech"), pin: PIN.tech, dispatch_card_id: "job_mine" }, { at: night });
+  const out = await call(clockOut, db, "u_supervisor", { badge_token: qr("u_tech"), pin: PIN.tech, dispatch_card_id: "job_mine" }, { at: night + 9 * H });
+  const sheet = sheets(db)[0];
+  assert.deepEqual([sheet.work_date, sheet.start_time, sheet.end_time, sheet.attendance_window.times_set], ["2026-12-14", null, null, false]);
+  assert.equal(out.body.data.timesheet_draft.times_note, OVERNIGHT_NOTE);
+  assert.equal(sheet.attendance_window.clock_out_time, "06:00", "the raw clock-out is kept for the reviewer");
+});
+
+test("a Timesheet already past Draft is never changed by a clock-in, and no second one is made", async () => {
+  const { db, qr } = await world();
+  const submitted = { id: "ws_fict_submitted", dispatch_card_id: "job_mine", technician_id: "u_tech", work_date: "2026-12-14", timesheet_version: 2,
+    status: "Submitted", hours_breakdown: { normal: 8, ot_15: 0, ot_20: 0 }, hours: 8, attendance_evidence_ids: [] };
+  db.field_worksheets.push(submitted);
+  const before = JSON.stringify(submitted);
+  const inn = await call(clockIn, db, "u_supervisor", { badge_token: qr("u_tech"), pin: PIN.tech, dispatch_card_id: "job_mine" });
+  assert.equal(inn.status, 201, "attendance evidence is still recorded");
+  assert.deepEqual([inn.body.data.timesheet_draft.outcome, sheets(db).length, JSON.stringify(submitted)], ["locked", 1, before]);
+});
+
+test("the existing review chain is kept: a zero-hour draft cannot be submitted, then the worker sign-off gate still applies", async () => {
+  const { db } = await world();
+  await call(clockIn, db, "u_supervisor", { staff_id: "260001", pin: PIN.tech, dispatch_card_id: "job_mine" });
+  const sheet = sheets(db)[0];
+  const submit = async () => {
+    const res = { code: 200, status(c) { this.code = c; return this; }, json(b) { this.body = b; return this; } };
+    await submitWorksheet({ db, params: { id: sheet.id }, body: {}, user: { id: "u_supervisor" }, store: { audit: () => {} } }, res);
+    return res;
+  };
+  const zero = await submit();
+  assert.deepEqual([zero.code, zero.body.code], [400, "HOURS_NOT_ENTERED"]);
+  sheet.hours_breakdown = { normal: 8, ot_15: 1, ot_20: 0 };
+  const unsigned = await submit();
+  assert.deepEqual([unsigned.code, unsigned.body.code, sheet.status], [400, "SIGNOFF_INCOMPLETE", "Draft"]);
+  assert.equal(classifyTimesheet({ ...sheet, hours_breakdown: { normal: 0, ot_15: 0, ot_20: 0 } }).flags.some((f) => f.code === "HOURS_NOT_ENTERED"), true);
+});
+
+test("own phone: a clock-out after a kiosk clock-in completes the same draft and offers no second Timesheet; own-phone clock-in makes no draft", async () => {
+  const { db, qr } = await world();
+  await call(clockIn, db, "u_supervisor", { badge_token: qr("u_tech"), pin: PIN.tech, dispatch_card_id: "job_mine" });
+  const own = await call(clockOut, db, "u_tech", { badge_token: qr("u_tech"), pin: PIN.tech, dispatch_card_id: "job_mine" }, { at: T0 + 8 * H });
+  assert.deepEqual([own.status, own.body.data.event.capture_channel, own.body.data.timesheet_draft.outcome, own.body.data.timesheet_context],
+    [201, "self_phone", "completed", undefined]);
+
+  const { db: db2, qr: qr2 } = await world();
+  await call(clockIn, db2, "u_tech", { badge_token: qr2("u_tech"), pin: PIN.tech, dispatch_card_id: "job_mine" });
+  assert.equal(sheets(db2).length, 0, "the Technician's own clock-in stays evidence only");
+  const out2 = await call(clockOut, db2, "u_tech", { badge_token: qr2("u_tech"), pin: PIN.tech, dispatch_card_id: "job_mine" }, { at: T0 + 8 * H });
+  assert.equal(out2.body.data.timesheet_context.dispatch_card_id, "job_mine", "the existing own-phone prefill is unchanged");
+});
+
+test("check worker (identify): only name, photo, trade, Staff ID, Job Card and induction; read-only; uniform refusal", async () => {
+  const { db, qr, pinRow } = await world();
+  const before = JSON.stringify(db);
+  const r = await call(identifyKioskWorker, db, "u_supervisor", { staff_id: "260001", dispatch_card_id: "job_mine" });
+  assert.equal(r.status, 200);
+  assert.deepEqual(Object.keys(r.body.data).sort(), ["clock_state", "entry_method", "induction", "job_card", "technician"]);
+  assert.deepEqual(r.body.data.technician, { name: "Fictional Tech One", trade: "Fitter", staff_id: "260001", photo_data_url: "data:image/png;base64,RklDVElPTkFM" });
+  assert.deepEqual(r.body.data.job_card, { id: "job_mine", number: "FX-JOB-9001", site: "FICTIONAL MINE A" });
+  assert.deepEqual([r.body.data.induction.status, r.body.data.clock_state, r.body.data.entry_method], ["PASSED", "out", "typed_staff_id"]);
+  assert.doesNotMatch(JSON.stringify(r.body), /example\.invalid|FICT-NID|FICT-ACC|FICT-EMP|0000-0001|Fictional Bank|u_tech/);
+  const scanned = await call(identifyKioskWorker, db, "u_supervisor", { badge_token: qr("u_tech_legacy"), dispatch_card_id: "job_mine" });
+  assert.deepEqual([scanned.body.data.technician.staff_id, scanned.body.data.induction.status, scanned.body.data.entry_method], ["ORW-ABCDEF", "BLOCKED", "scanned_card"]);
+
+  const notOnJob = await call(identifyKioskWorker, db, "u_supervisor", { staff_id: "260003", dispatch_card_id: "job_mine" });
+  const unknown = await call(identifyKioskWorker, db, "u_supervisor", { staff_id: "269999", dispatch_card_id: "job_mine" });
+  assert.deepEqual([notOnJob.status, notOnJob.body], [404, unknown.body], "not on this Job Card looks exactly like unknown");
+  assert.equal((await call(identifyKioskWorker, db, "u_sup_other", { staff_id: "260001", dispatch_card_id: "job_mine" })).body.code, "ATTENDANCE_SUPERVISOR_NOT_ASSIGNED");
+  assert.equal((await call(identifyKioskWorker, db, "u_tech", { staff_id: "260001", dispatch_card_id: "job_mine" })).body.code, "ATTENDANCE_KIOSK_ONLY");
+  assert.equal(JSON.stringify(db), before, "identify writes nothing");
+  assert.equal(pinRow("u_tech").failed_attempts, 0);
+});
+
+test("wiring: router.js subscribes the draft Timesheet to clock events; attendance code still imports no Timesheet code", () => {
+  const router = readFileSync(new URL("../src/router.js", import.meta.url), "utf8");
+  assert.ok(router.indexOf("onClockEvent(kioskTimesheetClockHook)") > 0);
+  assert.ok(router.indexOf("onClockEvent(kioskTimesheetClockHook)") < router.indexOf("router.use(attendanceRoutes)"));
+  const middleware = readFileSync(new URL("../src/persistenceMiddleware.js", import.meta.url), "utf8");
+  assert.match(middleware, /req\.path === "\/attendance\/kiosk\/identify"/, "the identify check is a read-only POST");
+});

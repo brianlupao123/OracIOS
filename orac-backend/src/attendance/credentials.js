@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import { STAFF_CARD_CODE, staffCardDay } from "../staffCardAssets.js";
 import { verifyBadgeToken } from "./badge.js";
 import { verifyPin, lockRemainingSeconds, registerPinFailure, registerPinSuccess } from "./pin.js";
+import { normalizeTypedStaffId } from "../workerRef.js";
 
 // The ONE place that decides "is this badge + PIN good?". Clock actions (and nothing else) call it.
 //
@@ -30,8 +31,31 @@ function resolveClockCredential(db, badgeToken, nowMs) {
   return badge?.status === "active" && Date.parse(badge.expires_at) > nowMs ? badge : null;
 }
 
-export async function authenticateBadgeAndPin(db, { badgeToken, pin, expectedTechnicianId }, nowMs) {
-  const badge = resolveClockCredential(db, badgeToken, nowMs);
+// Printed Staff ID typed at a Supervisor's kiosk because the QR could not be scanned. The number is printed on the
+// card, so it is not a secret: it only says WHO, and the Technician's PIN still has to prove it. It stands in for
+// the card, so the worker must currently hold an issued, attendance-enabled, unexpired card; reissuing or
+// disabling the card or the account therefore stops the typed number too. Former references kept as aliases
+// (previous_worker_refs) still resolve, so a renumbered worker's old printed card keeps working until reissued.
+function resolveTypedStaffId(db, staffId, nowMs) {
+  const ref = normalizeTypedStaffId(staffId);
+  if (!ref) return null;
+  const user = (db.users || []).find((candidate) => candidate.worker_ref === ref || (candidate.previous_worker_refs || []).includes(ref));
+  if (!user) return null;
+  const card = (db.staff_id_card_assets || []).find((row) => row.user_id === user.id);
+  if (!card?.issued || !(Date.parse(card.issued.attendance_expires_at) > nowMs)) return null;
+  if (card.issued.expires_on && card.issued.expires_on < staffCardDay(new Date(nowMs))) return null;
+  const digest = createHash("sha256").update(ref).digest("hex");
+  return { id: "staff-id-" + digest, technician_id: user.id, typed: true };
+}
+
+// Who a card, badge or typed Staff ID points at, WITHOUT a PIN. Used by the PIN check below and by the
+// Supervisor's read-only "check worker" step, which never touches PIN counters.
+export function resolveAttendanceCredential(db, { badgeToken, staffId }, nowMs) {
+  return staffId ? resolveTypedStaffId(db, staffId, nowMs) : resolveClockCredential(db, badgeToken, nowMs);
+}
+
+export async function authenticateBadgeAndPin(db, { badgeToken, staffId, pin, expectedTechnicianId }, nowMs) {
+  const badge = resolveAttendanceCredential(db, { badgeToken, staffId }, nowMs);
   // A worker must not be able to spend PIN attempts for somebody else's card.
   if (!badge || (expectedTechnicianId && badge.technician_id !== expectedTechnicianId)) return INVALID;
   const technician = (db.users || []).find((user) => user.id === badge.technician_id);

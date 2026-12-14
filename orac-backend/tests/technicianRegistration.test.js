@@ -195,7 +195,7 @@ test("approve from Submitted: creates the technician from the request, completes
     password_hash: null, registered_via_request_id: id, created_at: user.created_at,
     worker_ref: user.worker_ref // stable Staff ID, checked below
   });
-  assert.match(user.worker_ref, /^ORW-[0-9A-HJKMNP-TV-Z]{6}$/);
+  assert.match(user.worker_ref, /^\d{2}\d{4}$/, "new Staff IDs are six digits: Harare issue year + sequence");
   assert.equal(isTechnicianTrade(user.trade), true);
 
   const record = db.internal_work_requests[0];

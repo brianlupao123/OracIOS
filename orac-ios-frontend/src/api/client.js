@@ -596,11 +596,13 @@ export const kiosk = {
 };
 
 // Attendance (QR badge + six-digit PIN). Contract: orac-backend/src/attendance/routes.js + schemas.js.
-// Clock bodies carry exactly { badge_token, pin, client_event_id }. They are never queued, cached or stored.
+// Clock bodies carry exactly { badge_token | staff_id, pin, client_event_id } plus the chosen Job Card. They are
+// never queued, cached or stored. identifyWorker is the Supervisor kiosk's read-only "check worker" (no PIN).
 export const attendance = {
   status() { return request("/attendance/status"); },
   clockIn(payload) { return request("/attendance/clock-in", { method: "POST", body: JSON.stringify(payload) }); },
-  clockOut(payload) { return request("/attendance/clock-out", { method: "POST", body: JSON.stringify(payload) }); }
+  clockOut(payload) { return request("/attendance/clock-out", { method: "POST", body: JSON.stringify(payload) }); },
+  identifyWorker(payload) { return request("/attendance/kiosk/identify", { method: "POST", body: JSON.stringify(payload) }); }
 };
 
 export const notifications = {
