@@ -248,6 +248,7 @@ function resolveClientCustomerCode(db, clientId, mapping, mode) {
 function collectUnifiedIssuedInvoices(db) {
   const out = [];
   for (const inv of db.invoices || []) {
+    if (inv.source === "pastel") continue; // issued in Pastel and only recorded here: never sent back
     if (String(inv.status || "").toLowerCase() === "voided" || String(inv.status || "").toLowerCase() === "draft") continue;
     const po = (db.purchase_orders || []).find((item) => item.id === inv.purchase_order_id);
     const dispatch = (db.dispatch_cards || []).find((item) => item.id === inv.dispatch_card_id);

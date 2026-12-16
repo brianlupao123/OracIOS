@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import { hasPermission, roles } from "./permissions.js";
+import { decodeBase64, holdsType } from "./fileContent.js";
 import { sanitiseFilename, validateMimeType } from "./services/fileUploadService.js";
 
 export const MAX_POD_ATTACHMENT_BYTES = 5 * 1024 * 1024; // 5 MiB durable DB-safe cap
@@ -227,16 +228,15 @@ function validateAndPreparePodAttachment(rawPayload) {
     throw fail(400, "POD_ATTACHMENT_MIME_INVALID", mimeCheck.error);
   }
 
-  if (!rawContent || !/^[A-Za-z0-9+/=]+$/.test(rawContent)) {
+  const buffer = decodeBase64(rawContent);
+  if (!buffer) {
     throw fail(400, "POD_ATTACHMENT_CONTENT_INVALID", "Proof attachment content must be valid base64 data.");
-  }
-
-  const buffer = Buffer.from(rawContent, "base64");
-  if (!buffer.length) {
-    throw fail(400, "POD_ATTACHMENT_EMPTY", "Proof attachment file cannot be empty.");
   }
   if (buffer.length > MAX_POD_ATTACHMENT_BYTES) {
     throw fail(400, "POD_ATTACHMENT_TOO_LARGE", `Proof attachment exceeds the ${MAX_POD_ATTACHMENT_BYTES / (1024 * 1024)} MiB maximum size.`);
+  }
+  if (!holdsType(mimeType, buffer)) {
+    throw fail(400, "POD_ATTACHMENT_CONTENT_INVALID", "This file could not be read as a picture or PDF. Take the photo again or choose another file.");
   }
 
   return {

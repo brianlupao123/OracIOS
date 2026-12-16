@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
-import { inventory } from "../api/client.js";
+import { collections, inventory } from "../api/client.js";
 import { canAccessRoute } from "../accessPolicy.js";
 import {
   isSupplierReceipt, receiptFields, movementProblem, keyForPayload, clearAttempt,
@@ -59,15 +59,16 @@ export default function InventoryPage({ user }) {
   const [historyModal, setHistoryModal] = useState({ open: false, item: null, movements: [], loading: false, error: "" });
 
   const canManage = ["Admin", "Management", "Operations"].includes(user.role);
+  const seesLedger = canManage || user.role === "Procurement & Stores"; // suppliers, values and movement history
 
   async function load() {
     setLoading(true);
     setError("");
     try {
-      const [itemsData, suppliersData] = await Promise.all([
-        inventory.listStockItems(),
-        inventory.listSuppliers()
-      ]);
+      // Sales may see what is in stock. Suppliers, history and changes belong to the people who manage it.
+      const [itemsData, suppliersData] = await Promise.all(seesLedger
+        ? [inventory.listStockItems(), inventory.listSuppliers()]
+        : [collections.list("stock_items"), []]);
       setItems(itemsData);
       setSuppliers(suppliersData);
     } catch (err) {
@@ -194,9 +195,9 @@ export default function InventoryPage({ user }) {
       <PageHeaderBanner
         eyebrow="Materials control"
         title="Inventory management"
-        subtitle="Track stock levels, record movements, and manage suppliers."
+        subtitle={seesLedger ? "Track stock levels, record movements, and manage suppliers." : "See what is in stock and what is running low."}
         iconPath={ICONS.inventory}
-        meta={[`${items.length} items`, `${suppliers.length} suppliers`]}
+        meta={[`${items.length} items`, ...(seesLedger ? [`${suppliers.length} suppliers`] : [])]}
       />
       <AttentionBand
         items={[
@@ -207,11 +208,11 @@ export default function InventoryPage({ user }) {
             iconPath: ICONS.warning,
             attention: lowStockCount > 0,
           },
-          {
+          ...(seesLedger ? [{
             label: "Total value on hand",
             value: `$${totalValue.toLocaleString(undefined, { minimumFractionDigits: 2 })}`,
             iconPath: ICONS.money,
-          },
+          }] : []),
         ]}
       />
 
@@ -221,7 +222,7 @@ export default function InventoryPage({ user }) {
       <TabNav
         tabs={[
           { id: "stock", label: "Stock & movements" },
-          { id: "suppliers", label: "Suppliers" },
+          ...(seesLedger ? [{ id: "suppliers", label: "Suppliers" }] : []),
           ...(canManage ? [{ id: "reconciliation", label: "Reconciliation" }] : []),
         ]}
         activeId={activeTab}
@@ -404,7 +405,7 @@ export default function InventoryPage({ user }) {
               ) : (
                 <DataTable
                   title="Current stock levels"
-                  columns={["Item", "On hand", "Reorder level", "Status", "Actions"]}
+                  columns={["Item", "On hand", "Reorder level", "Status", ...(seesLedger ? ["Actions"] : [])]}
                   rows={visibleItems}
                   emptyText="No inventory items found."
                   renderRow={(i) => {
@@ -412,12 +413,14 @@ export default function InventoryPage({ user }) {
                     return (
                       <tr key={i.id} className={`transition-colors hover:bg-orac-row-hover group ${needsReorder ? "!bg-orac-danger-bg shadow-[inset_3px_0_0_var(--orac-danger-border)]" : ""}`}>
                         <td className="px-6 py-4">
+                          {seesLedger ? (
                           <a
                             onClick={() => openHistory(i)}
                             className="cursor-pointer text-ux-body font-semibold text-orac-text-primary hover:underline hover:text-orac-accent block"
                           >
                             {i.item_code}
                           </a>
+                          ) : <span className="block text-ux-body font-semibold text-orac-text-primary">{i.item_code}</span>}
                           <span className="text-ux-body text-orac-text-secondary block">
                             {i.item_name}
                           </span>
@@ -450,7 +453,7 @@ export default function InventoryPage({ user }) {
                             </p>
                           )}
                         </td>
-                        <td className="px-6 py-4 text-right whitespace-nowrap space-x-2">
+                        {seesLedger && <td className="px-6 py-4 text-right whitespace-nowrap space-x-2">
                           <Button
                             variant="link"
                             onClick={() => openHistory(i)}
@@ -467,7 +470,7 @@ export default function InventoryPage({ user }) {
                               Edit
                             </Button>
                           )}
-                        </td>
+                        </td>}
                       </tr>
                     );
                   }}

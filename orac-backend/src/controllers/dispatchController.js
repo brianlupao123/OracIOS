@@ -14,9 +14,10 @@ import { invoiceReadinessBlock, invoiceReadinessSummary } from "../invoiceReadin
 import { checkMineInductionGate } from "../services/expiryWatcherService.js";
 import { isDispatchInSalesPortfolio } from "./coreController.js";
 import {
-  PAPER_SOURCE, paperEntryCreateRefusal, stampPaperEntry, salesOwnPaperEntryRefusal, paperEntryUpdateRefusal, applyPaperEntryUpdate
+  PAPER_SOURCE, isPaperEntry, paperEntryCreateRefusal, stampPaperEntry, salesOwnPaperEntryRefusal, paperEntryUpdateRefusal, applyPaperEntryUpdate
 } from "../paperEntry.js";
 
+import { applyPaperFile } from "../paperFiles.js";
 import { isAssignedToDispatch } from "../dispatchAssignment.js";
 import { deriveSessions } from "../attendance/sessions.js";
 export { isAssignedToDispatch };
@@ -54,7 +55,8 @@ function timesheetFingerprint(dispatchId, technicianId, body) {
     dispatchId, technicianId, body.worker_name || "", body.work_date || "", body.activity, body.hours_breakdown || body.hours, body.quote_line_id || "",
     body.start_time || "", body.end_time || "", body.materials_used || [], body.outcomes || "", body.signatures || {}, body.signed_copy_image ? "img" : "", body.submit === true,
     body.attendance_evidence_ids || [],
-    ...(body.source ? [body.source, body.client_paper_reference || "", body.signatory_name_on_paper || "", body.scan_reference || "", body.scan_hash || ""] : [])
+    ...(body.source ? [body.source, body.client_paper_reference || "", body.signatory_name_on_paper || "", body.scan_reference || "", body.scan_hash || ""] : []),
+    ...(body.paper_file_id ? [body.paper_file_id] : [])
   ])).digest("hex");
 }
 
@@ -103,6 +105,7 @@ const safePerson = (user) => user ? { id: user.id, name: user.name || null, trad
 function canReadDispatchJobCard(actor, dispatch, db) {
   if (!hasPermission(actor, "viewDispatchJobCard")) return false;
   if ([roles.ADMIN, roles.MANAGEMENT, roles.OPERATIONS].includes(actor.role)) return true;
+  if (actor.role === roles.SALES) return isDispatchInSalesPortfolio(dispatch, actor, db);
   return isAssignedToDispatch(actor, dispatch, db);
 }
 
@@ -220,7 +223,7 @@ export const getDispatchJobCard = (req, res) => {
       assignment: {
         assigned_supervisor: safePerson((req.db.users || []).find((item) => item.id === job.assigned_supervisor_id)),
         roster_count: roster.length,
-        roster: [roles.ADMIN, roles.MANAGEMENT, roles.OPERATIONS, roles.SUPERVISOR].includes(actor.role) ? roster.map(safePerson) : []
+        roster: [roles.ADMIN, roles.MANAGEMENT, roles.OPERATIONS, roles.SUPERVISOR, roles.SALES].includes(actor.role) ? roster.map(safePerson) : []
       },
       evidence_summary: {
         timesheets: worksheetSummary(req.db, job.id),
@@ -359,14 +362,20 @@ function requireAssignedDispatch(actor, dispatch, db, res) {
 
 // Timesheet create/update/submit only. The Sales Desk keys in signed paper for dispatches in its own
 // commercial portfolio; every other role keeps the unchanged assigned-dispatch rule.
-function requireWorksheetDispatchAccess(actor, dispatch, db, res) {
+export function worksheetDispatchRefusal(actor, dispatch, db) {
   if (actor.role === roles.SALES) {
-    if (isDispatchInSalesPortfolio(dispatch, actor, db)) return true;
-    res.status(403).json({ success: false, message: "Sales may enter paper timesheets only for dispatches in their own portfolio." });
-    return false;
+    return isDispatchInSalesPortfolio(dispatch, actor, db) ? null : "Sales may enter paper timesheets only for dispatches in their own portfolio.";
   }
-  return requireAssignedDispatch(actor, dispatch, db, res);
+  return isAssignedToDispatch(actor, dispatch, db) ? null : "This role may work only on an assigned dispatch.";
 }
+function requireWorksheetDispatchAccess(actor, dispatch, db, res) {
+  const message = worksheetDispatchRefusal(actor, dispatch, db);
+  if (message) res.status(403).json({ success: false, message });
+  return !message;
+}
+
+export const dispatchClientId = (db, dispatch) =>
+  (db.quotes || []).find((item) => item.id === dispatch.quotation_id)?.client_id || dispatch.client_id || null;
 
 // V5 never stores a rate on a Timesheet. Instead, its daily source record
 // points to one priced quotation line on the same dispatch. The invoice layer
@@ -665,38 +674,59 @@ export const getDispatchMaterialStatus = (req, res) => {
 export const createWorksheet = (req, res) => {
   const actor = getActor(req);
   requirePermission(actor, "createWorksheet");
-  
-  const dispatchId = req.params.id;
-  const job = req.db.dispatch_cards.find((item) => item.id === dispatchId);
-  if (!job) return res.status(404).json({ success: false, message: "Dispatch card not found." });
-  if (!requireWorksheetDispatchAccess(actor, job, req.db, res)) return;
+  const result = prepareWorksheet(req, actor, req.params.id, req.body);
+  if (result.refusal) {
+    const { status, ...refusal } = result.refusal;
+    return res.status(status).json({ success: false, ...refusal });
+  }
+  if (result.replayed) return res.json({ success: true, data: result.worksheet, replayed: true });
+  addPreparedWorksheet(req, actor, result.worksheet);
+  res.json({ success: true, data: result.worksheet });
+};
 
-  const body = req.body;
+export function addPreparedWorksheet(req, actor, worksheet) {
+  req.db.field_worksheets.push(worksheet);
+  req.store.audit(req.db, actor, "field_worksheet", worksheet.id, worksheet.status === "Submitted" ? "WORKSHEET_SUBMITTED" : "WORKSHEET_CREATED", null, worksheet);
+}
+
+/**
+ * Every check for one new Timesheet, without saving it. Used for a single entry and for each row of a crew sheet.
+ * `pending` holds the rows of the same sheet that are already checked, so a repeated row is refused as well.
+ * Returns { refusal: { status, code?, message } }, { worksheet, replayed: true } or { worksheet }.
+ */
+export function prepareWorksheet(req, actor, dispatchId, body, pending = []) {
+  const refuse = (status, message, code, extra) => ({ refusal: { status, ...(code ? { code } : {}), message, ...extra } });
+  const job = req.db.dispatch_cards.find((item) => item.id === dispatchId);
+  if (!job) return refuse(404, "Dispatch card not found.");
+  const accessRefusal = worksheetDispatchRefusal(actor, job, req.db);
+  if (accessRefusal) return refuse(403, accessRefusal);
+
   // Sales Desk paper entry: Sales enters signed paper under its own account, never as a Supervisor.
   const paperError = paperEntryCreateRefusal(actor, body);
-  if (paperError) return res.status(400).json({ success: false, code: "PAPER_ENTRY_INVALID", message: paperError });
+  if (paperError) return refuse(400, paperError, "PAPER_ENTRY_INVALID");
   const isPaperEntryRequest = body.source === PAPER_SOURCE;
   if (isPaperEntryRequest && body.hours_breakdown === undefined) {
-    return res.status(400).json({ success: false, code: "PAPER_ENTRY_INVALID", message: "A paper entry must give Normal, 1.5 and 2.0 hours exactly as written on the paper." });
+    return refuse(400, "A paper entry must give Normal, 1.5 and 2.0 hours exactly as written on the paper.", "PAPER_ENTRY_INVALID");
   }
   const isContractorOnBehalf = body.worker_type === "contractor" && !body.technician_id && (STAFF_ROLES.includes(actor.role) || actor.role === roles.SALES);
   if (isContractorOnBehalf && !String(body.worker_name || "").trim()) {
-    return res.status(400).json({ success: false, message: "A contractor name is required when entering a Timesheet for a contractor without an account." });
+    return refuse(400, "A contractor name is required when entering a Timesheet for a contractor without an account.");
   }
-  // Sales is never the worker: the paper names the Technician (or contractor), so Sales must say who.
-  const technicianId = isContractorOnBehalf ? null : (actor.role === roles.SALES
+  // Office staff typing signed paper are never the worker: the paper names the Technician (or contractor), so
+  // they must say who. (A Supervisor's paper entry always failed before, because it looked up the Supervisor.)
+  const technicianId = isContractorOnBehalf ? null : (actor.role === roles.SALES || (isPaperEntryRequest && actor.role !== roles.TECHNICIAN)
     ? (body.technician_id || null)
     : [roles.ADMIN, roles.OPERATIONS].includes(actor.role)
       ? (body.technician_id || job.assigned_technician_id || (job.assigned_technician_ids || [])[0])
       : actor.id);
   const technician = technicianId ? req.db.users.find((user) => user.id === technicianId && user.role === roles.TECHNICIAN) : null;
-  if (!technician && !isContractorOnBehalf) return res.status(400).json({ success: false, message: "A valid Technician is required for a timesheet." });
+  if (!technician && !isContractorOnBehalf) return refuse(400, "A valid Technician is required for a timesheet.");
   const quoteLine = v5QuoteLineForWorksheet(req.db, job, body.quote_line_id);
-  if (quoteLine.error) return res.status(400).json({ success: false, message: quoteLine.error });
+  if (quoteLine.error) return refuse(400, quoteLine.error);
   const attendanceCheck = validateAttendanceEvidenceLinks(req.db, body.attendance_evidence_ids, {
     technicianId, dispatchId, workDate: body.work_date, isContractor: isContractorOnBehalf
   });
-  if (!attendanceCheck.ok) return res.status(400).json({ success: false, message: attendanceCheck.message });
+  if (!attendanceCheck.ok) return refuse(400, attendanceCheck.message);
 
   // Offline sync: a retried create with the same reference never makes a second record.
   const requestId = body.client_request_id ? String(body.client_request_id) : null;
@@ -704,8 +734,8 @@ export const createWorksheet = (req, res) => {
   if (requestId) {
     const prior = (req.db.field_worksheets || []).find((w) => w.created_by === actor.id && w.client_request_id === requestId);
     if (prior) {
-      if (prior.client_payload_hash !== fingerprint) return res.status(409).json({ success: false, message: "This submission reference was already used with different content. Start a new Timesheet." });
-      return res.json({ success: true, data: prior, replayed: true });
+      if (prior.client_payload_hash !== fingerprint) return refuse(409, "This submission reference was already used with different content. Start a new Timesheet.");
+      return { worksheet: prior, replayed: true };
     }
   }
   const worksheet = {
@@ -737,18 +767,22 @@ export const createWorksheet = (req, res) => {
   };
 
   const fieldError = applyTimesheetFields(worksheet, body, actor, { creating: true });
-  if (fieldError) return res.status(400).json({ success: false, message: fieldError });
+  if (fieldError) return refuse(400, fieldError);
   // created_by stays the real actor (set above); this adds source, capture_method and the paper evidence block.
   if (isPaperEntryRequest) stampPaperEntry(worksheet, actor, body, worksheet.created_at);
   if (isTimesheetV2(worksheet)) {
-    if (!isIsoDate(worksheet.work_date)) return res.status(400).json({ success: false, message: "Work date must be a valid date (YYYY-MM-DD)." });
+    if (!isIsoDate(worksheet.work_date)) return refuse(400, "Work date must be a valid date (YYYY-MM-DD).");
     // One worker + one date + one dispatch = one Timesheet. A second one is refused, not merged.
-    const dup = (req.db.field_worksheets || []).find((w) => isTimesheetV2(w) && !w.superseded_by && w.dispatch_card_id === dispatchId
+    const dup = [...(req.db.field_worksheets || []), ...pending].find((w) => isTimesheetV2(w) && !w.superseded_by && w.dispatch_card_id === dispatchId
       && w.work_date === worksheet.work_date && sameWorker(w, worksheet));
-    if (dup) return res.status(409).json({ success: false, code: "DUPLICATE_TIMESHEET", message: `A Timesheet for this worker, date and dispatch already exists (${dup.id}, ${dup.status}). Open and edit it, or revise it if it is already acknowledged or approved.`, existing_id: dup.id });
+    if (dup) return refuse(409, `A Timesheet for this worker, date and dispatch already exists (${dup.id}, ${dup.status}). Open and edit it, or revise it if it is already acknowledged or approved.`, "DUPLICATE_TIMESHEET", { existing_id: dup.id });
+  }
+  const paperFileError = applyPaperFile(req.db, req.store, actor, worksheet, body, dispatchClientId(req.db, job));
+  if (paperFileError) return refuse(400, paperFileError, "PAPER_FILE_INVALID");
+  if (isTimesheetV2(worksheet)) {
     if (body.submit) {
       const missing = employeeSignoffMissing(worksheet);
-      if (missing.length) return res.status(400).json({ success: false, code: "SIGNOFF_INCOMPLETE", message: `The worker's sign-off is incomplete (${missing.join(", ")}).` });
+      if (missing.length) return refuse(400, `The worker's sign-off is incomplete (${missing.join(", ")}).`, "SIGNOFF_INCOMPLETE");
     }
     worksheet.client_request_id = requestId;
     worksheet.client_payload_hash = requestId ? fingerprint : null;
@@ -757,12 +791,19 @@ export const createWorksheet = (req, res) => {
     if (attendanceCheck.ids !== undefined) worksheet.attendance_evidence_ids = attendanceCheck.ids;
     worksheet.server_checks = classifyTimesheet(worksheet);
   }
+  return { worksheet };
+}
 
-  req.db.field_worksheets.push(worksheet);
-  req.store.audit(req.db, actor, "field_worksheet", worksheet.id, worksheet.status === "Submitted" ? "WORKSHEET_SUBMITTED" : "WORKSHEET_CREATED", null, worksheet);
-  
-  res.json({ success: true, data: worksheet });
-};
+// A saved Timesheet keeps its worker. A request that names someone else is refused, never accepted and ignored.
+function workerChangeRefusal(worksheet, body) {
+  const same = (a, b) => String(a || "").trim().toLowerCase() === String(b || "").trim().toLowerCase();
+  const changes = (body.technician_id !== undefined && (body.technician_id || null) !== (worksheet.technician_id || null))
+    || (body.worker_type !== undefined && body.worker_type !== (worksheet.worker_type || "technician"))
+    || (body.worker_name !== undefined && !worksheet.technician_id && !same(body.worker_name, worksheet.worker_name));
+  if (!changes) return null;
+  return "The worker on a saved Timesheet cannot be changed. Nothing was saved."
+    + (isPaperEntry(worksheet) && worksheet.status === "Draft" ? " Remove this draft under Paper drafts to send, then enter it for the correct worker." : "");
+}
 
 export const updateWorksheet = (req, res) => {
   const actor = getActor(req);
@@ -788,6 +829,8 @@ export const updateWorksheet = (req, res) => {
   const body = req.body;
   const paperUpdateError = paperEntryUpdateRefusal(worksheet, body);
   if (paperUpdateError) return res.status(400).json({ success: false, code: "PAPER_ENTRY_INVALID", message: paperUpdateError });
+  const workerChange = workerChangeRefusal(worksheet, body);
+  if (workerChange) return res.status(409).json({ success: false, code: "WORKER_CANNOT_CHANGE", message: workerChange });
   const workDateChanged = body.work_date !== undefined && body.work_date !== worksheet.work_date;
   const attendanceCheck = validateAttendanceEvidenceLinks(req.db,
     body.attendance_evidence_ids ?? (workDateChanged ? worksheet.attendance_evidence_ids : undefined), {
@@ -807,6 +850,8 @@ export const updateWorksheet = (req, res) => {
   const updateError = applyTimesheetFields(worksheet, body, actor, { creating: false });
   if (updateError) return res.status(400).json({ success: false, message: updateError });
   applyPaperEntryUpdate(worksheet, body);
+  const paperFileError = applyPaperFile(req.db, req.store, actor, worksheet, body, dispatchClientId(req.db, job), before.signed_copy_image);
+  if (paperFileError) return res.status(400).json({ success: false, code: "PAPER_FILE_INVALID", message: paperFileError });
   if (isTimesheetV2(worksheet)) worksheet.server_checks = classifyTimesheet(worksheet);
   if (body.tools_used !== undefined) worksheet.tools_used = String(body.tools_used || "").trim();
   if (body.outcomes !== undefined) worksheet.outcomes = String(body.outcomes || "").trim();
@@ -832,11 +877,20 @@ export const submitWorksheet = (req, res) => {
   if (actor.role === roles.TECHNICIAN && worksheet.technician_id !== actor.id) {
     return res.status(403).json({ success: false, message: "A Technician may submit only their own worksheet." });
   }
+  const refusal = submitPreparedWorksheet(req, actor, worksheet);
+  if (refusal) {
+    const { status, ...details } = refusal;
+    return res.status(status).json({ success: false, ...details });
+  }
+  res.json({ success: true, data: worksheet });
+};
+
+/** Sends one Draft or returned Timesheet to the client. Returns { status, code?, message } when refused, else null. */
+export function submitPreparedWorksheet(req, actor, worksheet) {
   const salesScope = salesOwnPaperEntryRefusal(actor, worksheet);
-  if (salesScope) return res.status(403).json({ success: false, message: salesScope });
-  
+  if (salesScope) return { status: 403, message: salesScope };
   if (!["Draft", "Returned_For_Correction"].includes(worksheet.status)) {
-    return res.status(400).json({ success: false, message: `Timesheet cannot be submitted from ${worksheet.status}.` });
+    return { status: 400, message: `Timesheet cannot be submitted from ${worksheet.status}.` };
   }
 
   if (isTimesheetV2(worksheet)) {
@@ -844,10 +898,10 @@ export const submitWorksheet = (req, res) => {
     // reviewer has entered Normal, 1.5 and 2.0 hours.
     const { normal = 0, ot_15 = 0, ot_20 = 0 } = worksheet.hours_breakdown || {};
     if (Number(normal) + Number(ot_15) + Number(ot_20) <= 0) {
-      return res.status(400).json({ success: false, code: "HOURS_NOT_ENTERED", message: "Enter the Normal, 1.5 and 2.0 hours before submitting this Timesheet." });
+      return { status: 400, code: "HOURS_NOT_ENTERED", message: "Enter the Normal, 1.5 and 2.0 hours before submitting this Timesheet." };
     }
     const missing = employeeSignoffMissing(worksheet);
-    if (missing.length) return res.status(400).json({ success: false, code: "SIGNOFF_INCOMPLETE", message: `The worker's sign-off is incomplete (${missing.join(", ")}). Add it before submitting.` });
+    if (missing.length) return { status: 400, code: "SIGNOFF_INCOMPLETE", message: `The worker's sign-off is incomplete (${missing.join(", ")}). Add it before submitting.` };
   }
   const before = { ...worksheet };
   const nowIso = new Date().toISOString();
@@ -861,9 +915,8 @@ export const submitWorksheet = (req, res) => {
   if (isTimesheetV2(worksheet)) worksheet.server_checks = classifyTimesheet(worksheet);
   worksheet.updated_at = new Date().toISOString();
   req.store.audit(req.db, actor, "field_worksheet", worksheet.id, "WORKSHEET_SUBMITTED", before, worksheet);
-  
-  res.json({ success: true, data: worksheet });
-};
+  return null;
+}
 
 export const reviewWorksheet = (req, res) => {
   const actor = getActor(req);

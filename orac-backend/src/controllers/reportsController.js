@@ -69,6 +69,10 @@ export const getVarianceReport = makeReportHandler("variance", computeVarianceRe
 // ---- Technician payroll (Finance) ----
 const monthProblem = (req) => (isPayrollMonth(req.query?.month) ? null : "month is required in YYYY-MM format.");
 
+// Identifies exactly what ONE person was shown. It changes when the hours, the employee codes or
+// the notes change, and one person's value never works for another.
+const payrollReviewToken = (actor, payroll) => hashCsv(JSON.stringify([actor.id, payroll]));
+
 export function getTechnicianPayrollReport(req, res) {
   const actor = getActor(req);
   requirePermission(actor, "viewTechnicianPayroll");
@@ -77,7 +81,7 @@ export function getTechnicianPayrollReport(req, res) {
   const payroll = computeTechnicianPayroll(req.db, req.query.month);
   // National ID is Finance/Admin/Management payroll data; the per-day lines are export detail only.
   const employees = payroll.employees.map(({ daily, ...row }) => row);
-  res.json({ success: true, data: { ...payroll, employees } });
+  res.json({ success: true, data: { ...payroll, employees, review_token: payrollReviewToken(actor, payroll) } });
 }
 
 export function exportTechnicianPayrollPastel(req, res) {
@@ -98,6 +102,22 @@ export function exportTechnicianPayrollPastel(req, res) {
       blocked: blocked.map((e) => ({ full_name: e.full_name, reasons: e.export_blockers }))
     });
   }
+  // Unresolved employees are refused above, so confirming the notes can never let them through.
+  const { review_token: reviewed, notes_confirmed: confirmed } = req.query;
+  const current = payrollReviewToken(actor, payroll);
+  if (reviewed !== undefined && reviewed !== current) {
+    return res.status(409).json({
+      success: false, code: "PAYROLL_REVIEW_CHANGED",
+      message: "The hours or notes have changed since you opened this report. Check the updated report, then download again."
+    });
+  }
+  const warningCodes = [...new Set(payroll.warnings.map((w) => w.code))].sort();
+  if (payroll.warnings.length && !(reviewed === current && confirmed === "1")) {
+    return res.status(409).json({
+      success: false, code: "PAYROLL_NOTES_NOT_CONFIRMED", warning_codes: warningCodes,
+      message: "This report has notes to check before the file can be downloaded. Refresh the page, read the notes and confirm that you checked them."
+    });
+  }
   const csv = buildPastelPayrollCsv(payroll, { header: req.query.header !== "0" });
   const sha256 = hashCsv(csv);
   req.store.audit(req.db, actor, "pastel_export", "technician_payroll", "PASTEL_PAYROLL_EXPORT_GENERATED", null, {
@@ -110,6 +130,10 @@ export function exportTechnicianPayrollPastel(req, res) {
     row_count: Math.max(0, csv.split("\r\n").filter(Boolean).length - (req.query.header === "0" ? 0 : 1)),
     totals: payroll.totals,
     source_registers: payroll.source_registers,
+    // Codes and a count only: the notes themselves name workers.
+    warning_count: payroll.warnings.length,
+    warning_codes: warningCodes,
+    warnings_acknowledged_by: payroll.warnings.length ? actor.id : null,
     generated_at: new Date().toISOString()
   });
   res.header("Content-Type", "text/csv; charset=utf-8");

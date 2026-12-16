@@ -101,11 +101,22 @@ export async function connectWithRetry(databasePool, { attempts = 2, delayMs = 1
 }
 
 // Run this once at startup to ensure the table exists
-export async function ensureTableExists() {
-  await pool.query(`
+export async function ensureTableExists(target = pool) {
+  await target.query(`
     CREATE TABLE IF NOT EXISTS store (
       id TEXT PRIMARY KEY,
       data JSONB NOT NULL
+    );
+  `);
+  // Signed paper files (additive). The bytes stay out of the JSONB record, which PostgreSQL limits to 256 MB.
+  // The details are in the record's paper_files list. A backup must include both tables.
+  await target.query(`
+    CREATE TABLE IF NOT EXISTS stored_files (
+      id          TEXT PRIMARY KEY,
+      sha256      TEXT NOT NULL,
+      mime_type   TEXT NOT NULL,
+      content     BYTEA NOT NULL,
+      created_at  TIMESTAMPTZ NOT NULL DEFAULT now()
     );
   `);
 }

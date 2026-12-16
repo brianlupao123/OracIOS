@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from "react";
 import { Link, useParams } from "react-router-dom";
 import { dispatch } from "../api/client.js";
+import InvoicePackPanel from "../components/InvoicePackPanel.jsx";
 import PageHeaderBanner from "../components/PageHeaderBanner.jsx";
 import StatusBadge from "../components/StatusBadge.jsx";
 import { ErrorBanner, PageEmptyState } from "../components/PageStates.jsx";
@@ -15,7 +16,7 @@ function amount(value) {
   return Number.isFinite(Number(value)) ? formatMoney(value) : "Not recorded";
 }
 
-export default function InvoiceReadinessPage() {
+export default function InvoiceReadinessPage({ user }) {
   const { id } = useParams();
   const [data, setData] = useState(null);
   const [loading, setLoading] = useState(true);
@@ -43,15 +44,19 @@ export default function InvoiceReadinessPage() {
 
   return <main data-evidence="invoice-readiness-page" className="min-w-0 space-y-5">
     <PageHeaderBanner
-      eyebrow="Controlled commercial review"
+      eyebrow="From finished work to invoice"
       title={job.dispatch_number || job.id}
-      subtitle="Read-only evidence and approval checks. This page never creates an invoice."
+      subtitle="Send the evidence to the client, then record the invoice issued in Pastel. This page never creates an invoice."
       iconPath={ICONS.money}
-      aside={<StatusBadge status={readiness.ready_for_invoice_review ? "Ready for review" : "Blocked"} />}
-      meta={[`Currency: ${commercial.currency || "USD"}`, job.status || "Dispatch status not recorded"]}
+      meta={[`Currency: ${commercial.currency || "USD"}`, String(job.status || "Dispatch status not recorded").replace(/_/g, " ")]}
     />
     {error && <ErrorBanner message={error} />}
 
+    {!v5 && <InvoicePackPanel jobId={job.id} user={user} />}
+
+    {/* ORAC can price a job only from its own rates. Signed paper Timesheets carry none, so for them this stays blocked. */}
+    <details open={Boolean(v5)} className="space-y-5">
+      <summary className="min-h-[44px] cursor-pointer py-2 text-ux-label font-semibold text-orac-accent">ORAC price checks, for jobs priced with ORAC rates <StatusBadge status={readiness.ready_for_invoice_review ? "Ready for review" : "Blocked"} /></summary>
     <section aria-labelledby="invoice-readiness-status" className="border-y border-slate-200 bg-white px-5 py-5 dark:border-slate-800 dark:bg-slate-900">
       <h2 id="invoice-readiness-status" className="text-base font-semibold text-orac-slate dark:text-white">Readiness decision</h2>
       {blocker ? <div data-evidence="invoice-readiness-blocker" className="mt-4 rounded-md border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-950"><p className="font-semibold">{blocker.code}</p><p className="mt-1">{blocker.message}</p></div> : <p data-evidence="invoice-readiness-ready" className="mt-4 rounded-md border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-900">The current server checks allow this dispatch into the Invoice Ready report. Invoice creation remains a separate controlled action.</p>}
@@ -79,7 +84,8 @@ export default function InvoiceReadinessPage() {
       {v5 ? <p data-evidence="v5-invoice-calculation-blocked" className="mt-5 rounded-md border border-slate-200 bg-slate-50 px-4 py-3 text-sm text-slate-700 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200">V5 calculation remains unavailable. This page does not estimate or expose a V5 invoice amount.</p> : <dl className="mt-5 grid gap-4 border-t border-slate-200 pt-5 sm:grid-cols-3 dark:border-slate-800"><Metric label="Calculated labour" value={amount(calculation?.labor_amount)} /><Metric label="Calculated materials" value={amount(calculation?.material_amount)} /><Metric label="Calculated total" value={amount(calculation?.total_amount)} /></dl>}
       <p className="mt-5 text-xs text-slate-500">PO amendment required: {workflow.purchase_order?.requires_amendment ? "Yes" : "No"}. Existing invoice amount against this PO: {amount(commercial.previously_invoiced_amount)}.</p>
     </section>
+    </details>
 
-    <Link className="inline-flex min-h-10 items-center text-sm font-semibold text-orac-blue hover:underline" to="/reports">Back to reports</Link>
+    <Link className="inline-flex min-h-10 items-center text-sm font-semibold text-orac-blue hover:underline" to="/invoice-readiness">Back to the list</Link>
   </main>;
 }

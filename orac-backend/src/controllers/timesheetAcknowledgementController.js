@@ -9,6 +9,7 @@ import { isKioskEntry, kioskReviewStatus, KIOSK_REVIEW_STATUS } from "../timeshe
 import { activeGrantFor } from "../dispatchCardGrants.js";
 import { dispatchHasActiveInvoice, INVOICED_DISPATCH_MESSAGE } from "../dispatchFreeze.js";
 import { appendHistoryEntry, sanitizeHistoryForClient } from "../timesheetAcknowledgementHistory.js";
+import { canOpenPaperFile, PAPER_FILE_PATH } from "../paperFiles.js";
 
 // Plain-language status for printed packs. The JSON keeps the raw status (API
 // contract) and adds status_label. Client acknowledgement and internal
@@ -141,7 +142,19 @@ function requireGrant(db, actor, worksheet, res) {
   return { ok: true, grant };
 }
 
-function worksheetSummary(db, worksheet) {
+// The signed sheet a paper Timesheet was typed from. Its file is offered only when this person may open it.
+function paperEvidenceFor(db, actor, worksheet) {
+  if (!worksheet.paper_entry) return null;
+  const file = (db.paper_files || []).find((item) => item.id === worksheet.paper_file_id);
+  return {
+    client_paper_reference: worksheet.paper_entry.client_paper_reference,
+    signatory_name_on_paper: worksheet.paper_entry.signatory_name_on_paper,
+    signed_copy_url: file && canOpenPaperFile(db, actor, file) ? PAPER_FILE_PATH + file.id : null,
+    mime_type: file?.mime_type || null
+  };
+}
+
+function worksheetSummary(db, worksheet, actor) {
   const { dispatch, mineSite } = resolveWorksheetSite(db, worksheet);
   const technician = db.users.find((user) => user.id === worksheet.technician_id);
   const summary = {
@@ -149,7 +162,7 @@ function worksheetSummary(db, worksheet) {
     dispatch_card_id: worksheet.dispatch_card_id,
     dispatch_number: dispatch?.dispatch_number || null,
     technician_id: worksheet.technician_id,
-    technician_name: technician?.name || null,
+    technician_name: technician?.name || worksheet.worker_name || null,
     work_date: worksheet.work_date,
     hours: worksheet.hours,
     status: worksheet.status,
@@ -163,7 +176,8 @@ function worksheetSummary(db, worksheet) {
     approved_by: worksheet.approved_by || null,
     approved_at: worksheet.approved_at || null,
     client_return: worksheet.client_return || null,
-    return_history: (worksheet.return_history || []).map((h) => ({ ...h }))
+    return_history: (worksheet.return_history || []).map((h) => ({ ...h })),
+    paper_evidence: paperEvidenceFor(db, actor, worksheet)
   };
   if (flag("BATCH_C")) {
     summary.acknowledgement_history = (worksheet.acknowledgement_history || []).map(sanitizeHistoryForClient);
@@ -181,7 +195,7 @@ export function listOwnClientTimesheets(req, res) {
   if (flag("BATCH_C") && isClientViewer(actor)) {
     filtered = filtered.filter((worksheet) => activeGrantFor(req.db, actor.id, worksheet.dispatch_card_id));
   }
-  const data = filtered.map((worksheet) => worksheetSummary(req.db, worksheet));
+  const data = filtered.map((worksheet) => worksheetSummary(req.db, worksheet, actor));
 
   res.json({ success: true, data });
 }
@@ -282,7 +296,7 @@ export function acknowledgeWorksheet(req, res) {
 
   req.store.audit(req.db, actor, "field_worksheet", worksheet.id, "WORKSHEET_CLIENT_ACKNOWLEDGED", before, worksheet);
   swapRevisionIfEligible(req.db, req.store, actor, worksheet);
-  res.json({ success: true, data: worksheetSummary(req.db, worksheet) });
+  res.json({ success: true, data: worksheetSummary(req.db, worksheet, actor) });
 }
 
 // Client return-with-reason (Implementation Contract step 1; fixes the Submitted dead end).
@@ -350,7 +364,7 @@ export function returnWorksheetByClient(req, res) {
   }
 
   req.store.audit(req.db, actor, "field_worksheet", worksheet.id, "WORKSHEET_RETURNED", before, worksheet);
-  res.json({ success: true, data: worksheetSummary(req.db, worksheet) });
+  res.json({ success: true, data: worksheetSummary(req.db, worksheet, actor) });
 }
 
 // Corrections after client acknowledgement (or after supervisor approval)

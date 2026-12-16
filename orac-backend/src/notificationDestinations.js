@@ -75,6 +75,19 @@ export const DESTINATIONS = Object.freeze({
     label: "PO & Invoicing",
     routes: { [ADMIN]: { path: "/finance" }, [FINANCE]: { path: "/finance" }, [CLIENT_VIEWER]: { path: "/portal" } }
   },
+  invoice_pack: {
+    collection: "invoice_packs",
+    label: "Invoice readiness",
+    routes: {
+      ...Object.fromEntries([ADMIN, SALES, FINANCE].map((role) => [role, { path: "/invoice-readiness" }])),
+      [CLIENT_VIEWER]: { path: "/portal" }
+    }
+  },
+  po_amendment_request: {
+    collection: "po_amendment_requests",
+    label: "Invoice readiness",
+    routes: Object.fromEntries([ADMIN, SALES, FINANCE].map((role) => [role, { path: "/invoice-readiness" }]))
+  },
   invoice: {
     collection: "invoices",
     label: "PO & Invoicing",
@@ -114,6 +127,7 @@ function ownerClientId(db, kind, entity) {
   };
   switch (kind) {
     case "quote": return entity.client_id || null;
+    case "invoice_pack": return entity.client_id || null;
     case "service_request": return entity.client_id || null;
     case "purchase_order": return quoteClient(entity.quotation_id);
     case "worksheet": return dispatchClient(entity.dispatch_card_id);

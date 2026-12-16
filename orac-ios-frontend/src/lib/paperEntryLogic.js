@@ -6,25 +6,22 @@ import { EMPTY_TIMESHEET_FORM, validateTimesheetForm, buildTimesheetPayload } fr
 
 export const ENTRY_SOURCE = Object.freeze({ SITE_DIGITAL: "site_digital", PAPER: "paper" });
 
-// Wire field names used for paper evidence. Kept in ONE place so the backend contract
-// (Phase 1/2) can be matched by editing only this block.
-export const PAPER_FIELDS = Object.freeze({
-  source: "entry_source",
-  reference: "paper_reference",
-  signatory: "client_signatory_name",
-  technician: "technician_id",
-  scan: "signed_copy_image" // existing field already accepted by the Timesheet create endpoint
-});
+const PAPER_ENTRY_SOURCE = "paper_entry";
 
-// Largest data-URL we will send (about 1 MB of image after base64).
-export const MAX_SCAN_DATA_URL_CHARS = 1_300_000;
+export function canContinueOwnPaperEntry(user, timesheet) {
+  return user?.role === "Sales" && Boolean(user.id) && timesheet?.created_by === user.id
+    && timesheet.source === PAPER_ENTRY_SOURCE && Boolean(timesheet.paper_entry)
+    && !timesheet.superseded_by && ["Draft", "Returned_For_Correction"].includes(timesheet.status);
+}
 
 // Where a Timesheet came from. Anything not recorded as paper is a direct on-site entry.
 export function entrySourceOf(ws) {
   if (!ws) return ENTRY_SOURCE.SITE_DIGITAL;
-  const src = String(ws[PAPER_FIELDS.source] || ws.entry_mode || "").toLowerCase();
-  if (src === ENTRY_SOURCE.PAPER || src === "paper_verified") return ENTRY_SOURCE.PAPER;
-  if (ws[PAPER_FIELDS.reference] || ws.paper_ref || ws.status === "Captured_From_Signed_Paper") return ENTRY_SOURCE.PAPER;
+  if (ws.source === PAPER_ENTRY_SOURCE || paperReferenceOf(ws) || ws.status === "Captured_From_Signed_Paper") {
+    return ENTRY_SOURCE.PAPER;
+  }
+  const legacySource = String(ws.entry_source || ws.entry_mode || "").toLowerCase();
+  if (legacySource === ENTRY_SOURCE.PAPER || legacySource === "paper_verified") return ENTRY_SOURCE.PAPER;
   return ENTRY_SOURCE.SITE_DIGITAL;
 }
 
@@ -34,7 +31,7 @@ export const ENTRY_SOURCE_BADGE = Object.freeze({
 });
 
 export function paperReferenceOf(ws) {
-  return String(ws?.[PAPER_FIELDS.reference] || ws?.paper_ref || "").trim();
+  return String(ws?.paper_entry?.client_paper_reference || ws?.client_paper_reference || ws?.paper_reference || ws?.paper_ref || "").trim();
 }
 
 export const EMPTY_PAPER_FORM = () => ({
@@ -56,6 +53,7 @@ export function technicianOptions(users = [], worksheets = [], profiles = []) {
       name: p.name || p.full_name || id,
       trade: p.trade || p.technician_trade || "",
       national_id: p.national_id || "",
+      staff_id: p.staff_id || "",
       worker_type: p.worker_type || "permanent"
     });
   }
@@ -92,28 +90,36 @@ export function technicianOptions(users = [], worksheets = [], profiles = []) {
 // The technician is the worker; the paper carries their signature, so the on-screen
 // declaration is never used for a paper entry.
 function effective(form, tech) {
-  return { ...form, worker_type: "technician", employee_name: tech?.name || "", employee_attest: false };
+  return {
+    ...form,
+    worker_type: "technician",
+    worker_name: tech?.name || "",
+    worker_category: form.worker_category || tech?.trade || "",
+    technician_trade: "",
+    national_id: "",
+    employee_name: form.signed_copy_image ? tech?.name || "" : "",
+    employee_attest: false
+  };
 }
 
 export function validatePaperEntry(form, tech, { submit = false, role = "Sales" } = {}) {
   const errors = [];
   if (!form.technician_id || !tech) errors.push("Choose the technician who worked these hours.");
   if (!String(form.paper_reference || "").trim()) errors.push("Enter the Physical Booklet / Sheet Ref # (for example Booklet #42 - Sheet 15).");
-  if (submit) {
-    if (!String(form.client_signatory || "").trim()) errors.push("Enter the client representative who signed the paper.");
-    if (!form.signed_copy_image) errors.push("Attach the scanned copy or a photo of the signed sheet.");
-  }
+  if (!String(form.client_signatory || "").trim()) errors.push("Enter the client representative who signed the paper.");
+  if (submit && !form.signed_copy_image) errors.push("Attach the scanned copy or a photo of the signed sheet.");
   const base = validateTimesheetForm(effective(form, tech), { submit, role })
     .filter((e) => !e.startsWith("Worker sign-off")); // paper wording is handled above
   return [...errors, ...base];
 }
 
-export function buildPaperPayload(form, tech, { submit = false, role = "Sales" } = {}) {
+// paperFileId: the signed copy already stored by paperFiles.upload. It replaces the picture in the form.
+export function buildPaperPayload(form, tech, { submit = false, role = "Sales", paperFileId = "" } = {}) {
   const body = buildTimesheetPayload(effective(form, tech), { submit, role });
-  body[PAPER_FIELDS.source] = ENTRY_SOURCE.PAPER;
-  body[PAPER_FIELDS.technician] = tech.id;
-  body[PAPER_FIELDS.reference] = String(form.paper_reference).trim();
-  if (String(form.client_signatory || "").trim()) body[PAPER_FIELDS.signatory] = String(form.client_signatory).trim();
-  if (!body.worker_category && tech.trade) body.worker_category = tech.trade;
+  if (paperFileId) { delete body.signed_copy_image; body.paper_file_id = paperFileId; }
+  body.source = PAPER_ENTRY_SOURCE;
+  body.technician_id = tech.id;
+  body.client_paper_reference = String(form.paper_reference).trim();
+  body.signatory_name_on_paper = String(form.client_signatory).trim();
   return body;
 }

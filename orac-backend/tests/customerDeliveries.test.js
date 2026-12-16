@@ -335,6 +335,17 @@ test("Durable POD attachment storage: validation, audience RBAC, client isolatio
   assert.equal(badMime.body.code, "POD_ATTACHMENT_MIME_INVALID");
   assert.equal(db.customer_deliveries[0].status, "recorded_unverified");
 
+  // The declared type is not enough: the file itself must be a complete picture or PDF
+  for (const [mime_type, bytes] of [["image/png", Buffer.from("not a picture")], ["application/pdf", Buffer.from("%PDF-1.4 cut off")]]) {
+    const fake = call(postVerifyCustomerDelivery, db, store, "u_ops_2", {
+      params: { id: delId },
+      body: { proof_of_delivery_ref: "POD-ATT-BAD", receiver_name: "Kwekwe Receiver", proof_attachment: { original_name: "pod.pdf", mime_type, content_base64: bytes.toString("base64") } }
+    });
+    assert.deepEqual([fake.statusCode, fake.body.code], [400, "POD_ATTACHMENT_CONTENT_INVALID"]);
+    assert.equal(db.customer_deliveries[0].status, "recorded_unverified");
+    assert.equal(db.customer_delivery_attachments.length, 0);
+  }
+
   // Verify POD with durable PDF attachment
   const samplePdf = Buffer.from("%PDF-1.4\n1 0 obj\n<<>>\nendobj\ntrailer\n<<>>\n%%EOF", "utf8");
   const verified = call(postVerifyCustomerDelivery, db, store, "u_ops_2", {
@@ -385,7 +396,7 @@ test("Durable POD attachment storage: validation, audience RBAC, client isolatio
   assert.match(pdfText(dnPdf.body), /signed-pod-771\.pdf/);
 
   // Replace/upload PNG scan via separate endpoint & confirm Issued Supply Invoice reflects it
-  const samplePng = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 1, 2, 3, 4]);
+  const samplePng = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==", "base64");
   const replaced = call(postAttachCustomerDeliveryProof, db, store, "u_client_1", {
     params: { id: delId },
     body: {

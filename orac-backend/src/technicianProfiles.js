@@ -36,6 +36,7 @@ export function toTechnicianProfile(user) {
     first_name: user.first_name ?? null,
     last_name: user.last_name ?? null,
     name: technicianDisplayName(user),
+    staff_id: user.worker_ref ?? null, // printed on the Staff ID Card; tells apart two workers with the same name
     trade: user.trade ?? null,
     worker_type: user.worker_type ?? null,
     has_login: Boolean(user.password_hash)

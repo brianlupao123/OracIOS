@@ -5,10 +5,14 @@ import {
   PAPER_SOURCE, isPaperEntry, paperEntryCreateRefusal, stampPaperEntry, paperEntryUpdateRefusal, applyPaperEntryUpdate
 } from "../paperEntry.js";
 import { isTechnicianRecord, technicianDisplayName } from "../technicianProfiles.js";
+import { readPaperUpload } from "../paperFiles.js";
 
 function getActor(req) {
   return req.db.users.find((u) => u.id === req.user.id);
 }
+
+// Refusal text, or null. A signed copy must be a picture or PDF that opens, unless it is the one already on the sheet.
+const signedCopyProblem = (sent, current = null) => (sent && sent !== current ? readPaperUpload(sent).error || null : null);
 
 function deny(res, message) {
   return res.status(403).json({ success: false, message });
@@ -29,6 +33,8 @@ export const createDailyTimesheet = (req, res) => {
   // Sales Desk paper entry: Sales enters signed paper under its own account and may only send paper entries.
   const paperError = paperEntryCreateRefusal(actor, body);
   if (paperError) return res.status(400).json({ success: false, code: "PAPER_ENTRY_INVALID", message: paperError });
+  const copyProblem = signedCopyProblem(body.signed_copy_image);
+  if (copyProblem) return res.status(400).json({ success: false, code: "PAPER_FILE_INVALID", message: copyProblem });
   // A Technician can only ever file their own sheet; staff roles may file on
   // behalf of a crew member (parallel to how the kiosk batches technician time).
   const technicianId = actor.role === roles.TECHNICIAN ? actor.id : (body.technician_id || null);
@@ -97,6 +103,8 @@ export const updateDailyTimesheet = (req, res) => {
   }
   const paperUpdateError = paperEntryUpdateRefusal(record, body);
   if (paperUpdateError) return res.status(400).json({ success: false, code: "PAPER_ENTRY_INVALID", message: paperUpdateError });
+  const copyProblem = signedCopyProblem(body.signed_copy_image, record.signed_copy_image);
+  if (copyProblem) return res.status(400).json({ success: false, code: "PAPER_FILE_INVALID", message: copyProblem });
 
   const before = { ...record };
   if (body.name_on_form !== undefined) record.name_on_form = body.name_on_form;

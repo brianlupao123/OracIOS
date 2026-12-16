@@ -72,6 +72,21 @@ function userEmailConflict(db, email, excludedUserId) {
   return db.users.some((user) => user.id !== excludedUserId && normalizedEmail(user.email) === key);
 }
 
+// One Pastel employee code belongs to one person. Two people sharing a code would be paid as one.
+const codeKey = (code) => String(code || "").trim().toUpperCase();
+
+function employeeCodeConflict(db, code, excludedUserId) {
+  const key = codeKey(code);
+  return key ? db.users.find((user) => user.id !== excludedUserId && APPROVED_EMPLOYEE_ROLES.includes(user.role) && codeKey(user.employee_code) === key) : null;
+}
+
+function rejectSharedEmployeeCode(res, owner) {
+  return res.status(409).json({
+    success: false, code: "EMPLOYEE_CODE_IN_USE",
+    message: `This employee code already belongs to ${owner.name}. Nothing was saved. Check the code in Pastel Payroll.`
+  });
+}
+
 function rejectDuplicateEmail(res) {
   return res.status(409).json({ success: false, message: "An account with this email already exists." });
 }
@@ -81,6 +96,8 @@ export const createUser = (req, res) => {
   requirePermission(actor, "manageUsers");
   const body = req.body;
   if (userEmailConflict(req.db, body.email)) return rejectDuplicateEmail(res);
+  const codeOwner = APPROVED_EMPLOYEE_ROLES.includes(body.role) ? employeeCodeConflict(req.db, body.employee_code) : null;
+  if (codeOwner) return rejectSharedEmployeeCode(res, codeOwner);
   const linkProblem = clientLinkProblem(req.db, body.role, body.client_id || null);
   if (linkProblem) return res.status(400).json({ success: false, message: linkProblem });
   const pay = preparePaymentDetails(null, normalizeAdminPaymentInput(body), body.role);
@@ -122,6 +139,12 @@ export const updateUser = (req, res) => {
   const finalRole = req.body.role !== undefined ? req.body.role : target.role;
   const finalClientId = req.body.client_id !== undefined ? req.body.client_id : target.client_id;
   const finalIsActive = req.body.is_active !== undefined ? req.body.is_active : target.is_active;
+  // Checked when the code changes or the person joins an employee role, so an older shared code never blocks an
+  // unrelated edit such as a new phone number.
+  const finalCode = req.body.employee_code !== undefined ? req.body.employee_code : target.employee_code;
+  const codeChanges = codeKey(finalCode) !== codeKey(target.employee_code) || !APPROVED_EMPLOYEE_ROLES.includes(target.role);
+  const codeOwner = APPROVED_EMPLOYEE_ROLES.includes(finalRole) && codeChanges ? employeeCodeConflict(req.db, finalCode, target.id) : null;
+  if (codeOwner) return rejectSharedEmployeeCode(res, codeOwner);
 
   // Last active Admin safeguard: prevent lockout by demoting or deactivating the last active Admin
   if (target.role === roles.ADMIN && target.is_active !== false) {

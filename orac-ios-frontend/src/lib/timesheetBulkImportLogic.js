@@ -3,6 +3,26 @@
 
 export const BULK_DRAFT_KEY = (userId) => `orac_draft_bulk_timesheets_${userId || "anon"}`;
 
+export function buildBulkTimesheetPayload(row, requestId, paper = null) {
+  return {
+    work_date: row.date,
+    activity: row.activity || "Field engineering operations",
+    hours_breakdown: { normal: row.normal, ot_15: row.ot15, ot_20: row.ot20 },
+    client_request_id: requestId,
+    submit: false,
+    ...(row.matchedTech?.id ? { technician_id: row.matchedTech.id } : {
+      worker_type: "contractor",
+      worker_name: row.workerName,
+      worker_category: row.trade || "Unclassified"
+    }),
+    ...(paper ? {
+      source: "paper_entry",
+      client_paper_reference: paper.reference.trim(),
+      signatory_name_on_paper: paper.signatory.trim()
+    } : {})
+  };
+}
+
 // Helper: strictly parses and validates real calendar dates (prevents 2026-02-30 or garbage)
 export function parseAndValidateDate(raw) {
   if (!raw || typeof raw !== "string") return { valid: false, date: "" };
@@ -181,7 +201,7 @@ export function parseDelimitedText(text) {
 
   const colDate = findCol(["date", "day"], 0);
   const colWorker = findCol(["technician", "worker", "artisan", "name"], 1);
-  const colNationalId = findCol(["national_id", "national id", "nationalid", "natid", "id number", "id_number", "idno", "nat_id"], -1);
+  const colNationalId = findCol(["staff id", "staff_id", "staff no", "employee code", "national_id", "national id", "nationalid", "natid", "id number", "id_number", "idno", "nat_id"], -1);
   const colTrade = findCol(["trade", "discipline"], 2);
   const colJob = findCol(["job", "dispatch", "dc"], 3);
   const colNormal = findCol(["normal", "regular", "std", "basic", "hours"], 4);
@@ -203,7 +223,8 @@ export function parseDelimitedText(text) {
     const parsedOt15 = parseHours(cols[colOt15], delimiter);
     const parsedOt20 = parseHours(cols[colOt20], delimiter);
 
-    const activity = cols[colActivity] || cols.slice(colActivity).join(" ") || "General field engineering operations";
+    const typedActivity = (cols[colActivity] || cols.slice(colActivity).join(" ")).trim();
+    const activity = typedActivity || "General field engineering operations";
 
     const rowErrors = [];
     if (!dateParsed.valid) rowErrors.push(`Invalid date "${rawDate}" (YYYY-MM-DD or DD/MM/YYYY required)`);
@@ -227,6 +248,7 @@ export function parseDelimitedText(text) {
       ot15: parsedOt15.hours,
       ot20: parsedOt20.hours,
       activity: activity.trim(),
+      activityMissing: !typedActivity,
       parseErrors: rowErrors,
       headerRawText
     };
@@ -243,23 +265,29 @@ export function technicianDisplayName(tech) {
 
 // Exact matching for active technician profiles (no loose substring or trade fallback)
 // Normalized whitespace matching and ambiguous name detection with National ID disambiguation and conflict detection
-export function matchTechnician(row, technicians) {
+// idMatches: answers from technicianProfiles.match, by normalised ID. The worker list carries no National IDs, so an ID
+// in the sheet is compared on the server. Leave it out only when the list itself carries the IDs.
+export const normalizeWorkerId = (value) => String(value || "").replace(/[-\s]/g, "").toLowerCase();
+
+export function matchTechnician(row, technicians, idMatches = null) {
   if (!row.workerName && !row.nationalId) return null;
   const activeTechs = (technicians || []).filter((t) => t.is_active !== false);
   const normalizeName = (value) => String(value || "").trim().toLowerCase().replace(/\s+/g, " ");
-  const normalizeNationalId = (value) => String(value || "").replace(/[-\s]/g, "").toLowerCase();
+  const normalizeNationalId = normalizeWorkerId;
   const cleanInput = normalizeName(row.workerName);
 
   const matchByNationalId = (value) => {
     const cleanId = normalizeNationalId(value);
     if (!cleanId) return null;
     const matches = activeTechs.filter((tech) => tech.national_id && normalizeNationalId(tech.national_id) === cleanId);
-    if (matches.length > 1) return { ambiguous: true, count: matches.length, matches, identityError: "National ID matches multiple active technicians. Resolve the registry duplicate before import." };
-    return matches[0] || null;
+    const answer = idMatches?.[cleanId];
+    if (matches.length > 1 || answer?.matches > 1) return { ambiguous: true, count: Math.max(matches.length, answer?.matches || 0), matches, identityError: "National ID matches multiple active technicians. Resolve the registry duplicate before import." };
+    return matches[0] || (answer?.technician_id && activeTechs.find((tech) => tech.id === answer.technician_id)) || null;
   };
 
   // An explicit ID is authoritative. Never fall back to a matching name when it disagrees.
   if (row.nationalId) {
+    if (idMatches && !idMatches[normalizeNationalId(row.nationalId)]) return { identityError: "Checking this ID against the worker list." };
     const byId = matchByNationalId(row.nationalId);
     if (!byId) return { identityError: "National ID does not match an active technician. Correct the ID or resolve the worker in the registry before import." };
     if (byId.ambiguous) return byId;
@@ -295,27 +323,20 @@ export function matchTechnician(row, technicians) {
 }
 
 // Compute a stable fingerprint from row contents for idempotency key tracking across partial retries
-export function computeRowFingerprint(item) {
+export function computeRowFingerprint(item, paper = null) {
   if (!item) return "";
-  const worker = (item.matchedTech?.id || item.workerName || "").trim().toLowerCase().replace(/\s+/g, " ");
-  const natId = (item.nationalId || item.matchedTech?.national_id || "").trim().toLowerCase().replace(/[-\s]/g, "");
-  const date = (item.date || "").trim();
-  const dispatch = (item.resolvedDispatchId || item.jobRef || "").trim().toLowerCase();
-  const normal = Number(item.normal || 0).toFixed(2);
-  const ot15 = Number(item.ot15 || 0).toFixed(2);
-  const ot20 = Number(item.ot20 || 0).toFixed(2);
-  const activity = (item.activity || "").trim().toLowerCase().replace(/\s+/g, " ");
-  return `${worker}|${natId}|${date}|${dispatch}|${normal}|${ot15}|${ot20}|${activity}`;
+  return JSON.stringify([item.resolvedDispatchId || item.jobRef || "", buildBulkTimesheetPayload(item, undefined, paper)]);
 }
 
 // Comprehensive batch validator enforcing intra-batch integrity
 export function validateImportBatch(parsedRows, technicians, dispatches, defaultDispatchId, options = {}) {
-  const { allowExternalContractors = false } = options;
+  // paper: the rows come from one client-signed sheet, so the paper must say what was done and cannot be dated ahead.
+  const { allowExternalContractors = false, idMatches = null, paper = false, today = "" } = options;
   const seenEntries = new Map(); // workerKey|date|dispatchId -> rowId
   const cumulativeHours = new Map(); // workerKey|date -> number
 
   const prepped = (parsedRows || []).map((row) => {
-    const tech = matchTechnician(row, technicians);
+    const tech = matchTechnician(row, technicians, idMatches);
     let resolvedDispatchId = defaultDispatchId || "";
     let dispatchFound = true;
 
@@ -398,6 +419,9 @@ export function validateImportBatch(parsedRows, technicians, dispatches, default
       warnings.push(item.matchedTech.unverifiedIdWarning);
     }
 
+    if (paper && item.activityMissing) errors.push("Add the work done, as written on the paper");
+    if (paper && item.isDateValid && today && item.date > today) errors.push(`${item.date} is in the future`);
+
     // Batch duplicate check: same worker, date, and dispatch
     if (effectiveName && item.date && item.resolvedDispatchId) {
       const entryKey = `${item.workerKey}|${item.date}|${item.resolvedDispatchId}`;
@@ -425,6 +449,17 @@ export function validateImportBatch(parsedRows, technicians, dispatches, default
       isValid: errors.length === 0
     };
   });
+}
+
+// One signed sheet for the server: the same row content as a single paper draft, saved together or not at all.
+export function buildPaperSheetFromRows(rows, paper) {
+  return {
+    client_paper_reference: paper.reference.trim(), signatory_name_on_paper: paper.signatory.trim(), submit: false,
+    rows: rows.map((item) => {
+      const { work_date, activity, hours_breakdown, technician_id, worker_name, worker_category } = buildBulkTimesheetPayload(item, undefined, paper);
+      return { dispatch_card_id: item.resolvedDispatchId, work_date, activity, hours_breakdown, ...(technician_id ? { technician_id } : { worker_name, ...(worker_category ? { worker_category } : {}) }) };
+    })
+  };
 }
 
 // Reconstruct raw text of failed rows after a partial failure

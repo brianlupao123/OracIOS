@@ -23,8 +23,11 @@ async function preparePortrait(file) {
   }
 }
 
+// mode "sheet": the file is sent on its own (paperFiles.upload), so it keeps the detail of a full crew sheet.
+// mode "document": the same limits for an amended PO or an invoice, with words that fit any document.
 export default function PaperPhotoField({ value, onChange, onError, onBusyChange, hasExisting = false, disabled = false, idPrefix = "ts-paper", mode = "paper" }) {
   const portrait = mode === "portrait";
+  const document = mode === "document";
   const cameraRef = useRef(null);
   const uploadRef = useRef(null);
   const [busy, setBusy] = useState(false);
@@ -42,7 +45,7 @@ export default function PaperPhotoField({ value, onChange, onError, onBusyChange
     onError?.("");
     await new Promise((r) => setTimeout(r, 0)); // let "Shrinking the photo..." paint before the heavy work
     try {
-      const r = await (portrait ? preparePortrait(file) : preparePaperFile(file));
+      const r = await (portrait ? preparePortrait(file) : preparePaperFile(file, { sheet: mode === "sheet" || document }));
       setMeta({ kind: r.kind, name: r.name, bytes: r.bytes, originalBytes: r.originalBytes, width: r.width, height: r.height });
       onChange(r.dataUrl);
     } catch (err) {
@@ -63,17 +66,17 @@ export default function PaperPhotoField({ value, onChange, onError, onBusyChange
     <div className="space-y-3">
       <div className="flex flex-wrap gap-2">
         <button type="button" disabled={disabled || busy} onClick={() => cameraRef.current?.click()} className={btnCls}>
-          <span aria-hidden="true">📷</span>{portrait ? (attached ? "Retake photo" : "Take staff photo") : (attached ? "Retake Photo of Signed Paper" : "Take Photo of Signed Paper")}
+          <span aria-hidden="true">📷</span>{portrait ? (attached ? "Retake photo" : "Take staff photo") : document ? "Take photo" : (attached ? "Retake Photo of Signed Paper" : "Take Photo of Signed Paper")}
         </button>
         <button type="button" disabled={disabled || busy} onClick={() => uploadRef.current?.click()} className={btnCls}>
-          <span aria-hidden="true">📎</span>{portrait ? "Upload photo" : "Upload Scan"}
+          <span aria-hidden="true">📎</span>{portrait ? "Upload photo" : document ? "Choose file" : "Upload Scan"}
         </button>
-        <input ref={cameraRef} id={`${idPrefix}-camera`} type="file" accept="image/*" capture="environment" onChange={handle} className="hidden" tabIndex={-1} aria-label={portrait ? "Take a staff photo" : "Take a photo of the signed paper"} />
-        <input ref={uploadRef} id={`${idPrefix}-upload`} type="file" accept={portrait ? "image/*" : "image/*,application/pdf"} onChange={handle} className="hidden" tabIndex={-1} aria-label={portrait ? "Upload a staff photo" : "Upload a picture or PDF scan of the signed paper"} />
+        <input ref={cameraRef} id={`${idPrefix}-camera`} type="file" accept="image/*" capture="environment" onChange={handle} className="hidden" tabIndex={-1} aria-label={portrait ? "Take a staff photo" : document ? "Take a photo of the document" : "Take a photo of the signed paper"} />
+        <input ref={uploadRef} id={`${idPrefix}-upload`} type="file" accept={portrait ? "image/*" : "image/*,application/pdf"} onChange={handle} className="hidden" tabIndex={-1} aria-label={portrait ? "Upload a staff photo" : document ? "Choose a picture or PDF of the document" : "Upload a picture or PDF scan of the signed paper"} />
       </div>
 
       <p role="status" aria-live="polite" className="text-xs text-gray-500">
-        {busy ? "Preparing the photo…" : attached ? "" : portrait ? "Use a clear head-and-shoulders photo." : hasExisting ? "A signed copy is already on file. Attach a new one only if it needs replacing." : "Photos are shrunk on this phone before they are sent, so they upload fast even on a weak connection."}
+        {busy ? "Preparing the photo…" : attached ? "" : portrait ? "Use a clear head-and-shoulders photo." : document ? "PDF or picture, up to 5 MB." : hasExisting ? "A signed copy is already on file. Attach a new one only if it needs replacing." : "Photos are shrunk on this phone before they are sent, so they upload fast even on a weak connection."}
       </p>
 
       {attached && (
@@ -83,10 +86,10 @@ export default function PaperPhotoField({ value, onChange, onError, onBusyChange
               <span className="text-2xl">📄</span>PDF
             </div>
           ) : (
-            <img src={value} alt={portrait ? "Staff portrait preview" : "Preview of the signed paper Timesheet"} className="h-24 w-20 shrink-0 rounded-md border border-gray-200 bg-white object-cover" />
+            <img src={value} alt={portrait ? "Staff portrait preview" : document ? "Preview of the document" : "Preview of the signed paper Timesheet"} className="h-24 w-20 shrink-0 rounded-md border border-gray-200 bg-white object-cover" />
           )}
           <div className="min-w-0 flex-1 text-xs text-gray-600">
-            <p className="font-semibold text-gray-800 dark:text-slate-100">{pdf ? "PDF scan attached" : "Photo attached"}</p>
+            <p className="font-semibold text-gray-800 dark:text-slate-100">{pdf ? (document ? "PDF attached" : "PDF scan attached") : "Photo attached"}</p>
             {meta?.name && <p className="truncate">{meta.name}</p>}
             {meta && <p>{formatBytes(meta.bytes)}{shrunk ? ` (was ${formatBytes(meta.originalBytes)})` : ""}{meta.width ? ` · ${meta.width}×${meta.height}` : ""}</p>}
           </div>

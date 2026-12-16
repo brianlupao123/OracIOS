@@ -59,7 +59,7 @@ test("Payroll panel shows the required columns and the Pastel export button", ()
     assert.ok(panel.includes(`"${col}"`), `missing column ${col}`);
   }
   assert.match(panel, /Export to Sage Pastel Payroll \(CSV\)/);
-  assert.match(panel, /reports\.downloadPastelPayroll\(month\)/);
+  assert.match(panel, /reports\.downloadPastelPayroll\(month, \{ reviewToken: report\.review_token, notesConfirmed \}\)/);
   assert.match(panel, /Hours only: no rates or amounts/);
 });
 

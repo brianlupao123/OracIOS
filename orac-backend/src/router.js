@@ -7,6 +7,7 @@
 import express from "express";
 import { LoginSchema, CreateLeadSchema } from "./schemas.js";
 import { authMiddleware } from "./middleware/auth.js";
+import evidenceValidationRoutes from "./modules/evidence/routes.js";
 import { validate } from "./middleware/validate.js";
 import { idempotencyKeyMiddleware } from "./idempotency.js";
 
@@ -71,6 +72,7 @@ router.use(publicRoutes);
 // AUTH WALL — Everything below requires authentication
 // ═══════════════════════════════════════════════════════════════════
 router.use(authMiddleware);
+router.use(evidenceValidationRoutes);
 
 // ═══════════════════════════════════════════════════════════════════
 // AUTHENTICATED MODULE ROUTES

@@ -629,5 +629,13 @@ export const voidInvoice = (req, res) => {
   invoice.voided_at = new Date().toISOString();
 
   req.store.audit(req.db, actor, "invoice", invoice.id, "INVOICE_VOIDED", before, invoice);
+  // A wrongly recorded Pastel invoice: the Job Card opens again, so Finance can record the right one.
+  const quote = invoice.source === "pastel" ? (req.db.quotes || []).find((item) => item.id === invoice.quotation_id && item.status === "Invoiced") : null;
+  if (quote) {
+    const quoteBefore = { ...quote };
+    quote.status = "Field_Dispatch";
+    quote.updated_at = invoice.voided_at;
+    req.store.audit(req.db, actor, "quotation", quote.id, "QUOTE_REOPENED_AFTER_INVOICE_VOID", quoteBefore, quote);
+  }
   res.json({ success: true, data: invoice });
 };

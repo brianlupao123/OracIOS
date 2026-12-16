@@ -59,9 +59,9 @@ All 4 review export endpoints are active on the live backend, outputting clean, 
 Default placeholder pay codes are `NORMAL`, `OT15`, and `OT20`. If the accountant requires numeric or legacy codes (e.g. `1001` for Normal, `2001` for OT 1.5, `2002` for OT 2.0), update Fly secrets:
 ```bash
 flyctl secrets set \
-  ORAC_PASTEL_PAY_CODE_NORMAL="1001" \
-  ORAC_PASTEL_PAY_CODE_OT15="2001" \
-  ORAC_PASTEL_PAY_CODE_OT20="2002" \
+  PASTEL_PAYCODE_NORMAL="1001" \
+  PASTEL_PAYCODE_OT15="2001" \
+  PASTEL_PAYCODE_OT20="2002" \
   --app orac-operations-api
 ```
 The application dynamically reads these variables; no code rebuild is needed.

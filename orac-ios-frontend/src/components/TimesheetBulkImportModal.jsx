@@ -1,16 +1,23 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import Modal from "./Modal.jsx";
 import SearchableSelect from "./SearchableSelect.jsx";
-import { dispatch, technicianProfiles } from "../api/client.js";
-import { TECHNICIAN_TRADES, displayTrade } from "../constants/trades.js";
+import Field from "./ui/Field.jsx";
+import Input from "./ui/Input.jsx";
+import Button from "./ui/Button.jsx";
+import PaperPhotoField from "./PaperPhotoField.jsx";
+import { dispatch, paperFiles, paperSheets, technicianProfiles } from "../api/client.js";
 import { newRequestId } from "../lib/timesheetFormLogic.js";
+import { MAX_SHEET_ROWS, requestFor } from "../lib/crewSheetLogic.js";
+import { formatBusinessDate } from "../lib/format.js";
 import {
   BULK_DRAFT_KEY,
   parseDelimitedText,
-  matchTechnician,
   reconstructFailedText,
   validateImportBatch,
-  computeRowFingerprint
+  computeRowFingerprint,
+  buildBulkTimesheetPayload,
+  buildPaperSheetFromRows,
+  normalizeWorkerId
 } from "../lib/timesheetBulkImportLogic.js";
 
 export default function TimesheetBulkImportModal({ isOpen, onClose, user, dispatches, onImportComplete }) {
@@ -19,12 +26,22 @@ export default function TimesheetBulkImportModal({ isOpen, onClose, user, dispat
   const [technicians, setTechnicians] = useState([]);
   const [defaultDispatchId, setDefaultDispatchId] = useState("");
   const [allowExternalContractors, setAllowExternalContractors] = useState(false);
+  const [paperReference, setPaperReference] = useState("");
+  const [paperSignatory, setPaperSignatory] = useState("");
+  const [paperPhoto, setPaperPhoto] = useState("");
+  const [idMatches, setIdMatches] = useState({});
+  const [idError, setIdError] = useState("");
+  const [refusals, setRefusals] = useState({}); // row number -> the server's reason for refusing that row
+  const sheetRequestRef = useRef(null);
   const [busy, setBusy] = useState(false);
   const [progress, setProgress] = useState({ current: 0, total: 0 });
   const [error, setError] = useState("");
   const [resultSummary, setResultSummary] = useState(null);
   const fileInputRef = useRef(null);
   const clientRequestIdsRef = useRef({});
+  const isSalesPaperImport = user?.role === "Sales";
+  const paper = isSalesPaperImport ? { reference: paperReference, signatory: paperSignatory } : null;
+  const missingPaperDetails = Boolean(paper && (!paper.reference.trim() || !paper.signatory.trim()));
 
   // Initialize once when the modal opens: load cached draft, fetch active technicians,
   // and auto-select default dispatch ONLY if exactly one dispatch exists.
@@ -32,6 +49,10 @@ export default function TimesheetBulkImportModal({ isOpen, onClose, user, dispat
     if (!isOpen) return;
     setError("");
     setResultSummary(null);
+    setPaperReference("");
+    setPaperSignatory("");
+    setPaperPhoto("");
+    setRefusals({});
 
     technicianProfiles.list()
       .then((data) => setTechnicians(Array.isArray(data) ? data : []))
@@ -52,8 +73,24 @@ export default function TimesheetBulkImportModal({ isOpen, onClose, user, dispat
     }
   }, [isOpen, user?.id]);
 
+  // National IDs and Staff IDs in the sheet are compared on the server, which answers only which worker each one is.
+  useEffect(() => {
+    if (!isOpen) return undefined;
+    const wanted = new Map(parsedRows.flatMap((row) => [row.nationalId, /\d/.test(row.workerName) ? row.workerName : ""])
+      .filter((id) => id && id.length <= 60).map((id) => [normalizeWorkerId(id), id]));
+    const ids = [...wanted].filter(([key]) => key && !idMatches[key]).map(([, id]) => id).slice(0, 500);
+    if (!ids.length) return undefined;
+    let open = true;
+    setIdError("");
+    technicianProfiles.match(ids).then((answers) => {
+      if (open) setIdMatches((now) => ({ ...now, ...Object.fromEntries(answers.map((answer) => [normalizeWorkerId(answer.id), answer])) }));
+    }).catch(() => { if (open) setIdError("The worker IDs could not be checked. Check the connection, then close and reopen this import."); });
+    return () => { open = false; };
+  }, [isOpen, parsedRows, idMatches]);
+
   function handleTextChange(val) {
     setRawText(val);
+    setRefusals({});
     if (!val || !val.trim()) {
       clientRequestIdsRef.current = {};
     }
@@ -69,6 +106,10 @@ export default function TimesheetBulkImportModal({ isOpen, onClose, user, dispat
     setRawText("");
     setParsedRows([]);
     setResultSummary(null);
+    setPaperReference("");
+    setPaperSignatory("");
+    setPaperPhoto("");
+    setRefusals({});
     clientRequestIdsRef.current = {};
     try { localStorage.removeItem(BULK_DRAFT_KEY(user?.id)); } catch { /* ignore */ }
   }
@@ -76,6 +117,12 @@ export default function TimesheetBulkImportModal({ isOpen, onClose, user, dispat
   function handleFileUpload(e) {
     const file = e.target.files?.[0];
     if (!file) return;
+    if (/\.xls[xmb]?$/i.test(file.name)) {
+      e.target.value = "";
+      setError("This is an Excel workbook. Open it in Excel, copy the rows with their headings and paste them below, or save it as CSV and upload that.");
+      return;
+    }
+    setError("");
     clientRequestIdsRef.current = {};
     const reader = new FileReader();
     reader.onload = (event) => {
@@ -108,26 +155,11 @@ export default function TimesheetBulkImportModal({ isOpen, onClose, user, dispat
     URL.revokeObjectURL(url);
   }
 
-  // Exact match on dispatch number or id
-  function matchDispatch(row) {
-    if (row.jobRef) {
-      const refClean = row.jobRef.trim().toLowerCase();
-      const found = (dispatches || []).find((d) => {
-        const dNum = (d.dispatch_number || "").trim().toLowerCase();
-        const dId = (d.id || "").trim().toLowerCase();
-        return dNum === refClean || dId === refClean;
-      });
-      if (found) return found.id;
-      return null; // Ref provided but not matched
-    }
-    return defaultDispatchId || "";
-  }
-
   const validatedRows = useMemo(() => {
     return validateImportBatch(parsedRows, technicians, dispatches, defaultDispatchId, {
-      allowExternalContractors
+      allowExternalContractors, idMatches, paper: isSalesPaperImport, today: formatBusinessDate(new Date())
     });
-  }, [parsedRows, technicians, dispatches, defaultDispatchId, allowExternalContractors]);
+  }, [parsedRows, technicians, dispatches, defaultDispatchId, allowExternalContractors, idMatches, isSalesPaperImport]);
 
   const summary = useMemo(() => {
     const total = validatedRows.length;
@@ -137,7 +169,34 @@ export default function TimesheetBulkImportModal({ isOpen, onClose, user, dispat
     return { total, valid, invalid, totalHours };
   }, [validatedRows]);
 
+  function removeRow(rowId) {
+    handleTextChange(reconstructFailedText(validatedRows, validatedRows.filter((row) => row.rowId !== rowId).map((row) => row.rowId)));
+  }
+
+  // Sales: all rows come from one signed paper, so they are saved together as drafts with that paper, or not at all.
+  async function importPaperSheet() {
+    setBusy(true);
+    setError("");
+    setRefusals({});
+    try {
+      const file = paperPhoto ? await paperFiles.upload(validatedRows[0].resolvedDispatchId, paperPhoto) : null;
+      const sheet = { ...buildPaperSheetFromRows(validatedRows, paper), ...(file ? { paper_file_id: file.id } : {}) };
+      sheetRequestRef.current = requestFor(sheet, sheetRequestRef.current, newRequestId);
+      const saved = await paperSheets.save({ ...sheet, client_request_id: sheetRequestRef.current.id });
+      sheetRequestRef.current = null;
+      handleClear();
+      setResultSummary({ created: saved.count, failed: 0, failures: [] });
+      onImportComplete?.(`${saved.count} Timesheets, ${saved.hours} hours, saved as drafts. Check them under Paper drafts to send.`);
+    } catch (err) {
+      setError(err.message || "The rows could not be saved.");
+      setRefusals(Object.fromEntries((err.issues || []).map((issue) => [validatedRows[issue.row - 1]?.rowId, issue.message])));
+    } finally {
+      setBusy(false);
+    }
+  }
+
   async function handleImport() {
+    if (busy || missingPaperDetails) return;
     if (validatedRows.length === 0) {
       setError("Please paste or upload timesheet data first.");
       return;
@@ -147,6 +206,11 @@ export default function TimesheetBulkImportModal({ isOpen, onClose, user, dispat
     if (invalidRows.length > 0) {
       setError(`Cannot import: ${invalidRows.length} row(s) contain validation errors. Please correct them in the table above.`);
       return;
+    }
+
+    if (paper) {
+      if (validatedRows.length > MAX_SHEET_ROWS) { setError(`This import has ${validatedRows.length} rows. Save at most ${MAX_SHEET_ROWS} at a time.`); return; }
+      return importPaperSheet();
     }
 
     setBusy(true);
@@ -162,41 +226,11 @@ export default function TimesheetBulkImportModal({ isOpen, onClose, user, dispat
       const item = toImport[i];
       setProgress({ current: i + 1, total: toImport.length });
 
-      const trade = item.matchedTech?.trade || item.trade || "Unclassified";
-      const displayName = item.matchedTech?.name || (item.matchedTech ? `${item.matchedTech.first_name || ""} ${item.matchedTech.last_name || ""}`.trim() : item.workerName);
-
-      // Stable client_request_id derived from content fingerprint across retries
-      const fingerprint = computeRowFingerprint(item);
+      const fingerprint = computeRowFingerprint(item, paper);
       const reqId = clientRequestIdsRef.current[fingerprint] || (clientRequestIdsRef.current[fingerprint] = newRequestId());
 
-      const payload = {
-        work_date: item.date,
-        activity: item.activity || "Field engineering operations",
-        hours_breakdown: {
-          normal: item.normal,
-          ot_15: item.ot15,
-          ot_20: item.ot20
-        },
-        client_request_id: reqId,
-        submit: false
-      };
-
-      if (item.matchedTech && !item.matchedTech.ambiguous) {
-        payload.technician_id = item.matchedTech.id;
-        payload.worker_name = displayName;
-        payload.technician_trade = trade;
-        payload.worker_category = trade;
-        if (item.matchedTech.national_id) payload.national_id = item.matchedTech.national_id;
-        payload.worker_type = item.matchedTech.worker_type || "permanent";
-      } else {
-        payload.worker_type = "contractor";
-        payload.worker_name = item.workerName;
-        payload.technician_trade = trade;
-        payload.worker_category = trade;
-      }
-
       try {
-        await dispatch.createWorksheet(item.resolvedDispatchId, payload);
+        await dispatch.createWorksheet(item.resolvedDispatchId, buildBulkTimesheetPayload(item, reqId, paper));
         created++;
       } catch (err) {
         failed++;
@@ -217,8 +251,10 @@ export default function TimesheetBulkImportModal({ isOpen, onClose, user, dispat
       try { localStorage.removeItem(BULK_DRAFT_KEY(user?.id)); } catch { /* ignore */ }
       setRawText("");
       setParsedRows([]);
+      setPaperReference("");
+      setPaperSignatory("");
       if (onImportComplete) {
-        onImportComplete(`Successfully imported ${created} timesheet draft(s).`);
+        onImportComplete(`${created} row(s) saved as Timesheet drafts.`);
       }
     } else if (created > 0 && failed > 0) {
       // Partial failure: Retain ONLY failed rows to prevent duplicate re-imports on retry
@@ -234,7 +270,7 @@ export default function TimesheetBulkImportModal({ isOpen, onClose, user, dispat
   }
 
   return (
-    <Modal title="Bulk Timesheet Import (Spreadsheet / CSV)" isOpen={isOpen} onClose={onClose} size="xl">
+    <Modal title="Bulk Timesheet Import (Spreadsheet / CSV)" isOpen={isOpen} onClose={() => { if (!busy) onClose(); }} size="xl">
       <div className="space-y-6">
         {/* Operational Notice Banner */}
         <div className="rounded-xl border border-sky-200 bg-sky-50 p-4 text-xs text-sky-950 dark:border-sky-900/50 dark:bg-sky-950/30 dark:text-sky-200">
@@ -244,7 +280,9 @@ export default function TimesheetBulkImportModal({ isOpen, onClose, user, dispat
                 Field Operations & Time Tracking
               </p>
               <p className="text-sky-800 dark:text-sky-300">
-                Bulk timesheets are imported as drafts, preserving maker-checker integrity. Each technician or field supervisor certifies their hours during regular on-device sign-off or paper submission. Commercial billing and payroll rates are managed centrally by Finance.
+                {isSalesPaperImport
+                  ? "Import the hours from one client-signed paper sheet at a time. All rows are saved as drafts, or none are. Then check them and send the whole sheet from the Timesheets page."
+                  : "Rows are saved as draft Timesheets for sign-off and review."}
               </p>
             </div>
             <button
@@ -260,6 +298,7 @@ export default function TimesheetBulkImportModal({ isOpen, onClose, user, dispat
           </div>
         </div>
 
+        {idError && <div role="alert" className="rounded-lg border border-orac-danger-border bg-orac-danger-bg p-3 text-ux-secondary text-orac-danger-text">{idError}</div>}
         {error && (
           <div role="alert" className="rounded-lg border border-red-200 bg-red-50 p-3 text-xs text-red-700">
             {error}
@@ -269,7 +308,7 @@ export default function TimesheetBulkImportModal({ isOpen, onClose, user, dispat
         {resultSummary && (
           <div className={`rounded-xl border p-4 text-xs ${resultSummary.failed > 0 ? "border-amber-200 bg-amber-50 text-amber-900" : "border-emerald-200 bg-emerald-50 text-emerald-900"}`}>
             <p className="font-semibold text-sm mb-1">
-              Import Completed: {resultSummary.created} created, {resultSummary.failed} failed.
+              Import completed. {resultSummary.created} saved, {resultSummary.failed} failed.
             </p>
             {resultSummary.failures.length > 0 && (
               <ul className="list-disc pl-5 mt-2 space-y-1">
@@ -279,6 +318,32 @@ export default function TimesheetBulkImportModal({ isOpen, onClose, user, dispat
               </ul>
             )}
           </div>
+        )}
+
+        {isSalesPaperImport && (
+          <fieldset disabled={busy} className="grid grid-cols-1 gap-3 rounded-lg border border-orac-border p-3 sm:grid-cols-2">
+            <legend className="px-1 text-ux-label font-semibold">Signed paper for these rows</legend>
+            <Field id="bulk-paper-reference" label="Paper booklet or sheet reference" required>
+              <Input
+                id="bulk-paper-reference"
+                value={paperReference}
+                maxLength={200}
+                onChange={(event) => setPaperReference(event.target.value)}
+              />
+            </Field>
+            <Field id="bulk-paper-signatory" label="Client representative who signed" required>
+              <Input
+                id="bulk-paper-signatory"
+                value={paperSignatory}
+                maxLength={120}
+                onChange={(event) => setPaperSignatory(event.target.value)}
+              />
+            </Field>
+            <div className="sm:col-span-2">
+              <p className="mb-1.5 text-ux-label">Photo or scan of the signed sheet (you can add it later)</p>
+              <PaperPhotoField value={paperPhoto} onChange={setPaperPhoto} onError={setError} mode="sheet" idPrefix="bulk-paper" disabled={busy} />
+            </div>
+          </fieldset>
         )}
 
         {/* Dispatch & Entry Controls */}
@@ -382,10 +447,10 @@ export default function TimesheetBulkImportModal({ isOpen, onClose, user, dispat
                 </thead>
                 <tbody className="divide-y divide-gray-100 dark:divide-gray-800">
                   {validatedRows.map((r) => (
-                    <tr key={r.rowId} className={r.isValid ? "bg-white dark:bg-gray-900" : "bg-red-50/50 dark:bg-red-950/20"}>
+                    <tr key={r.rowId} className={r.isValid && !refusals[r.rowId] ? "bg-white dark:bg-gray-900" : "bg-red-50/50 dark:bg-red-950/20"}>
                       <td className="p-2 font-mono">{r.rowId}</td>
                       <td className="p-2">
-                        {r.isValid ? (
+                        {r.isValid && !refusals[r.rowId] ? (
                           <span className="inline-flex items-center px-2 py-0.5 rounded text-xs font-semibold bg-emerald-100 text-emerald-800 dark:bg-emerald-900/50 dark:text-emerald-200">
                             Ready
                           </span>
@@ -401,19 +466,21 @@ export default function TimesheetBulkImportModal({ isOpen, onClose, user, dispat
                           {r.workerName}
                         </div>
                         <div className="text-xs text-gray-500">
-                          {r.trade || r.matchedTech?.trade || "Unclassified"} {r.matchedTech && "(Technician)"}
+                          {r.matchedTech?.id ? (r.matchedTech.trade || "Unclassified") : (r.trade || "Unclassified")}
                         </div>
                       </td>
                       <td className="p-2 font-mono">{r.normal}h</td>
                       <td className="p-2 font-mono">{r.ot15}h</td>
                       <td className="p-2 font-mono">{r.ot20}h</td>
-                      <td className="p-2 font-mono">{r.jobRef || defaultDispatchId}</td>
+                      <td className="p-2 font-mono">{(dispatches || []).find((job) => job.id === r.resolvedDispatchId)?.dispatch_number || r.jobRef || r.resolvedDispatchId}</td>
                       <td className="p-2">
                         {r.errors.length > 0 && (
                           <div className="text-red-600 dark:text-red-400 font-medium">
                             {r.errors.join(", ")}
                           </div>
                         )}
+                        {refusals[r.rowId] && <div className="font-medium text-orac-danger-text">{refusals[r.rowId]}</div>}
+                        {(!r.isValid || refusals[r.rowId]) && <Button variant="link" disabled={busy} onClick={() => removeRow(r.rowId)} aria-label={`Remove row ${r.rowId}, ${r.workerName}`}>Remove row</Button>}
                         {r.warnings.length > 0 && (
                           <div className="text-amber-600 dark:text-amber-400">
                             {r.warnings.join(", ")}
@@ -456,7 +523,7 @@ export default function TimesheetBulkImportModal({ isOpen, onClose, user, dispat
           </button>
           <button
             type="button"
-            disabled={busy || validatedRows.length === 0 || summary.invalid > 0}
+            disabled={busy || missingPaperDetails || validatedRows.length === 0 || summary.invalid > 0}
             onClick={handleImport}
             className="px-5 py-2 text-sm font-semibold text-white bg-orac-blue hover:bg-orac-blue/90 disabled:opacity-50 disabled:cursor-not-allowed rounded-lg shadow-sm transition"
           >

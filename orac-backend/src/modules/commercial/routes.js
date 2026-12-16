@@ -23,7 +23,12 @@ import {
   CreateDailyTimesheetSchema, UpdateDailyTimesheetSchema, ReviewDailyTimesheetSchema,
   CreateContractorLogSchema, UpdateContractorLogSchema, ReviewContractorLogSchema
 } from "../../schemas.js";
-import { CreateTimesheetSchemaV2, UpdateTimesheetSchemaV2 } from "../../timesheetSchemasV2.js";
+import { CreateTimesheetSchemaV2, UpdateTimesheetSchemaV2, PaperSheetSchema, SendPaperDraftsSchema, UploadPaperFileSchema, MatchTechnicianIdsSchema } from "../../timesheetSchemasV2.js";
+import { uploadPaperFile, openPaperFile, createPaperSheet, sendPaperDrafts, removePaperDraft } from "../../controllers/paperTimesheetController.js";
+import { SendInvoicePackSchema, RecordPackSentSchema, SendInvoicePackEmailSchema, RecoverInvoicePackEmailSchema, DecideInvoicePackSchema, RecordClientReplySchema, RecordPastelInvoiceSchema, ClientPoAmendmentSchema, DecidePoAmendmentSchema } from "../../invoicePackSchemas.js";
+import {
+  listInvoicePackWork, getInvoicePack, sendInvoicePack, listClientInvoicePacks, decideInvoicePack, recordInvoiceSent, recordClientEmailReply, downloadInvoiceEmailDraft, sendInvoicePackEmail, recoverInvoicePackEmail, recordPastelInvoice, recordClientPoAmendment, decideClientPoAmendment
+} from "../../controllers/invoicePackController.js";
 import {
   PreviewWorksheetRegisterSchema, CreateWorksheetRegisterSchema, UpdateWorksheetRegisterSchema,
   AcknowledgeRegisterExceptionsSchema, ReviewWorksheetRegisterSchema,
@@ -46,7 +51,7 @@ import { createV5InvoiceDraft, getV5InvoiceDraft, getV5InvoiceDraftWorkspace, is
 import { getKioskRoster, submitKioskTimesheets } from "../../controllers/kioskController.js";
 import { setDispatchScheduleWindow } from "../../controllers/dispatchScheduleController.js";
 import { listDailyTimesheetReviewQueue, reopenDailyTimesheet, createDailyTimesheet, updateDailyTimesheet, submitDailyTimesheet, reviewDailyTimesheet, getDailyTimesheetDocument } from "../../controllers/dailyTimesheetController.js";
-import { listTechnicianProfiles } from "../../controllers/technicianProfilesController.js";
+import { listTechnicianProfiles, matchTechnicianIds } from "../../controllers/technicianProfilesController.js";
 import { accessTechnicianSettlementDetails } from "../../controllers/technicianSettlementController.js";
 import { createContractorLog, updateContractorLog, submitContractorLog, reviewContractorLog, getContractorLogDocument } from "../../controllers/contractorLogController.js";
 import {
@@ -108,6 +113,21 @@ commercialRouter.post("/quotes/:id/po-scope-evidence", attachPoScopeEvidence);
 
 // ── Purchase Orders ─────────────────────────────────────────────────
 commercialRouter.post("/purchase_orders/:id/amendments", validate(ApproveAmendmentSchema), approveAmendment);
+commercialRouter.post("/purchase_orders/:id/client-amendments", validate(ClientPoAmendmentSchema), recordClientPoAmendment);
+commercialRouter.post("/po-amendment-requests/:id/decision", validate(DecidePoAmendmentSchema), decideClientPoAmendment);
+
+// ── Client invoice pack and Pastel invoice reference ────────────────
+commercialRouter.get("/invoice-packs", listInvoicePackWork);
+commercialRouter.get("/dispatch_cards/:id/invoice-pack", getInvoicePack);
+commercialRouter.post("/dispatch_cards/:id/invoice-pack", validate(SendInvoicePackSchema), sendInvoicePack);
+commercialRouter.get("/client/invoice-packs", listClientInvoicePacks);
+commercialRouter.post("/client/invoice-packs/:id/decision", validate(DecideInvoicePackSchema), decideInvoicePack);
+commercialRouter.post("/invoice-packs/:id/record-sent", validate(RecordPackSentSchema), recordInvoiceSent);
+commercialRouter.get("/invoice-packs/:id/email-draft", downloadInvoiceEmailDraft);
+commercialRouter.post("/invoice-packs/:id/send-email", validate(SendInvoicePackEmailSchema), sendInvoicePackEmail);
+commercialRouter.post("/invoice-packs/:id/email-recovery", validate(RecoverInvoicePackEmailSchema), recoverInvoicePackEmail);
+commercialRouter.post("/invoice-packs/:id/client-email-reply", validate(RecordClientReplySchema), recordClientEmailReply);
+commercialRouter.post("/invoice-packs/:id/issued-invoice", validate(RecordPastelInvoiceSchema), recordPastelInvoice);
 
 // ── Dispatches & Worksheets ─────────────────────────────────────────
 commercialRouter.get("/dispatch_cards/:id/job-card", clientViewerDispatchGate, grantedDispatchJobCard(getDispatchJobCard));
@@ -129,12 +149,19 @@ commercialRouter.post("/dispatch_cards/:id/roster", validate(AssignRosterSchema)
 commercialRouter.post("/dispatch_cards/:id/supervisor", validate(AssignDispatchSupervisorSchema), assignDispatchSupervisor);
 // RATE-1: Operations-only local shift time window. Dedicated endpoint and permission, not folded into dispatch edit.
 commercialRouter.patch("/dispatch_cards/:id/schedule-window", validate(SetDispatchScheduleWindowSchema), setDispatchScheduleWindow);
+// Signed crew sheets: one stored paper file shared by every Timesheet typed from it.
+commercialRouter.post("/paper-files", validate(UploadPaperFileSchema), uploadPaperFile);
+commercialRouter.get("/paper-files/:id", openPaperFile);
+commercialRouter.post("/field_worksheets/paper-sheet", validate(PaperSheetSchema), createPaperSheet);
+commercialRouter.post("/field_worksheets/paper-send", validate(SendPaperDraftsSchema), sendPaperDrafts);
+commercialRouter.post("/field_worksheets/:id/remove-paper-draft", removePaperDraft);
 commercialRouter.post("/field_worksheets/:id/submit", submitWorksheet);
 commercialRouter.patch("/field_worksheets/:id", validate(UpdateTimesheetSchemaV2), updateWorksheet);
 commercialRouter.post("/field_worksheets/:id/review", validate(ReviewWorksheetSchema), reviewWorksheet);
 
 // ── Technicians ─────────────────────────────────────────────────────
 commercialRouter.get("/technician-profiles", listTechnicianProfiles);
+commercialRouter.post("/technician-profiles/match", validate(MatchTechnicianIdsSchema), matchTechnicianIds);
 commercialRouter.post("/technicians/:id/settlement-details/access", accessTechnicianSettlementDetails);
 
 // ── Legacy Daily Timesheets ─────────────────────────────────────────

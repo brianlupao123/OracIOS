@@ -5,13 +5,16 @@
 //
 // Size budget, in characters of the final data URL (that is what is stored on the device and sent):
 //   TARGET  ~600 KB  what we aim for: a few seconds on a 3G connection
-//   HARD   ~1.2 MB   never exceeded. The offline outbox refuses any Timesheet over 1.5 MB in total
+//   HARD   ~950 KB   never exceeded. The server refuses a form over 1 MB, and the offline outbox one over 1.5 MB
 //                    (offlineTimesheetOutbox.js), so a photo under HARD always fits with its form data.
+//
+// SHEET limits are for a signed sheet sent on its own (paperFiles.upload, 5 MiB per file). A crew sheet has many small
+// handwritten rows, so it keeps more detail than a photo that travels inside a form.
 // Re-encoding through a canvas also drops EXIF metadata (GPS position, device model) from the photo.
 
 export const PAPER_PHOTO = Object.freeze({
   TARGET_CHARS: 600_000,
-  HARD_CHARS: 1_200_000,
+  HARD_CHARS: 950_000,
   MAX_SOURCE_BYTES: 30_000_000,
   // Tried in order until one is small enough. Paper text stays readable down to ~1000 px.
   PLAN: Object.freeze([
@@ -23,9 +26,21 @@ export const PAPER_PHOTO = Object.freeze({
   ])
 });
 
+export const SHEET_PHOTO = Object.freeze({
+  TARGET_CHARS: 1_500_000,
+  HARD_CHARS: 6_900_000,
+  PLAN: Object.freeze([
+    { maxEdge: 2600, quality: 0.8 },
+    { maxEdge: 2600, quality: 0.65 },
+    { maxEdge: 2200, quality: 0.65 },
+    { maxEdge: 1800, quality: 0.7 }
+  ])
+});
+
 // A PDF cannot be re-compressed in the browser, so it is held to the same hard ceiling as the photo
 // (base64 adds a third, hence the 3/4).
-export const MAX_PDF_BYTES = Math.floor(PAPER_PHOTO.HARD_CHARS * 3 / 4) - 1_000;
+const pdfLimit = (hardChars) => Math.floor(hardChars * 3 / 4) - 1_000;
+export const MAX_PDF_BYTES = pdfLimit(PAPER_PHOTO.HARD_CHARS);
 
 const IMAGE_EXT = /\.(jpe?g|png|webp|gif|bmp|heic|heif)$/i;
 const PDF_EXT = /\.pdf$/i;
@@ -68,13 +83,14 @@ export function classifyPaperFile(file) {
 }
 
 // Early, friendly refusal before any work is done. The server still validates the file it receives.
-export function validatePaperFile(file) {
+export function validatePaperFile(file, { sheet = false } = {}) {
+  const maxPdf = sheet ? pdfLimit(SHEET_PHOTO.HARD_CHARS) : MAX_PDF_BYTES;
   if (!file) return { ok: false, error: "No file was chosen." };
   const kind = classifyPaperFile(file);
   if (kind === "unsupported") return { ok: false, error: "That file type is not supported. Take a photo, or choose a picture or a PDF." };
   if (!(file.size > 0)) return { ok: false, error: "That file is empty. Try taking the photo again." };
-  if (kind === "pdf" && file.size > MAX_PDF_BYTES) {
-    return { ok: false, error: `This PDF is ${formatBytes(file.size)}. A PDF over ${formatBytes(MAX_PDF_BYTES)} is too heavy to send on a slow connection. Take a photo of the paper instead, or scan it at a lower quality.` };
+  if (kind === "pdf" && file.size > maxPdf) {
+    return { ok: false, error: `This PDF is ${formatBytes(file.size)}. A PDF over ${formatBytes(maxPdf)} is too heavy to send on a slow connection. Take a photo of the paper instead, or scan it at a lower quality.` };
   }
   if (kind === "image" && file.size > PAPER_PHOTO.MAX_SOURCE_BYTES) {
     return { ok: false, error: `This picture is ${formatBytes(file.size)}, which is too large to process on this device. Take a new photo with the camera.` };
@@ -99,6 +115,9 @@ function kindOf(src, hint = "") {
   return "image";
 }
 
+// A signed sheet kept in ORAC's own file store. The link needs the person's sign-in, so the viewer fetches it.
+export const storedPaperId = (src) => /^\/api\/paper-files\/([\w-]+)$/.exec(String(src || ""))?.[1] || "";
+
 // Every picture or PDF attached to a Timesheet as paper evidence, in one shape:
 //   { src, kind: "image" | "pdf", name }
 // `signed_copy_image` is what the Timesheet form sends today; `evidence_files` / `signed_copy_url` are
@@ -122,7 +141,7 @@ export function paperEvidenceOf(ws) {
 }
 
 export function paperReferenceOf(ws) {
-  return String(ws?.client_paper_reference || ws?.paper_reference || ws?.evidence_reference || "").trim();
+  return String(ws?.paper_entry?.client_paper_reference || ws?.client_paper_reference || ws?.paper_reference || ws?.evidence_reference || "").trim();
 }
 
 export const hasPaperEvidence = (ws) => paperEvidenceOf(ws).length > 0;
@@ -189,15 +208,15 @@ export function readFileAsDataUrl(file) {
 }
 
 // One call for the form: validate, shrink (images) or pass through (PDF), return what to store.
-export async function preparePaperFile(file) {
-  const check = validatePaperFile(file);
+export async function preparePaperFile(file, { sheet = false } = {}) {
+  const check = validatePaperFile(file, { sheet });
   if (!check.ok) throw new Error(check.error);
   if (check.kind === "pdf") {
     const dataUrl = await readFileAsDataUrl(file);
     const forced = dataUrl.startsWith("data:application/pdf") ? dataUrl : `data:application/pdf;base64,${dataUrl.split(",")[1] || ""}`;
     return { dataUrl: forced, kind: "pdf", name: file.name || "scan.pdf", bytes: file.size, originalBytes: file.size };
   }
-  const r = await compressImageFile(file);
+  const r = await compressImageFile(file, sheet ? { plan: SHEET_PHOTO.PLAN, target: SHEET_PHOTO.TARGET_CHARS, hard: SHEET_PHOTO.HARD_CHARS } : {});
   return { ...r, kind: "image", name: file.name || "photo.jpg" };
 }
 

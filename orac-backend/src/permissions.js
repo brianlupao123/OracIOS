@@ -89,6 +89,12 @@ export const permissions = {
   // separate V5 writer. Preparing a calculation never creates an invoice.
   manageLegacyInvoiceDraft: [roles.ADMIN, roles.FINANCE, roles.SALES],
   issueLegacyInvoiceDraft: [roles.ADMIN, roles.FINANCE],
+  // Client invoice pack (invoicePacks.js). Sales sends the evidence, the client answers, and Finance records the
+  // invoice it issued in Pastel. An amended PO needs the client's document and a second person (approveAmendment).
+  sendInvoicePack: [roles.ADMIN, roles.SALES],
+  decideInvoicePack: [roles.CLIENT_VIEWER],
+  recordPastelInvoice: [roles.ADMIN, roles.FINANCE],
+  recordClientPoAmendment: [roles.ADMIN, roles.SALES],
   // Read-only explanation of the same evidence and PO controls used by the
   // Invoice Ready report. This does not grant invoice creation.
   viewInvoiceReadiness: [roles.ADMIN, roles.MANAGEMENT, roles.FINANCE, roles.SALES],

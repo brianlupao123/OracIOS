@@ -1,9 +1,12 @@
 import React, { useEffect, useState } from "react";
-import { collections, reports } from "../api/client.js";
+import { collections, invoicePacks } from "../api/client.js";
 import DataTable from "../components/DataTable.jsx";
 import { ErrorBanner, PageEmptyState, PageLoadingSkeleton } from "../components/PageStates.jsx";
 import { ICONS } from "../components/icons.jsx";
 import RecordLink from "../components/RecordLink.jsx";
+import StatusBadge from "../components/StatusBadge.jsx";
+import Button from "../components/ui/Button.jsx";
+import { poName, sortWork } from "../lib/invoicePackLogic.js";
 
 const indexes = {
   "/job-cards": {
@@ -17,16 +20,25 @@ const indexes = {
   "/invoice-readiness": {
     title: "Invoice Readiness",
     record: "invoice readiness",
-    load: () => reports.get("invoice-ready"),
-    emptyText: "No dispatches are ready for invoice review.",
-    emptyTitle: "Nothing ready for invoicing yet",
-    emptySubtitle: "Dispatches appear here once their work is ready for invoice review."
+    intro: "Every open Job Card, and what must happen before it is invoiced.",
+    load: () => invoicePacks.list(),
+    emptyText: "No Job Cards here.",
+    emptyTitle: "Nothing to invoice yet",
+    emptySubtitle: "A Job Card appears here once the work is dispatched.",
+    columns: ["Job Card", "Client", "Status", "Next step"],
+    cells: (row) => [
+      <><span className="font-semibold">{row.dispatch_number}</span><span className="block text-ux-secondary text-orac-text-secondary">{poName(row.po_reference)}</span></>,
+      row.client || "Not recorded", <StatusBadge status={row.stage} />, row.next
+    ],
+    sort: sortWork,
+    finished: (row) => row.stage === "Invoiced"
   }
 };
 
 export default function DispatchIndexPage({ user, path }) {
-  const { title, record, load, emptyText, emptyTitle, emptySubtitle } = indexes[path];
+  const { title, record, load, emptyText, emptyTitle, emptySubtitle, intro, columns = ["Dispatch"], cells = (row) => [row.dispatch_number || row.id], sort = (rows) => rows, finished } = indexes[path];
   const [result, setResult] = useState(null);
+  const [showFinished, setShowFinished] = useState(false);
 
   useEffect(() => {
     let active = true;
@@ -40,9 +52,14 @@ export default function DispatchIndexPage({ user, path }) {
     return <PageLoadingSkeleton label={`Loading ${title}`} />;
   }
 
+  const finishedCount = finished ? (result.rows || []).filter(finished).length : 0;
+  const rows = sort((result.rows || []).filter((row) => showFinished || !finished?.(row)), user?.role);
+
   return (
     <div className="space-y-4">
       <h1 className="text-ux-section font-semibold text-orac-text-primary">{title}</h1>
+      {intro && <p className="text-ux-body text-orac-text-secondary">{intro}</p>}
+      {finishedCount > 0 && <Button size="sm" aria-pressed={showFinished} onClick={() => setShowFinished(!showFinished)}>{showFinished ? "Hide invoiced" : `Show invoiced (${finishedCount})`}</Button>}
       {result.error ? (
         <ErrorBanner message={result.error.message || "The list could not be loaded."} />
       ) : result.rows.length === 0 ? (
@@ -51,12 +68,12 @@ export default function DispatchIndexPage({ user, path }) {
         </div>
       ) : (
         <DataTable
-          columns={["Dispatch"]}
-          rows={result.rows}
+          columns={columns}
+          rows={rows}
           emptyText={emptyText}
           renderRow={(row) => (
             <tr key={row.id}>
-              <td className="px-5 py-3">{row.dispatch_number || row.id}</td>
+              {cells(row).map((cell, index) => <td key={index} className="px-5 py-3 align-top">{cell}</td>)}
             </tr>
           )}
           renderActions={(row) => (

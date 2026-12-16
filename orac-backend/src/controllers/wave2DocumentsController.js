@@ -150,6 +150,9 @@ export function getInvoicePreviewDocument(req, res) {
 export function getInvoicePreviewPdf(req, res) {
   const resolved = resolveAndAuthorizeInvoicePreview(req, res);
   if (!resolved) return;
+  if ((req.db.invoices || []).some((invoice) => invoice.id === req.params.id && invoice.source === "pastel")) {
+    return res.status(409).json({ success: false, code: "PASTEL_INVOICE", message: "This invoice was issued in Pastel. Open the Pastel copy. ORAC does not print its own version." });
+  }
   return sendPdf(req, res, buildInvoicePreviewPdfModel(resolved.preview));
 }
 

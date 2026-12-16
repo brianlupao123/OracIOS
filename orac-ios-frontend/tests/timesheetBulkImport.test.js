@@ -11,9 +11,10 @@ import {
   reconstructFailedText,
   validateImportBatch,
   computeRowFingerprint,
+  buildBulkTimesheetPayload,
   BULK_DRAFT_KEY
 } from "../src/lib/timesheetBulkImportLogic.js";
-import { technicianOptions } from "../src/lib/paperEntryLogic.js";
+import { canContinueOwnPaperEntry, technicianOptions } from "../src/lib/paperEntryLogic.js";
 
 const read = (p) => readFileSync(new URL(`../${p}`, import.meta.url), "utf8");
 
@@ -342,7 +343,49 @@ test("TimesheetBulkImportModal.jsx strictly creates drafts and never forges empl
   const source = read("src/components/TimesheetBulkImportModal.jsx");
   assert.doesNotMatch(source, /submitDirectly/, "Must not include submitDirectly state");
   assert.doesNotMatch(source, /payload\.signatures\s*=\s*\{/, "Must not forge employee signatures");
-  assert.match(source, /submit:\s*false/, "Must explicitly create worksheets with submit: false");
+  assert.match(source, /buildBulkTimesheetPayload\(item, reqId, paper\)/);
+});
+
+test("linked Sales rows send signed paper provenance, draft hours and the technician ID only", () => {
+  const row = {
+    date: "2026-11-05", activity: "Fit bearing", normal: 3, ot15: 1, ot20: 0,
+    resolvedDispatchId: "job-1", trade: "Wrong pasted trade",
+    matchedTech: { id: "tech-1", worker_type: "permanent", national_id: "ID-IN-FIXTURE" }
+  };
+  const paper = { reference: " Crew sheet 100 ", signatory: " Site supervisor " };
+  assert.deepEqual(buildBulkTimesheetPayload(row, "import-row-1", paper), {
+    work_date: "2026-11-05",
+    activity: "Fit bearing",
+    hours_breakdown: { normal: 3, ot_15: 1, ot_20: 0 },
+    client_request_id: "import-row-1",
+    submit: false,
+    technician_id: "tech-1",
+    source: "paper_entry",
+    client_paper_reference: "Crew sheet 100",
+    signatory_name_on_paper: "Site supervisor"
+  });
+  assert.notEqual(computeRowFingerprint(row, paper), computeRowFingerprint(row, { ...paper, reference: "Another sheet" }));
+  assert.notEqual(computeRowFingerprint(row, paper), computeRowFingerprint({ ...row, normal: 3.001 }, paper));
+  assert.equal(computeRowFingerprint(row, paper), computeRowFingerprint({ ...row, rowId: 2 }, paper));
+});
+
+test("ordinary contractor drafts retain the name and category without identity overrides or paper fields", () => {
+  const body = buildBulkTimesheetPayload({ workerName: "Fictional Contractor", trade: "Fitter", normal: 3, ot15: 0, ot20: 0 }, "import-row-2");
+  assert.equal(body.worker_type, "contractor");
+  assert.equal(body.worker_name, "Fictional Contractor");
+  assert.equal(body.worker_category, "Fitter");
+  assert.equal(body.submit, false);
+  for (const key of ["source", "technician_id", "technician_trade", "national_id", "signatures"]) assert.ok(!(key in body));
+});
+
+test("Sales can continue only its own current paper drafts or returned records", () => {
+  const actor = { id: "sales-1", role: "Sales" };
+  const draft = { created_by: actor.id, status: "Draft", source: "paper_entry", paper_entry: { client_paper_reference: "Sheet 1" } };
+  assert.equal(canContinueOwnPaperEntry(actor, draft), true);
+  assert.equal(canContinueOwnPaperEntry(actor, { ...draft, status: "Returned_For_Correction" }), true);
+  for (const change of [{ status: "Submitted" }, { superseded_by: "ws-next" }, { paper_entry: null }, { created_by: "sales-2" }]) {
+    assert.equal(canContinueOwnPaperEntry(actor, { ...draft, ...change }), false);
+  }
 });
 
 // ─── Bulk Draft Key Cleared on Logout ───────────────────────────────────────

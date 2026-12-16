@@ -6,6 +6,7 @@ import { getQuoteDocument, getDispatchDocument, getWorksheetDocument, getInvoice
 import { getDailyTaskReport, getInvoiceReadySummary, getClientCompletionRecord } from "../../controllers/operationalDocumentsController.js";
 import { getPipelineReport, getPoComplianceReport, getDispatchReport, getWorksheetReport, getInvoiceReadyReport, getVarianceReport, getTechnicianPayrollReport, exportTechnicianPayrollPastel } from "../../controllers/reportsController.js";
 import { getJobTracker } from "../../controllers/jobTrackerController.js";
+import { getInvoicePackPdf } from "../../controllers/invoicePackController.js";
 import { getDailyTimesheetDocument } from "../../controllers/dailyTimesheetController.js";
 import { getContractorLogDocument } from "../../controllers/contractorLogController.js";
 import { getWorksheetRegisterDocument } from "../../controllers/worksheetRegisterController.js";
@@ -119,6 +120,7 @@ documentsRouter.get("/documents/invoice-previews/:id.pdf", getInvoicePreviewPdf)
 documentsRouter.get("/documents/order-acknowledgments/:id.pdf", getOrderAcknowledgmentPdf);
 documentsRouter.get("/documents/delivery-notes/:id.pdf", getDeliveryNotePdf);
 documentsRouter.get("/documents/client-statements/:id.pdf", getClientStatementPdf);
+documentsRouter.get("/documents/invoice-packs/:id.pdf", getInvoicePackPdf);
 documentsRouter.get("/documents/payment-receipts/:id.pdf", getPaymentReceiptPdf);
 documentsRouter.get("/documents/credit-notes/:id.pdf", getCreditNotePdf);
 documentsRouter.get("/documents/finance-schedule.pdf", getFinanceSchedulePdf);

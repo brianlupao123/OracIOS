@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { createDailyTimesheet } from "../src/controllers/dailyTimesheetController.js";
-import { listTechnicianProfiles } from "../src/controllers/technicianProfilesController.js";
+import { listTechnicianProfiles, matchTechnicianIds } from "../src/controllers/technicianProfilesController.js";
 import { isArtisanProfile, isTechnicianRecord } from "../src/technicianProfiles.js";
 
 function makeRes() {
@@ -128,6 +128,22 @@ test("GET technician-profiles returns active technicians with trade only, withou
     assert.equal("phone_number" in p, false);
     assert.equal("bank_account" in p, false);
   }
+});
+
+test("an Excel sheet's National ID or Staff ID is matched on the server, which answers only which worker it is", () => {
+  const db = makeDb();
+  db.users.find((u) => u.id === "u_tech").worker_ref = "260001";
+  db.users.find((u) => u.id === "tech-01").employee_code = "SHARED-1";
+  db.users.find((u) => u.id === "tech-02").employee_code = "shared 1";
+  const match = (ids, user = "u_sales") => { const res = makeRes(); matchTechnicianIds({ ...req(db, user), body: { ids } }, res); return res.body.data; };
+  assert.deepEqual(match(["63 1234567x42", "260001", "SHARED-1", "00-0000000-A-00", "99-1"]), [
+    { id: "63 1234567x42", technician_id: "tech-01", matches: 1 },
+    { id: "260001", technician_id: "u_tech", matches: 1 },
+    { id: "SHARED-1", technician_id: null, matches: 2 },
+    { id: "00-0000000-A-00", technician_id: null, matches: 0 },
+    { id: "99-1", technician_id: null, matches: 0 }
+  ]);
+  for (const user of ["u_tech", "u_fin"]) assert.throws(() => match(["260001"], user), /cannot perform/);
 });
 
 test("GET technician-profiles is open to Admin/Management/Operations/Supervisor/Sales only", () => {

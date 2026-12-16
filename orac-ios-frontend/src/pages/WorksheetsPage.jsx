@@ -20,10 +20,14 @@ import TimesheetFormModal from "../components/TimesheetFormModal.jsx";
 import TimesheetBulkImportModal from "../components/TimesheetBulkImportModal.jsx";
 import { PaperEvidenceBadge, PaperEvidenceModal } from "../components/PaperEvidence.jsx";
 import PaperEntryModal from "../components/PaperEntryModal.jsx";
+import CrewSheetModal from "../components/CrewSheetModal.jsx";
+import PaperDraftsPanel from "../components/PaperDraftsPanel.jsx";
+import { paperDraftGroups } from "../lib/crewSheetLogic.js";
 import EntrySourceBadge from "../components/EntrySourceBadge.jsx";
 import TimesheetOutboxPanel from "../components/TimesheetOutboxPanel.jsx";
 import { cacheDispatchOptions } from "../offlineTimesheetOutbox.js";
 import { hoursSummary, signoffProgress, isTimesheetV2 } from "../lib/timesheetFormLogic.js";
+import { canContinueOwnPaperEntry } from "../lib/paperEntryLogic.js";
 import V5SignaturePanel from "../components/V5SignaturePanel.jsx";
 import V5BillingReadinessPanel from "../components/V5BillingReadinessPanel.jsx";
 import { ErrorBanner, PageLoadingSkeleton } from "../components/PageStates.jsx";
@@ -67,6 +71,7 @@ export default function WorksheetsPage({ user }) {
   const [editingWs, setEditingWs] = useState(null);
   const [outboxKey, setOutboxKey] = useState(0);
   const [paperOpen, setPaperOpen] = useState(false);
+  const [crewSheet, setCrewSheet] = useState(null); // { job } while the crew sheet is open
   const [bulkImportOpen, setBulkImportOpen] = useState(false);
   const [paperView, setPaperView] = useState(null); // the Timesheet whose signed paper copy is open
   const [searchParams, setSearchParams] = useSearchParams();
@@ -131,6 +136,15 @@ export default function WorksheetsPage({ user }) {
     setSearchParams(next, { replace: true });
   }, [searchParams, canPaperEntry]);
 
+  // A link or a QR code on a Job Card: /worksheets?crewSheet=1&job=<Job Card number>. The sheet opens on that Job Card
+  // only if this person's own list includes it, exactly as if they had typed the number.
+  useEffect(() => {
+    if (searchParams.get("crewSheet") !== "1" || loading) return;
+    if (canPaperEntry) setCrewSheet({ job: searchParams.get("job") || "" });
+    const next = new URLSearchParams(searchParams); next.delete("crewSheet"); next.delete("job");
+    setSearchParams(next, { replace: true });
+  }, [searchParams, canPaperEntry, loading]);
+
   function openCreate() { setEditingWs(null); setFormOpen(true); }
   function openEdit(ws) { setEditingWs(ws); setFormOpen(true); }
   function handleSaved(message, extra = {}) {
@@ -165,6 +179,17 @@ export default function WorksheetsPage({ user }) {
   async function handleSubmitTrigger(id) {
     setSignatureTarget(id);
     setShowSignatureModal(true);
+  }
+
+  async function submitOwnPaperDraft(id) {
+    setError("");
+    try {
+      await worksheets.submit(id, {});
+      setNotice("Paper Timesheet submitted for client acknowledgement.");
+      await load();
+    } catch (err) {
+      setError(err.message);
+    }
   }
 
   async function confirmSubmit(signatureDataUrl) {
@@ -265,6 +290,7 @@ export default function WorksheetsPage({ user }) {
               Bulk Import (CSV / Excel)
             </button>
           )}
+          {canPaperEntry && <Button className="!px-4" onClick={() => setCrewSheet({ job: "" })}>Signed crew sheet</Button>}
           {canPaperEntry && (
             <button
               type="button"
@@ -286,6 +312,10 @@ export default function WorksheetsPage({ user }) {
       </div>
 
       <TimesheetOutboxPanel user={user} refreshKey={outboxKey} onSynced={load} />
+      {canPaperEntry && (
+        <PaperDraftsPanel jobLabel={dispatchLabel} onSent={handleSaved}
+          groups={paperDraftGroups(items, (ws) => ws.status === "Draft" && ws.source === "paper_entry" && ws.created_by === user.id && ws.paper_entry && !ws.superseded_by)} />
+      )}
 
       <div className="space-y-3 rounded-xl border border-orac-border-default bg-orac-surface p-3">
         {workShortcut && (
@@ -459,7 +489,10 @@ export default function WorksheetsPage({ user }) {
                       Submit for Client Acknowledgement
                     </button>
                   )}
-                  {canEditWorksheet(user.role, ws) && (
+                  {canContinueOwnPaperEntry(user, ws) && (
+                    <Button variant="primary" onClick={() => submitOwnPaperDraft(ws.id)}>Submit paper for client acknowledgement</Button>
+                  )}
+                  {(canEditWorksheet(user.role, ws) || canContinueOwnPaperEntry(user, ws)) && (
                     <button type="button" onClick={() => openEdit(ws)} className="min-h-[44px] rounded-lg border border-gray-300 bg-white px-5 py-2 text-sm font-semibold text-gray-700 dark:bg-transparent dark:text-slate-200">Edit</button>
                   )}
                   {canReviseWorksheet(user.role, ws) && (
@@ -536,6 +569,9 @@ export default function WorksheetsPage({ user }) {
       <TimesheetFormModal isOpen={formOpen} onClose={() => { setFormOpen(false); setEditingWs(null); }} user={user} dispatches={dispatches} editing={editingWs} onSaved={handleSaved} />
       {canPaperEntry && (
         <PaperEntryModal isOpen={paperOpen} onClose={() => setPaperOpen(false)} user={user} dispatches={dispatches} worksheets={items} onSaved={handleSaved} />
+      )}
+      {canPaperEntry && (
+        <CrewSheetModal isOpen={Boolean(crewSheet)} startJob={crewSheet?.job} onClose={() => setCrewSheet(null)} user={user} dispatches={dispatches} onSaved={load} />
       )}
       {BULK_IMPORT_ROLES.includes(user.role) && (
         <TimesheetBulkImportModal

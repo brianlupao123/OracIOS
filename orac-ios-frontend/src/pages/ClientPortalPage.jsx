@@ -7,6 +7,7 @@ import PageHeaderBanner from "../components/PageHeaderBanner.jsx";
 import { ErrorBanner, PageLoadingSkeleton } from "../components/PageStates.jsx";
 import ServiceRequestPanel from "../components/ServiceRequestPanel.jsx";
 import ClientAcknowledgementPanel from "../components/ClientAcknowledgementPanel.jsx";
+import ClientInvoicePacks from "../components/ClientInvoicePacks.jsx";
 import { ICONS } from "../components/icons.jsx";
 import { formatMoney, formatDate } from "../lib/format.js";
 
@@ -118,6 +119,8 @@ export default function ClientPortalPage() {
       </div>
 
       {error && <ErrorBanner message={error} />}
+
+      <ClientInvoicePacks />
 
       <ClientAcknowledgementPanel />
 

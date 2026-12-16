@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import {
-  PAPER_PHOTO, MAX_PDF_BYTES, fitWithin, dataUrlBytes, formatBytes, classifyPaperFile, validatePaperFile,
+  PAPER_PHOTO, SHEET_PHOTO, MAX_PDF_BYTES, fitWithin, dataUrlBytes, formatBytes, classifyPaperFile, validatePaperFile,
   safePaperSrc, paperEvidenceOf, paperReferenceOf, hasPaperEvidence, dataUrlToBlob, isPdfDataUrl
 } from "../src/lib/paperPhoto.js";
 import { enqueueTimesheet } from "../src/offlineTimesheetOutbox.js";
@@ -12,6 +12,24 @@ const read = (p) => readFileSync(new URL(`../${p}`, import.meta.url), "utf8");
 const memoryStorage = () => { const m = new Map(); return { getItem: (k) => (m.has(k) ? m.get(k) : null), setItem: (k, v) => m.set(k, String(v)), removeItem: (k) => m.delete(k) }; };
 const JPEG = "data:image/jpeg;base64,/9j/4AAQSkZJRg==";
 const PDF = "data:application/pdf;base64,JVBERi0xLjQ=";
+
+// The server refuses a form over 1 MiB, an upload over 8 MiB and a file over 5 MiB (orac-backend: jsonBodyLimit.js and
+// paperFiles.js). What this app lets through must always fit, or a long form would be lost at the last step.
+test("the largest photo or PDF the app accepts fits inside the server's limits, even with every text field full", () => {
+  const MIB = 1024 * 1024;
+  const size = (body) => Buffer.byteLength(JSON.stringify(body));
+  const full = (length) => "\u00e9".repeat(length); // two bytes a letter
+  const form = {
+    dispatch_card_id: "dc_1", activity: full(2000), outcomes: full(2000), challenges: full(2000), tools_used: full(1000),
+    materials_used: Array.from({ length: 40 }, () => ({ description: full(200), quantity: 1, unit: full(30) })),
+    signed_copy_image: "A".repeat(PAPER_PHOTO.HARD_CHARS)
+  };
+  assert.ok(size(form) < MIB, `${size(form)} bytes`);
+  assert.ok(size({ dispatch_card_id: "dc_1", filename: full(200), content: "A".repeat(SHEET_PHOTO.HARD_CHARS) }) < 8 * MIB);
+  assert.ok(dataUrlBytes("data:image/jpeg;base64," + "A".repeat(SHEET_PHOTO.HARD_CHARS)) <= 5 * MIB);
+  const pdf = (bytes) => validatePaperFile({ type: "application/pdf", name: "a.pdf", size: bytes }, { sheet: true }).ok;
+  assert.deepEqual([pdf(5_100_000), pdf(5 * MIB + 1)], [true, false]);
+});
 
 test("the size budget keeps a photo comfortably inside the 1.5 MB mark and the offline outbox limit", () => {
   assert.ok(PAPER_PHOTO.TARGET_CHARS < PAPER_PHOTO.HARD_CHARS);

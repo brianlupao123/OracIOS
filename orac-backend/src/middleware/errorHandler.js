@@ -27,7 +27,7 @@ export function errorHandler(err, req, res, _next) {
     return res.status(413).json({
       success: false,
       code: "PAYLOAD_TOO_LARGE",
-      message: "Request payload exceeds the maximum allowed size."
+      message: "This is too large to send. Use a smaller photo or file, then try again."
     });
   }
 

@@ -1,12 +1,15 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import Modal from "./Modal.jsx";
 import SearchableSelect from "./SearchableSelect.jsx";
-import { collections, dispatch, technicianProfiles } from "../api/client.js";
+import Field from "./ui/Field.jsx";
+import Input from "./ui/Input.jsx";
+import PaperPhotoField from "./PaperPhotoField.jsx";
+import { collections, dispatch, paperFiles, technicianProfiles } from "../api/client.js";
 import { displayTrade } from "../constants/trades.js";
 import { totalHours, reviewHints, newRequestId } from "../lib/timesheetFormLogic.js";
 import { saveDraft, loadDraft, clearDraft } from "../offlineDraftModel.js";
 import {
-  EMPTY_PAPER_FORM, MAX_SCAN_DATA_URL_CHARS, technicianOptions, validatePaperEntry, buildPaperPayload
+  EMPTY_PAPER_FORM, technicianOptions, validatePaperEntry, buildPaperPayload
 } from "../lib/paperEntryLogic.js";
 
 // Sales Desk "Add Timesheet (Paper Entry)": records a signed paper timesheet received from a
@@ -14,41 +17,11 @@ import {
 // It creates the SAME Timesheet record as the on-site form, through the same endpoint; the
 // server decides what is accepted. There is no rate, amount or cost field here.
 
-const inputCls = "w-full rounded-lg border border-gray-300 bg-white px-3 py-2 text-sm focus:border-orac-blue focus:outline-none focus:ring-2 focus:ring-orac-blue/20 dark:bg-transparent";
+const inputCls = "min-h-11 min-w-0 w-full rounded-lg border border-gray-300 bg-white px-3 py-2 text-sm focus:border-orac-blue focus:outline-none focus:ring-2 focus:ring-orac-blue/20 dark:bg-transparent";
 const labelCls = "mb-1 block text-sm font-semibold text-gray-600";
 const readOnlyCls = "w-full rounded-lg border border-gray-200 bg-gray-50 px-3 py-2 text-sm text-gray-700 cursor-default focus:outline-none";
 
 function storage() { try { return window.localStorage; } catch { return null; } }
-
-// Phone photos are often several MB. Shrink to fit the upload limit, entirely on this device.
-async function shrinkToDataUrl(file) {
-  const readAsDataUrl = (blob) => new Promise((resolve, reject) => {
-    const r = new FileReader();
-    r.onload = () => resolve(String(r.result || ""));
-    r.onerror = () => reject(new Error("Could not read the image."));
-    r.readAsDataURL(blob);
-  });
-  const original = await readAsDataUrl(file);
-  if (original.length <= MAX_SCAN_DATA_URL_CHARS) return original;
-  const img = await new Promise((resolve, reject) => {
-    const el = new Image();
-    el.onload = () => resolve(el);
-    el.onerror = () => reject(new Error("This image could not be opened. Try a JPG or PNG photo."));
-    el.src = original;
-  });
-  for (const maxSide of [1800, 1400, 1100, 900]) {
-    const scale = Math.min(1, maxSide / Math.max(img.width, img.height));
-    const canvas = document.createElement("canvas");
-    canvas.width = Math.round(img.width * scale);
-    canvas.height = Math.round(img.height * scale);
-    canvas.getContext("2d").drawImage(img, 0, 0, canvas.width, canvas.height);
-    for (const q of [0.8, 0.65, 0.5]) {
-      const out = canvas.toDataURL("image/jpeg", q);
-      if (out.length <= MAX_SCAN_DATA_URL_CHARS) return out;
-    }
-  }
-  throw new Error("The image is still too large after shrinking. Take a closer, smaller photo.");
-}
 
 export default function PaperEntryModal({ isOpen, onClose, user, dispatches, worksheets, onSaved }) {
   const [form, setForm] = useState(EMPTY_PAPER_FORM());
@@ -58,20 +31,17 @@ export default function PaperEntryModal({ isOpen, onClose, user, dispatches, wor
   const [note, setNote] = useState("");
   const [busy, setBusy] = useState(false);
   const [scanBusy, setScanBusy] = useState(false);
-  const [scanName, setScanName] = useState("");
   const isSubmittedRef = useRef(false);
-  const fileRef = useRef(null);
-  const cameraRef = useRef(null);
 
   // Fresh form each time it opens; load draft memory if available
   useEffect(() => {
     if (!isOpen) return;
     isSubmittedRef.current = false;
-    setError(""); setNote(""); setScanName("");
+    setError(""); setNote("");
     const saved = loadDraft(storage(), user.id, "paper_timesheet", "new");
     if (saved?.data?.form) {
       setForm({ ...EMPTY_PAPER_FORM(), ...saved.data.form, client_request_id: saved.data.form.client_request_id || newRequestId(), signed_copy_image: "" });
-      setNote("Restored an unsent paper entry draft saved on this device.");
+      setNote("Restored your draft on this device. Attach the photo again before submitting.");
     } else {
       setForm({ ...EMPTY_PAPER_FORM(), client_request_id: newRequestId() });
     }
@@ -101,7 +71,7 @@ export default function PaperEntryModal({ isOpen, onClose, user, dispatches, wor
 
   const techOptions = useMemo(() => technicians.map((t) => ({
     value: t.id,
-    label: `[${t.trade || "Unclassified"}] ${t.name}${t.national_id ? ` (ID: ${t.national_id})` : ""}${t.worker_type === "contractor" ? " [Contractor]" : ""}`
+    label: `[${t.trade || "Unclassified"}] ${t.name}${t.staff_id ? ` (Staff ID ${t.staff_id})` : ""}${t.worker_type === "contractor" ? " [Contractor]" : ""}`
   })), [technicians]);
 
   const dispatchOptions = useMemo(() => (dispatches || []).map((d) => ({
@@ -112,18 +82,6 @@ export default function PaperEntryModal({ isOpen, onClose, user, dispatches, wor
   const set = (patch) => setForm((p) => ({ ...p, ...patch }));
   const total = totalHours(form);
   const hints = reviewHints(form);
-
-  async function onScan(e) {
-    const file = e.target.files?.[0];
-    e.target.value = "";
-    if (!file) return;
-    setError(""); setScanBusy(true);
-    try {
-      set({ signed_copy_image: await shrinkToDataUrl(file) });
-      setScanName(file.name || "Camera photo");
-    } catch (err) { setError(err.message); }
-    finally { setScanBusy(false); }
-  }
 
   function handleClearDraft() {
     clearDraft(storage(), user.id, "paper_timesheet", "new");
@@ -136,7 +94,9 @@ export default function PaperEntryModal({ isOpen, onClose, user, dispatches, wor
     if (errors.length) { setError(errors[0]); return; }
     setBusy(true); setError("");
     try {
-      await dispatch.createWorksheet(form.dispatch_card_id, buildPaperPayload(form, tech, { submit, role: user.role }));
+      // The signed copy is stored once on its own, then linked, so a large photo never travels inside the form.
+      const file = form.signed_copy_image ? await paperFiles.upload(form.dispatch_card_id, form.signed_copy_image) : null;
+      await dispatch.createWorksheet(form.dispatch_card_id, buildPaperPayload(form, tech, { submit, role: user.role, paperFileId: file?.id }));
       isSubmittedRef.current = true;
       clearDraft(storage(), user.id, "paper_timesheet", "new");
       setForm({ ...EMPTY_PAPER_FORM(), client_request_id: newRequestId() });
@@ -153,8 +113,8 @@ export default function PaperEntryModal({ isOpen, onClose, user, dispatches, wor
   return (
     <Modal title="Add Timesheet (Paper Entry)" isOpen={isOpen} onClose={onClose} size="xl">
       <form onSubmit={(e) => { e.preventDefault(); save(false); }} className="space-y-5">
-        <p className="rounded-lg bg-sky-50 p-3 text-xs text-sky-900 dark:bg-sky-950/30 dark:text-sky-200">
-          Use this for a signed paper timesheet received from a field supervisor. Type exactly what the paper shows, and keep the original booklet safe.
+        <p className="text-ux-secondary text-gray-600 dark:text-slate-300">
+          Choose the Job Card and technician, then enter the hours from the signed paper.
         </p>
         {note && (
           <div className="flex items-center justify-between rounded-lg bg-sky-50 p-3 text-xs text-sky-900 border border-sky-200 dark:bg-sky-950/40 dark:text-sky-200">
@@ -171,35 +131,24 @@ export default function PaperEntryModal({ isOpen, onClose, user, dispatches, wor
         {error && <div role="alert" className="rounded-lg border border-red-200 bg-red-50 p-3 text-xs text-red-700">{error}</div>}
 
         <fieldset className="space-y-4">
-          <legend className="text-sm font-semibold text-gray-500">Paper evidence</legend>
+          <legend className="text-sm font-semibold text-gray-500">Job Card and date</legend>
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
             <div>
-              <label htmlFor="pe-ref" className={labelCls}>Physical Booklet / Sheet Ref # <span className="text-red-600">*</span></label>
-              <input id="pe-ref" required value={form.paper_reference} onChange={(e) => set({ paper_reference: e.target.value })} placeholder="Booklet #42 - Sheet 15" className={inputCls} />
+              <label htmlFor="pe-dispatch" className={labelCls}>Job Card <span className="text-red-600">*</span></label>
+              <SearchableSelect
+                id="pe-dispatch"
+                ariaLabel="Job Card"
+                placeholder="Search Job Card number..."
+                emptyLabel="No matching dispatch"
+                options={dispatchOptions}
+                value={form.dispatch_card_id}
+                onChange={(val) => set({ dispatch_card_id: val })}
+              />
             </div>
             <div>
-              <label htmlFor="pe-signer" className={labelCls}>Client Representative Who Signed</label>
-              <input id="pe-signer" value={form.client_signatory} onChange={(e) => set({ client_signatory: e.target.value })} placeholder="Eng. T. Moyo - Plant Manager" className={inputCls} />
-              <p className="mt-1 text-xs text-gray-500">Needed to submit.</p>
+              <label htmlFor="pe-date" className={labelCls}>Work date <span className="text-red-600">*</span></label>
+              <input id="pe-date" type="date" required value={form.work_date} onChange={(e) => set({ work_date: e.target.value })} className={inputCls} />
             </div>
-          </div>
-          <div>
-            <span className={labelCls}>Attach Scanned Copy / Photo</span>
-            <div className="flex flex-wrap items-center gap-3">
-              <input ref={fileRef} id="pe-scan" type="file" accept="image/*" onChange={onScan} className="sr-only" tabIndex={-1} aria-label="Scanned copy or photo file" />
-              <input ref={cameraRef} id="pe-camera" type="file" accept="image/*" capture="environment" onChange={onScan} className="sr-only" tabIndex={-1} aria-label="Photo of the paper copy" />
-              <button type="button" onClick={() => fileRef.current?.click()} className="min-h-[44px] rounded-lg border border-gray-300 bg-white px-4 text-sm font-semibold text-gray-700 dark:bg-transparent dark:text-slate-200">Choose file</button>
-              <button type="button" onClick={() => cameraRef.current?.click()} className="min-h-[44px] rounded-lg border border-gray-300 bg-white px-4 text-sm font-semibold text-gray-700 dark:bg-transparent dark:text-slate-200">Take photo</button>
-              {scanBusy && <span role="status" className="text-xs text-gray-500">Preparing image...</span>}
-              {form.signed_copy_image && !scanBusy && (
-                <span className="flex items-center gap-2 text-xs text-emerald-700">
-                  Attached{scanName ? `: ${scanName}` : ""}
-                  <button type="button" onClick={() => { set({ signed_copy_image: "" }); setScanName(""); }} className="font-semibold text-red-700 underline">Remove</button>
-                </span>
-              )}
-            </div>
-            {form.signed_copy_image && <img src={form.signed_copy_image} alt="Scanned paper timesheet preview" className="mt-3 max-h-48 rounded-lg border border-gray-200" />}
-            <p className="mt-1 text-xs text-gray-500">Photos are shrunk on this device if they are large. Needed to submit.</p>
           </div>
         </fieldset>
 
@@ -237,35 +186,28 @@ export default function PaperEntryModal({ isOpen, onClose, user, dispatches, wor
               <input id="pe-trade" readOnly aria-readonly="true" value={tech ? displayTrade(tech.trade) : ""} placeholder="Fills in from technician" className={readOnlyCls} />
             </div>
             <div>
-              <label htmlFor="pe-nid" className={labelCls}>National ID</label>
-              <input id="pe-nid" readOnly aria-readonly="true" value={tech ? (tech.national_id || "Not on file") : ""} placeholder="Fills in from technician" className={readOnlyCls} />
+              <label htmlFor="pe-staff-id" className={labelCls}>Staff ID</label>
+              <input id="pe-staff-id" readOnly aria-readonly="true" value={tech ? (tech.staff_id || "Not issued") : ""} placeholder="Fills in from technician" className={readOnlyCls} />
             </div>
           </div>
         </fieldset>
 
         <fieldset className="space-y-4">
-          <legend className="text-sm font-semibold text-gray-500">Job &amp; hours (as written on the paper)</legend>
-          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-            <div>
-              <label htmlFor="pe-dispatch" className={labelCls}>Job (dispatch card) <span className="text-red-600">*</span></label>
-              <SearchableSelect
-                id="pe-dispatch"
-                ariaLabel="Job (dispatch card)"
-                placeholder="Search job or dispatch card..."
-                emptyLabel="No matching dispatch"
-                options={dispatchOptions}
-                value={form.dispatch_card_id}
-                onChange={(val) => set({ dispatch_card_id: val })}
-              />
-            </div>
-            <div>
-              <label htmlFor="pe-date" className={labelCls}>Work date <span className="text-red-600">*</span></label>
-              <input id="pe-date" type="date" required value={form.work_date} onChange={(e) => set({ work_date: e.target.value })} className={inputCls} />
-            </div>
-          </div>
+          <legend className="text-sm font-semibold text-gray-500">Hours worked</legend>
           <div>
             <label htmlFor="pe-activity" className={labelCls}>Work description</label>
             <textarea id="pe-activity" rows={3} required value={form.activity} onChange={(e) => set({ activity: e.target.value })} className={inputCls} />
+          </div>
+          <div>
+            <p id="pe-time-help" className="mb-2 text-ux-caption text-gray-500">Enter start and end times if they are written on the signed sheet.</p>
+            <div className="grid grid-cols-2 gap-3">
+              <Field id="pe-start-time" label="Start time">
+                <Input id="pe-start-time" type="time" aria-describedby="pe-time-help" value={form.start_time} onChange={(e) => set({ start_time: e.target.value })} className="min-w-0" />
+              </Field>
+              <Field id="pe-end-time" label="End time">
+                <Input id="pe-end-time" type="time" aria-describedby="pe-time-help" value={form.end_time} onChange={(e) => set({ end_time: e.target.value })} className="min-w-0" />
+              </Field>
+            </div>
           </div>
           <div className="grid grid-cols-3 gap-3">
             {[["normal", "Normal"], ["ot_15", "1.5"], ["ot_20", "2.0"]].map(([k, label]) => (
@@ -279,7 +221,26 @@ export default function PaperEntryModal({ isOpen, onClose, user, dispatches, wor
           {hints.map((h) => <p key={h} className="rounded-lg bg-amber-50 p-2 text-xs text-amber-900">{h}</p>)}
         </fieldset>
 
-        <div className="flex flex-wrap items-center justify-between border-t border-gray-100 pt-4">
+        <fieldset className="space-y-4">
+          <legend className="text-sm font-semibold text-gray-500">Paper evidence</legend>
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+            <div>
+              <label htmlFor="pe-ref" className={labelCls}>Physical Booklet / Sheet Ref # <span className="text-red-600">*</span></label>
+              <input id="pe-ref" required maxLength={200} value={form.paper_reference} onChange={(e) => set({ paper_reference: e.target.value })} placeholder="Booklet #42 - Sheet 15" className={inputCls} />
+            </div>
+            <div>
+              <label htmlFor="pe-signer" className={labelCls}>Client representative who signed <span className="text-red-600">*</span></label>
+              <input id="pe-signer" required maxLength={120} value={form.client_signatory} onChange={(e) => set({ client_signatory: e.target.value })} placeholder="Eng. T. Moyo - Plant Manager" className={inputCls} />
+            </div>
+          </div>
+          <div>
+            <span className={labelCls}>Attach Scanned Copy / Photo</span>
+            <PaperPhotoField value={form.signed_copy_image} onChange={(value) => set({ signed_copy_image: value })} onError={setError} onBusyChange={setScanBusy} mode="sheet" idPrefix="pe-scan" />
+            <p className="mt-1 text-xs text-gray-500">Needed before you submit. You can save a draft and add it later.</p>
+          </div>
+        </fieldset>
+
+        <div className="flex flex-col gap-3 border-t border-gray-100 pt-4 sm:flex-row sm:items-center sm:justify-between">
           <div>
             {(form.paper_reference || form.technician_id || form.dispatch_card_id || form.activity || form.normal || form.ot_15 || form.ot_20) && (
               <button
@@ -291,10 +252,10 @@ export default function PaperEntryModal({ isOpen, onClose, user, dispatches, wor
               </button>
             )}
           </div>
-          <div className="flex flex-wrap items-center gap-3">
+          <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:gap-3">
             <button type="button" onClick={onClose} className="min-h-[44px] px-4 text-sm font-medium text-gray-600">Cancel</button>
-            <button type="submit" disabled={busy || scanBusy} className="min-h-[44px] rounded-lg border border-gray-300 bg-white px-5 text-sm font-semibold text-gray-700 disabled:opacity-50 dark:bg-transparent dark:text-slate-200">{busy ? "Saving..." : "Save as draft"}</button>
-            <button type="button" disabled={busy || scanBusy} onClick={() => save(true)} className="min-h-[44px] rounded-lg bg-orac-blue px-5 text-sm font-semibold text-white disabled:opacity-50">Submit paper entry</button>
+            <button type="submit" disabled={busy || scanBusy} className="min-h-[44px] rounded-lg border border-gray-300 bg-white px-5 text-ux-secondary font-semibold text-gray-700 disabled:opacity-50 dark:bg-transparent dark:text-slate-200">{busy ? "Saving..." : "Save as draft"}</button>
+            <button type="button" disabled={busy || scanBusy} onClick={() => save(true)} className="min-h-[44px] rounded-lg bg-orac-blue px-5 text-ux-secondary font-semibold text-white disabled:opacity-50">Submit paper entry</button>
           </div>
         </div>
       </form>

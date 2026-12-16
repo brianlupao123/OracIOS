@@ -4,6 +4,7 @@ import { Link } from "react-router-dom";
 import { assistant, collections, purchaseOrders as poApi, quotes as quotesApi, reports } from "../api/client.js";
 import { ROLES } from "../accessPolicy.js";
 import PageHeaderBanner from "../components/PageHeaderBanner.jsx";
+import RecordLink from "../components/RecordLink.jsx";
 import StatusBadge from "../components/StatusBadge.jsx";
 import { ICONS } from "../components/icons.jsx";
 import { ErrorBanner, PageEmptyState, PageLoadingSkeleton } from "../components/PageStates.jsx";
@@ -345,6 +346,7 @@ export default function FinanceCommercialPage({ user }) {
                 {ready.map((row) => (
                   <li key={row.id} className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-gray-100 px-3 py-2">
                     <p className="text-sm text-orac-slate">{row.dispatch_number || row.id} {"\u00b7"} {quoteLabel(row.quotation_id)}</p>
+                    <RecordLink user={user} path="/invoice-readiness" param="id" id={row.id} what="invoice pack" name={row.dispatch_number} />
                     <div className="w-full"><V5BillingReadinessPanel user={user} dispatchId={row.id} label={row.dispatch_number || row.id} /></div>
                     {quoteFor(row.quotation_id)?.v5_commercial_workflow ? <div className="w-full"><V5InvoiceWriterPanel user={user} dispatchId={row.id} label={row.dispatch_number || row.id} /></div> : <div className="w-full"><LegacyInvoiceDraftPanel user={user} dispatchId={row.id} label={row.dispatch_number || row.id} onIssued={load} /></div>}
                   </li>

@@ -1,6 +1,7 @@
 import { mkdirSync, readFileSync, writeFileSync, existsSync, renameSync, unlinkSync } from "node:fs";
 import { approvedLabourValue } from "./timesheetReview.js";
 import { dirname } from "node:path";
+import { createHash } from "node:crypto";
 import { handleAuditForNotifications } from "./notifications.js";
 import bcrypt from "bcrypt";
 
@@ -24,6 +25,18 @@ export function calculatePurchaseOrderEvidenceValue(db, purchaseOrderId) {
 }
 // Local JSON demo seed only; PostgreSQL normalization does not add demo records.
 const DEFAULT_DEMO_PASSWORD_HASH = bcrypt.hashSync("password123", 10);
+
+// A picture kept on a record must not be copied into every audit entry about it: all of ORAC is saved as one
+// record with a hard size limit. The audit keeps the file's fingerprint instead. A picture that this change
+// replaced or removed is kept whole, because the audit entry is then the only copy left.
+const isEmbeddedFile = (value) => typeof value === "string" && value.length > 2000 && value.startsWith("data:");
+export function withoutEmbeddedFiles(values, keep = () => false) {
+  if (!values || typeof values !== "object" || Array.isArray(values)) return values;
+  const files = Object.entries(values).filter(([key, value]) => isEmbeddedFile(value) && !keep(key, value));
+  if (!files.length) return values;
+  return { ...values, ...Object.fromEntries(files.map(([key, value]) =>
+    [key, `[file sha256:${createHash("sha256").update(value).digest("hex")}, ${value.length} characters]`])) };
+}
 
 /* ── Mutex: guarantees sequential access to db.json on Windows ── */
 class Mutex {
@@ -262,7 +275,7 @@ export const DEFAULT_COMPANY_PROFILE = Object.freeze({
 export const SCHEMA_COLLECTIONS = [
   "users", "clients", "mine_sites", "plants", "plant_sections", "equipment_tags",
   "catalog_items", "rate_book_versions", "leads", "idempotency_keys", "import_jobs", "quotes", "quote_lines",
-  "purchase_orders", "po_amendments", "dispatch_cards", "customer_deliveries", "customer_delivery_attachments", "field_worksheets",
+  "purchase_orders", "po_amendments", "po_amendment_requests", "invoice_packs", "dispatch_cards", "customer_deliveries", "customer_delivery_attachments", "field_worksheets", "paper_files",
   "timesheets", "daily_timesheets", "contractor_log_sheets", "worksheet_registers",
   "timesheet_authorities", "timesheet_paper_custody", "timesheet_variance_overrides",
   "po_scope_evidence", "v5_client_supervisor_contacts", "v5_paper_signatures",
@@ -492,8 +505,8 @@ export function createStore(filePath) {
         entity_type: entityType,
         entity_id: entityId,
         action,
-        old_values: oldValues,
-        new_values: newValues,
+        old_values: withoutEmbeddedFiles(oldValues, (key, value) => !newValues || (key in newValues && newValues[key] !== value)),
+        new_values: withoutEmbeddedFiles(newValues),
         created_at: now()
       };
       db.audit_logs.push(entry);

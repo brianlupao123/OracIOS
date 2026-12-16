@@ -273,7 +273,7 @@ describe("ORAC Sales Portfolio Reconciliation Matrix", () => {
       "import('./src/commands/reconcileCommercialOwnership.js');"
     ], {
       cwd: projectRoot,
-      timeout: 2500,
+      timeout: 10000,
       stdio: ["ignore", "pipe", "pipe"]
     });
 

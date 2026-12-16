@@ -918,6 +918,8 @@ export const getInvoicePdf = (req, res) => {
   if (!doc) return res.status(404).json({ success: false, message: "Invoice not found." });
   if (!assertInvoiceAccess(req, res, doc)) return;
 
+  if (doc.invoice.source === "pastel") return res.status(409).json({ success: false, code: "PASTEL_INVOICE", message: "This invoice was issued in Pastel. Open the Pastel copy. ORAC does not print its own version." });
+
   // Invoice guards - unchanged from the original controller.
   if (!doc.po || doc.po.status !== "verified" || !String(doc.po.po_reference || "").trim()) {
     return res.status(409).json({ success: false, message: "Invoice document blocked: no verified PO reference on file." });

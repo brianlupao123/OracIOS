@@ -20,7 +20,7 @@ import { createHash } from "node:crypto";
 import { computePoVarianceCore, presentPoVariance, resolveRegisterQuote, registerPeriodHours, validateEvidenceInput, NO_BASELINE_LABEL } from "../poVariance.js";
 import { v5Enabled, allocatedMaterialsByQuoteLine } from "../v5CommercialWorkflow.js";
 import { v5VerifiedHoursByQuoteLine } from "../v5SignatureEvidence.js";
-import { PAPER_SOURCE, PAPER_CAPTURE_METHOD } from "../paperEntry.js";
+import { PAPER_SOURCE, PAPER_CAPTURE_METHOD, scanReferenceRefusal } from "../paperEntry.js";
 
 const off = (res, name) => res.status(409).json({ success: false, code: "FEATURE_DISABLED", message: `${name} is not enabled yet.` });
 const today = () => new Date().toISOString().slice(0, 10);
@@ -164,6 +164,8 @@ export function capturePaperTimesheet(req, res) {
   const b = req.body;
   const job = req.db.dispatch_cards.find((d) => d.id === b.dispatch_card_id);
   if (!job) return res.status(404).json({ success: false, message: "Dispatch card not found." });
+  const scanProblem = scanReferenceRefusal(b.scan_reference);
+  if (scanProblem) return res.status(400).json({ success: false, code: "PAPER_ENTRY_INVALID", message: scanProblem });
   const check = evaluatePaperCapture(req.db, null, b, actor);
   if (check.blocked.length) return res.status(409).json({ success: false, code: "CAPTURE_BLOCKED", message: check.blocked.join(" ") });
   const now = new Date().toISOString();

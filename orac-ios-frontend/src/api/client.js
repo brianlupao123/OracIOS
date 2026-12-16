@@ -173,6 +173,7 @@ async function request(path, options = {}) {
     error.status = res.status;
     if (body.code) error.code = body.code; // machine-readable server code (e.g. STALE_HASH)
     if (Array.isArray(body.issues)) error.issues = body.issues;
+    if (Array.isArray(body.problems)) error.problems = body.problems; // what still blocks an invoice pack
     throw error;
   }
   // Every backend response is { success: true, data: ... } â€” always unwrap.
@@ -222,7 +223,10 @@ export const auth = {
       const user = await request("/auth/me");
       setSession(user, getToken());
       return user;
-    } catch {
+    } catch (err) {
+      // Only the server's refusal ends a sign-in. A dropped connection or a server restart says nothing about it, so the
+      // person stays signed in and each page reports that it could not load. The server still checks every request.
+      if (![401, 403, 404].includes(err.status)) return getCachedUser();
       clearSession();
       return null;
     }
@@ -329,6 +333,27 @@ export const purchaseOrders = {
     if (typeof reason === "string" && reason.trim()) body.reason = reason.trim();
     return request(`/purchase_orders/${encodeURIComponent(poId)}/amendments`, { method: "POST", body: JSON.stringify(body) });
   }
+};
+
+// Evidence for one Job Card: Sales sends it, the client answers, and Finance records the invoice it issued in Pastel.
+const uploadTimeout = { timeoutMs: 3 * REQUEST_TIMEOUT_MS };
+export const invoicePacks = {
+  list() { return request("/invoice-packs"); },
+  get(jobId, jobIds = null) {
+    const selection = Array.isArray(jobIds) && jobIds.length ? `?job_ids=${jobIds.map(encodeURIComponent).join(",")}` : "";
+    return request(`/dispatch_cards/${encodeURIComponent(jobId)}/invoice-pack${selection}`);
+  },
+  send(jobId, payload) { return request(`/dispatch_cards/${encodeURIComponent(jobId)}/invoice-pack`, { method: "POST", body: JSON.stringify(payload) }); },
+  forClient() { return request("/client/invoice-packs"); },
+  decide(packId, payload) { return request(`/client/invoice-packs/${encodeURIComponent(packId)}/decision`, { method: "POST", body: JSON.stringify(payload) }); },
+  recordSent(packId, sent_reference) { return request("/invoice-packs/" + encodeURIComponent(packId) + "/record-sent", { method: "POST", body: JSON.stringify({ sent_reference }) }); },
+  recordReply(packId, payload) { return request("/invoice-packs/" + encodeURIComponent(packId) + "/client-email-reply", { method: "POST", body: JSON.stringify(payload), ...uploadTimeout }); },
+  downloadEmailDraft(packId) { return downloadFile("/invoice-packs/" + encodeURIComponent(packId) + "/email-draft", "invoice-email-draft.eml"); },
+  sendEmail(packId, payload) { return request("/invoice-packs/" + encodeURIComponent(packId) + "/send-email", { method: "POST", body: JSON.stringify(payload), timeoutMs: 3 * REQUEST_TIMEOUT_MS }); },
+  recoverEmail(packId, payload) { return request("/invoice-packs/" + encodeURIComponent(packId) + "/email-recovery", { method: "POST", body: JSON.stringify(payload) }); },
+  recordInvoice(packId, payload) { return request(`/invoice-packs/${encodeURIComponent(packId)}/issued-invoice`, { method: "POST", body: JSON.stringify(payload), ...uploadTimeout }); },
+  recordAmendedPo(poId, payload) { return request(`/purchase_orders/${encodeURIComponent(poId)}/client-amendments`, { method: "POST", body: JSON.stringify(payload), ...uploadTimeout }); },
+  decideAmendedPo(requestId, payload) { return request(`/po-amendment-requests/${encodeURIComponent(requestId)}/decision`, { method: "POST", body: JSON.stringify(payload) }); }
 };
 
 // V5 signature evidence. Evidence-only: no account, role, OTP or rate is sent or read.
@@ -539,7 +564,34 @@ export const worksheets = {
 // Active Technician profiles (name, trade, national ID) for the Timesheet technician picker.
 // Read-only. The server decides which roles may read it and returns only active Technicians.
 export const technicianProfiles = {
-  list() { return request("/technician-profiles"); }
+  list() { return request("/technician-profiles"); },
+  // National IDs stay on the server: it answers only which worker each ID belongs to.
+  match(ids) { return request("/technician-profiles/match", { method: "POST", body: JSON.stringify({ ids }) }); }
+};
+
+// A photo or PDF of a signed sheet, stored once and linked to every Timesheet typed from it.
+export const paperFiles = {
+  upload(dispatchCardId, content) {
+    return request("/paper-files", {
+      method: "POST", timeoutMs: 3 * REQUEST_TIMEOUT_MS,
+      body: JSON.stringify({ dispatch_card_id: dispatchCardId, content })
+    });
+  },
+  // Returns the file itself (a Blob). The link needs the signed-in session, so it cannot be opened directly.
+  async open(id) {
+    const res = await fetch(`${BASE}/paper-files/${encodeURIComponent(id)}`, { headers: { Authorization: `Bearer ${getToken()}` } });
+    if (!res.ok) throw new Error((await res.json().catch(() => ({}))).message || "The signed paper could not be opened.");
+    return res.blob();
+  }
+};
+
+// One signed crew sheet: every row is saved, or none.
+export const paperSheets = {
+  removeDraft(id) { return request(`/field_worksheets/${encodeURIComponent(id)}/remove-paper-draft`, { method: "POST" }); },
+  save(sheet) { return request("/field_worksheets/paper-sheet", { method: "POST", body: JSON.stringify(sheet) }); },
+  sendDrafts(ids, paperFileId, confirmClientSignature = false) {
+    return request("/field_worksheets/paper-send", { method: "POST", body: JSON.stringify({ ids, ...(paperFileId ? { paper_file_id: paperFileId } : {}), ...(confirmClientSignature ? { confirm_client_signature: true } : {}) }) });
+  }
 };
 
 export const dailyTimesheets = {
@@ -710,8 +762,10 @@ export const reports = {
     });
   },
   // Sage Pastel Payroll batch CSV (EmployeeCode/ID,Date,PayCode,Hours,ProjectCode).
-  downloadPastelPayroll(month) {
-    return downloadCsv(`/exports/pastel-payroll.csv?month=${encodeURIComponent(month)}`);
+  // reviewToken names the report the user was shown; notesConfirmed is sent only when they ticked the box.
+  downloadPastelPayroll(month, { reviewToken, notesConfirmed = false } = {}) {
+    const review = reviewToken ? `&review_token=${encodeURIComponent(reviewToken)}` : "";
+    return downloadCsv(`/exports/pastel-payroll.csv?month=${encodeURIComponent(month)}${review}${notesConfirmed ? "&notes_confirmed=1" : ""}`);
   }
 };
 
@@ -833,7 +887,9 @@ async function downloadCsv(path) {
   const res = await fetch(`${BASE}${path}`, { headers: { Authorization: `Bearer ${getToken()}` } });
   if (!res.ok) {
     const body = await res.json().catch(() => ({}));
-    throw new Error(body.message || `Export failed (${res.status})`);
+    const error = new Error(body.message || `Export failed (${res.status})`);
+    if (body.code) error.code = body.code; // lets a page tell "changed under you" from a general failure
+    throw error;
   }
   const blob = await res.blob();
   const disposition = res.headers.get("content-disposition") || "";
@@ -1008,6 +1064,7 @@ export const documents = {
       purchase_orders: `/documents/purchase-orders/${id}.pdf`,
       invoice_readiness_pack: `/documents/invoice-readiness-pack/${id}.pdf`,
       invoice_previews: `/documents/invoice-previews/${id}.pdf`,
+      invoice_packs: `/documents/invoice-packs/${id}.pdf`,
       order_acknowledgments: `/documents/order-acknowledgments/${id}.pdf`,
       delivery_notes: `/documents/delivery-notes/${id}.pdf`,
       client_statements: `/documents/client-statements/${id}.pdf`,

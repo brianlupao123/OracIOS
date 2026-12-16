@@ -751,7 +751,7 @@ export function buildFinanceOpenOrders(rawDb = {}, filters = {}) {
       const invDraft = isDraftInvoice(inv);
       const netCents = entry.path === "v5"
         ? (Number.isInteger(inv.pre_tax_total_cents) ? inv.pre_tax_total_cents : (Number.isInteger(inv.grand_total_cents) ? inv.grand_total_cents : null))
-        : toCents(inv.total_amount);
+        : toCents(inv.source === "pastel" ? inv.net_amount : inv.total_amount); // a recorded Pastel invoice keeps its tax apart
 
       if (invVoided) {
         voidedInvoicesOut.push({
@@ -1016,6 +1016,11 @@ export function buildFinanceOpenOrders(rawDb = {}, filters = {}) {
     if (approvedCents === null && poApprovedCents !== null && poApprovedCents > 0) {
       approvedCents = poApprovedCents;
     }
+    // A client's amended PO changes how much may be invoiced, while the quotation keeps its own lines. A PO starts equal to
+    // the quotation total, so the approved amount moves by the same proportion and keeps the quotation's share of tax.
+    const [firstClientAmendment] = (db.po_amendments || []).filter((item) => item.source === "client_document" && item.purchase_order_id === primaryPo?.id);
+    const originalPoCents = toCents(firstClientAmendment?.previous_amount);
+    if (originalPoCents > 0 && approvedCents !== null) approvedCents = Math.round((approvedCents * toCents(primaryPo.po_amount)) / originalPoCents);
 
     const issuedCents = hasUnknownInvoiceAmount
       ? null

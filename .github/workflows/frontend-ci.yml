@@ -8,12 +8,12 @@ on:
     paths:
       - 'orac-ios-frontend/**'
       - '.github/workflows/frontend-ci.yml'
-    branches: [main, develop, batch-7-production-reconciliation-handover, staging]
+    branches: [main, master, develop, batch-7-production-reconciliation-handover, staging]
   pull_request:
     paths:
       - 'orac-ios-frontend/**'
       - '.github/workflows/frontend-ci.yml'
-    branches: [main, batch-7-production-reconciliation-handover, staging]
+    branches: [main, master, batch-7-production-reconciliation-handover, staging]
 
 defaults:
   run:

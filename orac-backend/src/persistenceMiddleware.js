@@ -24,6 +24,7 @@ export function persistenceMiddleware(store) {
         || req.path === "/admin/staff-id/verify"
         || req.path === "/attendance/kiosk/identify"
         || req.path === "/worksheet_registers/preview"
+        || req.path === "/technician-profiles/match"
         || req.path === "/imports/payslips/preview"
         || req.path === "/public/google-profile"));
 

@@ -9,6 +9,17 @@ import { AppError } from "./shared/errors/AppError.js";
 // 2026). The caller gets a retryable 503 instead; nothing has been changed yet.
 export const WRITE_LOCK_WAIT_MS = 30_000;
 
+// New paper files move from the record into their own table in the same transaction as the save, so a file
+// and the Timesheets that point to it are kept together or not at all.
+async function moveNewFiles(client, db) {
+  for (const file of db.paper_files || []) {
+    if (!file.content_base64) continue;
+    await client.query("INSERT INTO stored_files (id, sha256, mime_type, content) VALUES ($1, $2, $3, $4)",
+      [file.id, file.sha256, file.mime_type, Buffer.from(file.content_base64, "base64")]);
+    delete file.content_base64;
+  }
+}
+
 export function createStore(_filePath, databasePool = pool, { lockWaitMs = WRITE_LOCK_WAIT_MS } = {}) {
   const helpers = createJsonStore(":memory:");
   let lock = Promise.resolve();
@@ -91,6 +102,7 @@ export function createStore(_filePath, databasePool = pool, { lockWaitMs = WRITE
       if (!context?.client || context.released) return;
       const { client } = context;
       try {
+        await moveNewFiles(client, db);
         const result = await client.query("UPDATE store SET data = $1 WHERE id = 'main'", [db]);
         if (result.rowCount !== 1) throw new Error("Database state was not saved.");
         await client.query("COMMIT");
@@ -101,6 +113,16 @@ export function createStore(_filePath, databasePool = pool, { lockWaitMs = WRITE
         context.released = true;
         client.release();
         context.releaseLock();
+      }
+    },
+    /** The bytes of a signed paper file, or null. Its details are in the record's paper_files list. */
+    async readStoredFile(id) {
+      const client = await connectWithRetry(databasePool);
+      try {
+        const result = await client.query("SELECT content FROM stored_files WHERE id = $1", [id]);
+        return result.rows[0]?.content || null;
+      } finally {
+        client.release();
       }
     },
     async release(context) {

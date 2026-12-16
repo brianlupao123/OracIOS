@@ -22,11 +22,19 @@ globalThis.fetch = (url, options = {}) => new Promise((resolve, reject) => {
     reject(new TypeError("Failed to fetch"));
     return;
   }
+  if (typeof mode === "number") {
+    resolve({ ok: false, status: mode, json: async () => ({ success: false, message: "No" }) });
+    return;
+  }
+  if (mode === "proxy page") {
+    resolve({ ok: false, status: 502, headers: { get: () => "text/html" }, text: async () => "<html>Bad gateway</html>" });
+    return;
+  }
   // "hang": a server that never answers; only an abort ends it.
   options.signal?.addEventListener("abort", () => reject(Object.assign(new Error("aborted"), { name: "AbortError" })));
 });
 
-const { notifications } = await import(`data:text/javascript;base64,${Buffer.from(source).toString("base64")}`);
+const { auth, notifications } = await import(`data:text/javascript;base64,${Buffer.from(source).toString("base64")}`);
 
 test("a request the server never answers ends with a clear timeout instead of spinning forever", async () => {
   mode = "hang";
@@ -55,4 +63,20 @@ test("a normal answer is unaffected by the deadline", async () => {
   mode = "ok";
   const result = await notifications.markRead("n_3");
   assert.deepEqual(result, { ok: true });
+});
+
+test("opening a page while the server cannot be reached keeps the sign-in; a refusal from the server ends it", async () => {
+  const signIn = () => { store.set("orac_token", "t"); store.set("orac_user", JSON.stringify({ id: "u1", role: "Sales" })); };
+  for (const down of ["offline", "hang", "proxy page", 429, 500, 503]) {
+    signIn();
+    mode = down;
+    assert.deepEqual(await auth.restoreSession(), { id: "u1", role: "Sales" }, `${down}`);
+    assert.equal(store.get("orac_token"), "t", `${down}: still signed in`);
+  }
+  for (const refused of [401, 403, 404]) {
+    signIn();
+    mode = refused;
+    assert.equal(await auth.restoreSession(), null, `${refused}`);
+    assert.deepEqual([store.has("orac_token"), store.has("orac_user")], [false, false], `${refused}: signed out`);
+  }
 });

@@ -13,6 +13,7 @@
 import net from "node:net";
 import tls from "node:tls";
 import crypto from "node:crypto";
+import { holdsType } from "../fileContent.js";
 
 /**
  * Normalizes email address for comparison (trimmed, lowercased).
@@ -62,10 +63,14 @@ export function getTransportConfig(purpose = "general") {
   const from = process.env.SMTP_FROM || process.env.EMAIL_FROM || user;
   const globalDryRun = process.env.COMMUNICATIONS_DRY_RUN !== "false";
   const payslipEnabled = process.env.ORAC_PAYSLIP_EMAIL_ENABLED === "true";
+  const invoiceEmailEnabled = process.env.ORAC_INVOICE_EMAIL_ENABLED === "true";
   const resetEnabled = process.env.ORAC_PASSWORD_RESET_EMAIL_ENABLED === "true";
   const resetOverride = process.env.ORAC_PASSWORD_RESET_DRY_RUN_OVERRIDE === "true";
   let dryRun = globalDryRun;
   if (purpose === "protected-payslip" && payslipEnabled) dryRun = false;
+  // Invoice emails require both the feature flag and an explicit global live-mail setting.
+  // Enabling invoice email alone can never override the global dry-run default.
+  if (purpose === "invoice-pack") dryRun = !invoiceEmailEnabled || globalDryRun;
   if (purpose === "quotation-pdf" && process.env.ORAC_QUOTATION_EMAIL_ENABLED !== undefined) {
     dryRun = process.env.ORAC_QUOTATION_EMAIL_ENABLED !== "true";
   }
@@ -81,6 +86,7 @@ export function getTransportConfig(purpose = "general") {
     from,
     dryRun,
     isConfigured,
+    invoiceEmailEnabled,
     allowedRecipients: getAllowedRecipients()
   };
 }
@@ -151,6 +157,10 @@ export function buildMimeMessage({ from, to, toName, subject, body, html, attach
     const buffer = Buffer.isBuffer(att.content)
       ? att.content
       : Buffer.from(att.content, "base64");
+    const extensions = { "application/pdf": "pdf", "image/jpeg": "jpg|jpeg", "image/png": "png", "image/webp": "webp" };
+    if (!extensions[contentType] || !new RegExp("\\.(?:" + extensions[contentType] + ")$", "i").test(filename) || !holdsType(contentType, buffer)) {
+      throw Object.assign(new Error("Email attachment type or content is not supported"), { status: 422, code: "EMAIL_ATTACHMENTS_UNSUPPORTED" });
+    }
     const b64 = buffer.toString("base64");
     const foldedB64 = b64.match(/.{1,76}/g)?.join("\r\n") || "";
     parts.push(
@@ -375,8 +385,10 @@ export async function sendEmail({ to, toName = "", subject, body, html = null, a
           status: 422, code: "EMAIL_ATTACHMENTS_UNSUPPORTED"
         });
       }
-      if (!/^[a-zA-Z0-9._-]+\.pdf$/i.test(att.filename)) {
-        throw Object.assign(new Error("Only scoped PDF attachments are supported by this transport"), {
+      const extensions = { "application/pdf": "pdf", "image/jpeg": "jpg|jpeg", "image/png": "png", "image/webp": "webp" };
+      if (!/^[a-zA-Z0-9._-]+\.(?:pdf|jpg|jpeg|png|webp)$/i.test(att.filename) ||
+          (att.contentType && !extensions[String(att.contentType).toLowerCase()])) {
+        throw Object.assign(new Error("Only scoped PDF and signed-scan attachments are supported by this transport"), {
           status: 422, code: "EMAIL_ATTACHMENTS_UNSUPPORTED"
         });
       }
@@ -388,8 +400,9 @@ export async function sendEmail({ to, toName = "", subject, body, html = null, a
           ? Buffer.from(att.content, "utf8")
           : Buffer.from(att.content, "base64");
       }
-      if (!buffer || buffer.length === 0 || !buffer.subarray(0, 5).toString("utf8").startsWith("%PDF")) {
-        throw Object.assign(new Error("Email attachments must be valid PDF documents"), {
+      const contentType = String(att.contentType || "application/pdf").toLowerCase();
+      if (!buffer || buffer.length === 0 || !holdsType(contentType, buffer)) {
+        throw Object.assign(new Error("Email attachments must be valid PDFs or signed scans matching their declared type"), {
           status: 422, code: "EMAIL_ATTACHMENTS_UNSUPPORTED"
         });
       }

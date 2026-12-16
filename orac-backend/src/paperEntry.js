@@ -22,6 +22,15 @@ const clean = (value) => {
   return text || null;
 };
 
+/** A scan reference is text that says where the paper is kept. A picture, or a link to a stored file, must be attached. */
+export function scanReferenceRefusal(value, current = null) {
+  const text = clean(value);
+  if (!text || text === current) return null;
+  return /^data:/i.test(text) || text.includes("/api/paper-files/")
+    ? "Attach the signed paper itself. The scan reference is only for text, such as a file name."
+    : null;
+}
+
 export const isPaperEntry = (record) => record?.source === PAPER_SOURCE && Boolean(record?.paper_entry);
 
 /** True when the request carries any paper metadata (a blank string is "not supplied"). */
@@ -45,7 +54,7 @@ export function paperEntryCreateRefusal(actor, body) {
   if (!clean(body.client_paper_reference)) return "A paper entry needs client_paper_reference (for example, booklet and sheet number).";
   if (!clean(body.signatory_name_on_paper)) return "A paper entry needs signatory_name_on_paper (the client representative who signed on site).";
   if (body.signatures?.employee?.method === "on_device") return "A paper entry cannot use an on-device attestation. The worker's signature is on the paper.";
-  return null;
+  return scanReferenceRefusal(body.scan_reference);
 }
 
 /** Evidence block stored on the record. The server, never the client, supplies who entered it and when. */
@@ -91,7 +100,7 @@ export function paperEntryUpdateRefusal(record, body) {
     if (body[key] !== undefined && !clean(body[key])) return `${key} cannot be blank on a paper entry.`;
   }
   if (body.signatures?.employee?.method === "on_device") return "A paper entry cannot use an on-device attestation. The worker's signature is on the paper.";
-  return null;
+  return scanReferenceRefusal(body.scan_reference, record.paper_entry.scan_reference);
 }
 
 /** Applies supplied paper fields to an existing paper entry. Entered-by/at are never rewritten. */

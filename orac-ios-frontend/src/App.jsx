@@ -175,7 +175,7 @@ export default function App() {
         <Route path="/job-cards" element={<GuardedRoute user={user} path="/job-cards"><DispatchIndexPage user={user} path="/job-cards" /></GuardedRoute>} />
         <Route path="/invoice-readiness" element={<GuardedRoute user={user} path="/invoice-readiness"><DispatchIndexPage user={user} path="/invoice-readiness" /></GuardedRoute>} />
         <Route path="/job-cards/:id" element={<GuardedRoute user={user} path="/job-cards"><DispatchJobCardPage user={user} /></GuardedRoute>} />
-        <Route path="/invoice-readiness/:id" element={<GuardedRoute user={user} path="/invoice-readiness"><InvoiceReadinessPage /></GuardedRoute>} />
+        <Route path="/invoice-readiness/:id" element={<GuardedRoute user={user} path="/invoice-readiness"><InvoiceReadinessPage user={user} /></GuardedRoute>} />
         <Route path="/operational-data" element={<GuardedRoute user={user} path="/operational-data"><OperationalDataPage user={user} /></GuardedRoute>} />
         <Route path="/documents" element={<GuardedRoute user={user} path="/documents"><DocumentsPage user={user} /></GuardedRoute>} />
         <Route path="/admin" element={<GuardedRoute user={user} path="/admin"><AdminPage user={user} /></GuardedRoute>} />

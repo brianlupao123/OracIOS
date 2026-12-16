@@ -22,8 +22,19 @@ export function defaultPayrollMonth(now = new Date()) {
 export const canViewPayroll = (role) => PAYROLL_VIEW_ROLES.includes(role);
 export const canExportPayroll = (role) => PAYROLL_EXPORT_ROLES.includes(role);
 
+// What is missing for an employee who blocks the export, and who can supply it.
+export function payrollBlockerText(employee) {
+  if (!employee.technician_id) {
+    return "This name is not linked to a worker record in ORAC. HR must confirm who this is. The Worksheet is already approved, so it cannot be changed from this page.";
+  }
+  if (!employee.employee_code) {
+    return "This worker has no employee code. Finance must confirm the code used in Pastel Payroll, then an Admin adds it to the worker's account.";
+  }
+  return (employee.export_blockers || []).join("; ");
+}
+
 // -> { enabled, reason } for the "Export to Sage Pastel Payroll (CSV)" button.
-export function pastelExportState(report, role, month) {
+export function pastelExportState(report, role, month, notesConfirmed = false) {
   if (!canExportPayroll(role)) return { enabled: false, reason: "Only Finance and Admin can export to Pastel." };
   if (!isPayrollMonth(month)) return { enabled: false, reason: "Choose a month." };
   const employees = report?.employees || [];
@@ -31,6 +42,9 @@ export function pastelExportState(report, role, month) {
   const blocked = employees.filter((e) => !e.export_ready);
   if (blocked.length) {
     return { enabled: false, reason: `${blocked.length} employee${blocked.length === 1 ? "" : "s"} cannot be exported until fixed.` };
+  }
+  if ((report.warnings || []).length && !notesConfirmed) {
+    return { enabled: false, reason: "Read the notes below and tick the box to confirm you checked them. Then you can download the file." };
   }
   return { enabled: true, reason: "" };
 }

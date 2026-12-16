@@ -1,5 +1,6 @@
 import { hasPermission, permissions } from "./permissions.js";
 import { buildDestination } from "./notificationDestinations.js";
+import { poName } from "./invoicePacks.js";
 
 const generateId = (prefix) => `${prefix}_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`;
 const now = () => new Date().toISOString();
@@ -383,6 +384,59 @@ export function handleAuditForNotifications(db, auditEntry, options = {}) {
       }
       break;
 
+    case "INVOICE_PACK_SENT":
+      notif = {
+        type: "invoice", title: "Work to check before invoicing",
+        message: `Invoice pack ${new_values?.reference || entity_id} is ready for you to check.`,
+        severity: "info", target_roles: ["Client Viewer"], client_id: new_values?.client_id || null, destination: buildDestination("invoice_pack", entity_id)
+      };
+      if (!notif.client_id) notif = null; // never broadcast a client copy without a client
+      break;
+
+    case "INVOICE_PACK_ACCEPTED":
+    case "INVOICE_PACK_RETURNED": {
+      const accepted = action === "INVOICE_PACK_ACCEPTED";
+      notif = {
+        type: "invoice", title: accepted ? "Client accepted an invoice pack" : "Client returned an invoice pack",
+        message: accepted ? `${new_values?.reference || entity_id} can now be invoiced in Pastel.` : `${new_values?.reference || entity_id} needs correcting. Open it to read the client's reason.`,
+        severity: accepted ? "success" : "warning", target_roles: accepted ? ["Finance", "Admin"] : ["Admin"], client_id: null, destination: buildDestination("invoice_pack", entity_id)
+      };
+      if (new_values?.sent_by) personal.push({ ...notif, target_roles: [], user_id: new_values.sent_by });
+      break;
+    }
+
+    case "CLIENT_PO_AMENDMENT_RECORDED":
+      notif = {
+        type: "po", title: "Amended PO to approve",
+        message: `Amended ${poName(new_values?.po_reference)} is waiting for a second person to check.`,
+        severity: "warning", target_roles: ["Finance", "Admin"], client_id: null, destination: buildDestination("po_amendment_request", entity_id)
+      };
+      break;
+
+    case "CLIENT_PO_AMENDMENT_REJECTED":
+      if (new_values?.recorded_by) personal.push({
+        type: "po", title: "Amended PO not approved", message: `${new_values.po_reference}: ${new_values.decision_note}`,
+        severity: "warning", target_roles: [], user_id: new_values.recorded_by, client_id: null, destination: buildDestination("po_amendment_request", entity_id)
+      });
+      break;
+
+    case "CLIENT_EMAIL_PAYMENT_APPROVAL_RECORDED":
+    case "CLIENT_EMAIL_INVOICE_QUERY_RECORDED": {
+      const accepted = action === "CLIENT_EMAIL_PAYMENT_APPROVAL_RECORDED";
+      const ref = String(new_values?.reference || entity_id);
+      notif = { type: "invoice", title: accepted ? "Client approved invoice by email" : "Client queried invoice by email", message: accepted ? ref + " is approved for payment." : ref + " needs Sales to review the client email.", severity: accepted ? "success" : "warning", target_roles: accepted ? ["Finance", "Admin", "Management"] : ["Admin"], client_id: null, destination: buildDestination("invoice_pack", entity_id) };
+      if (new_values?.sent_by) personal.push({ ...notif, target_roles: [], user_id: new_values.sent_by });
+      break;
+    }
+
+    case "PASTEL_INVOICE_RECORDED":
+      notif = {
+        type: "invoice", title: "New invoice", message: `Invoice ${new_values?.invoice_number || entity_id} has been issued.`,
+        severity: "info", target_roles: ["Client Viewer"], client_id: new_values?.client_id || null, destination: buildDestination("invoice", entity_id)
+      };
+      if (!notif.client_id) notif = null;
+      break;
+
     case "PO_AMENDMENT_APPROVED":
       notif = {
         type: "po",
@@ -393,6 +447,7 @@ export function handleAuditForNotifications(db, auditEntry, options = {}) {
         client_id: null
       };
       notif.destination = buildDestination("purchase_order", entity_id);
+      if (new_values?.amendment?.recorded_by) personal.push({ ...notif, target_roles: [], user_id: new_values.amendment.recorded_by, destination: buildDestination("po_amendment_request", new_values.amendment.request_id) });
       break;
 
     // Timesheet workflow packet (dark: these audit actions are only emitted behind their flags).

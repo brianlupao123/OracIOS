@@ -2,6 +2,8 @@ import React, { useEffect, useState } from "react";
 import { worksheets, timesheetWorkflow } from "../api/client.js";
 import { tsFlags } from "../timesheetWorkflowFlags.js";
 import { StatusPill, formatWhen } from "./WorksheetEvidence.jsx";
+import { PaperEvidenceModal } from "./PaperEvidence.jsx";
+import Button from "./ui/Button.jsx";
 import { canAcknowledgeWorksheet } from "../fieldStatusModel.js";
 
 // Client Viewer only. The client representative acknowledges ORAC's Timesheets for
@@ -19,6 +21,7 @@ export default function ClientAcknowledgementPanel() {
   const [returning, setReturning] = useState({}); // id -> reason text (open return form)
   const [selected, setSelected] = useState({});   // batch selection; never pre-ticked
   const [batchResults, setBatchResults] = useState(null);
+  const [paperView, setPaperView] = useState(null); // the Timesheet whose signed sheet is open
 
   async function load() {
     setLoading(true);
@@ -29,7 +32,9 @@ export default function ClientAcknowledgementPanel() {
   }
   useEffect(() => { load(); }, []);
 
-  const form = (id) => forms[id] || { signer_name: "", signer_role: "", confirmed: false };
+  // The signer's name and role carry over to the next Timesheet. The confirmation is always ticked for each one.
+  const [signer, setSigner] = useState({ signer_name: "", signer_role: "" });
+  const form = (id) => forms[id] || { ...signer, confirmed: false };
   const patch = (id, change) => setForms((prev) => ({ ...prev, [id]: { ...form(id), ...change } }));
 
   async function acknowledge(row) {
@@ -41,6 +46,7 @@ export default function ClientAcknowledgementPanel() {
     try {
       await worksheets.clientAcknowledge(row.id, { signer_name: f.signer_name.trim(), signer_role: f.signer_role.trim() });
       setNotice(flags.authority ? "Confirmed. Thank you." : "Acknowledged. ORAC's Supervisor will now review it internally.");
+      setSigner({ signer_name: f.signer_name, signer_role: f.signer_role });
       setForms((prev) => ({ ...prev, [row.id]: undefined }));
       await load();
     } catch (err) { setError(err.message); }
@@ -101,6 +107,12 @@ export default function ClientAcknowledgementPanel() {
                 )}
                 <p className="font-semibold text-orac-slate">{row.dispatch_number || row.dispatch_card_id} · {row.work_date} · {row.hours} h</p>
                 <p className="text-orac-secondary">Technician: {row.technician_name || "Not recorded"}{row.mine_site_name ? ` · ${row.mine_site_name}` : ""}</p>
+                {row.paper_evidence && (
+                  <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-orac-text-secondary">
+                    <span>Typed from signed paper {row.paper_evidence.client_paper_reference}, signed by {row.paper_evidence.signatory_name_on_paper}.</span>
+                    {row.paper_evidence.signed_copy_url && <Button size="sm" onClick={() => setPaperView({ id: row.id, work_date: row.work_date, ...row.paper_evidence })}>View signed sheet</Button>}
+                  </div>
+                )}
                 <div className="mt-3 grid gap-3 sm:grid-cols-2">
                   <div>
                     <label htmlFor={`ack-name-${row.id}`} className="mb-1 block text-xs font-medium text-orac-slate">Your full name</label>
@@ -134,6 +146,7 @@ export default function ClientAcknowledgementPanel() {
           <p className="mt-1 text-xs text-orac-secondary">Entries with overtime, a warning or an exception must be opened and confirmed on their own.</p>
         </div>
       )}
+      <PaperEvidenceModal worksheet={paperView} onClose={() => setPaperView(null)} />
       {batchResults && (
         <ul className="mt-3 space-y-1 text-sm" aria-label="Batch result per Timesheet">
           {batchResults.map((r) => <li key={r.id}>{r.id}: {r.ok ? "Confirmed" : (r.message || r.code)}</li>)}

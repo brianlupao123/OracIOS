@@ -70,6 +70,20 @@ test("Job Card permits Management to read all dispatch evidence without exposing
   assert.equal(res.body.data.workflow.quotation.total_amount, undefined);
 });
 
+test("Job Card opens for the Sales person whose client it is, with the crew, and is refused to other Sales people", () => {
+  const data = db();
+  data.users.push({ id: "sales", role: "Sales", is_active: true, name: "Own Sales" }, { id: "sales-2", role: "Sales", is_active: true, name: "Other Sales" });
+  data.clients[0].primary_sales_owner_id = "sales";
+  const own = response();
+  getDispatchJobCard(request(data, "sales"), own);
+  assert.equal(own.statusCode, 200);
+  assert.deepEqual(own.body.data.assignment.roster.map((person) => person.name), ["Technician"]);
+  assert.deepEqual([own.body.data.capabilities.can_manage_roster, own.body.data.workflow.purchase_order.po_amount], [false, undefined]);
+  const other = response();
+  getDispatchJobCard(request(data, "sales-2"), other);
+  assert.equal(other.statusCode, 403);
+});
+
 test("Job Card refuses a Technician who is not assigned to the dispatch", () => {
   const res = response();
   getDispatchJobCard(request(db(), "outsider"), res);

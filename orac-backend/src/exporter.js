@@ -69,6 +69,8 @@ export function exportInvoicesCsv(db, { timezone } = {}) {
   for (const invoice of db.invoices || []) {
     // Exclude voided invoices from current billable review output
     if (invoice.status === "voided") continue;
+    // Already issued in Pastel and only recorded here. Exporting it would enter it in Pastel twice.
+    if (invoice.source === "pastel") continue;
 
     const po = (db.purchase_orders || []).find((item) => item.id === invoice.purchase_order_id);
     const quote = (db.quotes || []).find((item) => item.id === po?.quotation_id);

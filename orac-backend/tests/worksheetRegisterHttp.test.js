@@ -183,7 +183,7 @@ test("HTTP[real router]: a contractor without an account is entered by staff by 
   const w = world();
   await seedDispatch(w);
   await withServer(buildApp(w.store), async (base) => {
-    const body = tsBody({ client_request_id: "offline-contr-0001", worker_type: "contractor", worker_name: "Walk In Worker", signed_copy_image: "data:image/png;base64,AAAA", signatures: { employee: { name: "Walk In Worker", date: "2026-09-01", method: "paper_scan" } } });
+    const body = tsBody({ client_request_id: "offline-contr-0001", worker_type: "contractor", worker_name: "Walk In Worker", signed_copy_image: "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==", signatures: { employee: { name: "Walk In Worker", date: "2026-09-01", method: "paper_scan" } } });
     assert.equal((await call(base, "Technician", "/dispatch_cards/dc_h/worksheets", { method: "POST", body: { ...body, client_request_id: "offline-contr-0002" } })).status, 200, "a Technician submitting as themselves ignores the contractor flag");
     const w1 = w.disk().field_worksheets[0];
     assert.equal(w1.technician_id, "u_tech");

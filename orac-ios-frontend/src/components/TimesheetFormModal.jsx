@@ -5,6 +5,7 @@ import Notice from "./ui/Notice.jsx";
 import SearchableSelect from "./SearchableSelect.jsx";
 import PaperPhotoField from "./PaperPhotoField.jsx";
 import { hasPaperEvidence } from "../lib/paperPhoto.js";
+import { canContinueOwnPaperEntry } from "../lib/paperEntryLogic.js";
 import { attendancePortal, dispatch, worksheets, technicianProfiles } from "../api/client.js";
 import { formatDateTime } from "../lib/format.js";
 import { saveDraft, loadDraft, clearDraft } from "../offlineDraftModel.js";
@@ -173,7 +174,13 @@ export default function TimesheetFormModal({ isOpen, onClose, user, dispatches, 
     try {
       if (editing) {
         // The technician is fixed once the Timesheet exists: identity fields are not resent on edit.
-        const { client_request_id, submit: _s, captured_offline_at, technician_id: _t, technician_trade: _tt, national_id: _n, ...update } = buildTimesheetPayload(form, { submit: false, role: user.role });
+        const ownPaperDraft = canContinueOwnPaperEntry(user, editing);
+        const editForm = ownPaperDraft ? {
+          ...form,
+          employee_attest: false,
+          employee_name: form.signed_copy_image ? form.employee_name || form.worker_name : ""
+        } : form;
+        const { client_request_id, submit: _s, captured_offline_at, technician_id: _t, technician_trade: _tt, national_id: _n, ...update } = buildTimesheetPayload(editForm, { submit: false, role: user.role });
         await worksheets.update(editing.id, update);
         onSaved("Timesheet updated.");
         onClose();

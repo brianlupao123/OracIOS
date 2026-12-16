@@ -17,7 +17,8 @@ test("procurement line items have visible persistent labels (not placeholder-onl
 });
 
 test("paper-entry file inputs are named and left out of the tab order (the visible buttons operate them)", () => {
-  const s = read("src/components/PaperEntryModal.jsx");
-  assert.match(s, /id="pe-scan"[^>]*tabIndex=\{-1\} aria-label="Scanned copy or photo file"/);
-  assert.match(s, /id="pe-camera"[^>]*tabIndex=\{-1\} aria-label="Photo of the paper copy"/);
+  for (const form of ["PaperEntryModal", "CrewSheetModal", "TimesheetBulkImportModal", "PaperDraftsPanel", "InvoicePackPanel"]) assert.match(read(`src/components/${form}.jsx`), /<PaperPhotoField /);
+  const s = read("src/components/PaperPhotoField.jsx");
+  assert.match(s, /-camera`\}[^>]*tabIndex=\{-1\} aria-label=\{portrait \? "Take a staff photo" : document \? "Take a photo of the document" : "Take a photo of the signed paper"\}/);
+  assert.match(s, /-upload`\}[^>]*tabIndex=\{-1\} aria-label=\{portrait \? "Upload a staff photo" : document \? "Choose a picture or PDF of the document" : "Upload a picture or PDF scan of the signed paper"\}/);
 });
