@@ -540,7 +540,7 @@ test("Service pricing_basis wins over store.js legacy cost_type=material backfil
   assert.equal(o.voided_invoices.length, 1);
 });
 
-test("Internal stock issue only (SIV & material_usage): tracks internal_fulfilled_quantity, keeps delivery blocker, records Wave 2 gap", () => {
+test("Internal stock issue only (SIV & material_usage): tracks internal fulfillment and keeps actionable customer-delivery blocker", () => {
   const result = buildFinanceOpenOrders({
     clients: [{ id: "c_siv", name: "Internal SIV Client" }],
     catalog_items: [{ id: "cat_valve", name: "Control Valve 50mm" }],
@@ -577,9 +577,12 @@ test("Internal stock issue only (SIV & material_usage): tracks internal_fulfille
   assert.equal(o.lines[0].evidence.delivery_status, "missing_delivery_evidence");
   assert.equal(o.evidence_status, "missing_delivery_evidence");
   assert.ok(o.exceptions.some((e) => e.code === "DELIVERY_EVIDENCE_MISSING" && e.blocking === true));
-  assert.ok(o.missing_workflows.some((w) => w.code === "CUSTOMER_DELIVERY_EVIDENCE_WORKFLOW" && w.target_wave === "Wave 2"));
-  assert.equal(result.summary.missing_wave2_workflow_orders, 1);
-  assert.equal(result.wave2_workflow_gaps.length, 1);
+  const deliveryBlocker = o.exceptions.find((e) => e.code === "DELIVERY_EVIDENCE_MISSING");
+  assert.match(deliveryBlocker.message, /Record a delivery note/);
+  assert.match(deliveryBlocker.message, /receiver to confirm it before invoicing/);
+  assert.deepEqual(o.missing_workflows, []);
+  assert.equal(result.summary.missing_wave2_workflow_orders, 0);
+  assert.equal(result.wave2_workflow_gaps.length, 0);
 });
 
 test("Unmatched item on a single-line order: never guessed onto the quote line and surfaces unmatched records", () => {
@@ -625,7 +628,9 @@ test("Unmatched item on a single-line order: never guessed onto the quote line a
   assert.equal(o.evidence_status, "missing_delivery_evidence");
   assert.ok(o.exceptions.some((e) => e.code === "UNLINKED_FULFILLMENT_EVIDENCE"));
   assert.ok(o.exceptions.some((e) => e.code === "DELIVERY_EVIDENCE_MISSING" && e.blocking === true));
-  assert.ok(o.missing_workflows.some((w) => w.target_wave === "Wave 2"));
+  assert.deepEqual(o.missing_workflows, []);
+  assert.equal(result.summary.missing_wave2_workflow_orders, 0);
+  assert.equal(result.wave2_workflow_gaps.length, 0);
 });
 
 test("Verified partial customer delivery clears DELIVERY_EVIDENCE_MISSING and tracks partial outstanding balance", () => {

@@ -91,7 +91,7 @@ export default function FinanceOpenOrdersPanel({ user, refreshKey = 0 }) {
 
   const orders = schedule?.orders || [];
   const summary = schedule?.summary || {};
-  const wave2WorkflowGaps = schedule?.wave2_workflow_gaps || [];
+
   const totalsByCurrency = Object.values(schedule?.totals_by_currency || {});
   const filterOptions = schedule?.filter_options || { departments: [], billing_statuses: [], evidence_statuses: [] };
   const unattributed = schedule?.legacy_unattributed_invoices || [];
@@ -162,24 +162,6 @@ export default function FinanceOpenOrdersPanel({ user, refreshKey = 0 }) {
         </div>
       )}
 
-      {wave2WorkflowGaps.length > 0 && (
-        <div
-          role="status"
-          data-evidence="open-orders-wave2-gaps"
-          className="rounded-lg border border-orac-warning-border bg-orac-warning-bg px-4 py-3 text-ux-secondary text-orac-warning-text"
-        >
-          <p className="font-semibold">
-            Missing workflow recorded for Wave 2: Verified customer Delivery Note / POD &amp; line-linked acceptance
-          </p>
-          <ul className="mt-1 list-disc space-y-1 pl-5 text-ux-caption">
-            {wave2WorkflowGaps.map((gap) => (
-              <li key={gap.code}>
-                [{gap.target_wave}] {gap.message} Affected orders ({gap.affected_order_count}): {gap.affected_quote_numbers.join(", ")}.
-              </li>
-            ))}
-          </ul>
-        </div>
-      )}
 
       {totalsByCurrency.length > 0 && (
         <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3" data-evidence="open-orders-currency-totals">
@@ -546,31 +528,17 @@ export default function FinanceOpenOrdersPanel({ user, refreshKey = 0 }) {
                 )}
               />
 
-              {((selectedOrder.missing_workflows || []).length > 0 || (selectedOrder.unmatched_internal_items || []).length > 0 || (selectedOrder.unmatched_delivery_items || []).length > 0) && (
-                <div className="grid gap-3 sm:grid-cols-2" data-evidence="open-order-wave2-and-unmatched">
-                  {(selectedOrder.missing_workflows || []).length > 0 && (
-                    <div className="rounded-lg border border-orac-warning-border bg-orac-warning-bg p-3 text-orac-warning-text">
-                      <h4 className="text-ux-label">Missing Workflows Recorded for Wave 2</h4>
-                      <ul className="mt-2 space-y-1 text-ux-caption">
-                        {selectedOrder.missing_workflows.map((mw) => (
-                          <li key={mw.code}>[{mw.target_wave}] {mw.workflow}: {mw.message}</li>
-                        ))}
-                      </ul>
-                    </div>
-                  )}
-                  {((selectedOrder.unmatched_internal_items || []).length > 0 || (selectedOrder.unmatched_delivery_items || []).length > 0) && (
-                    <div className="rounded-lg border border-orac-border-default bg-orac-surface p-3">
-                      <h4 className="text-ux-label text-orac-text-primary">Unmatched Internal Stock / Delivery Records</h4>
-                      <ul className="mt-2 space-y-1 text-ux-caption text-orac-text-secondary">
-                        {(selectedOrder.unmatched_internal_items || []).map((item, idx) => (
-                          <li key={`ui-${item.id}-${idx}`}>{item.reference} ({item.type}, qty {item.quantity}): {item.reason}</li>
-                        ))}
-                        {(selectedOrder.unmatched_delivery_items || []).map((item, idx) => (
-                          <li key={`ud-${item.id}-${idx}`}>{item.reference} (delivery qty {item.quantity}): {item.reason}</li>
-                        ))}
-                      </ul>
-                    </div>
-                  )}
+              {((selectedOrder.unmatched_internal_items || []).length > 0 || (selectedOrder.unmatched_delivery_items || []).length > 0) && (
+                <div className="rounded-lg border border-orac-border-default bg-orac-surface p-3" data-evidence="open-order-unmatched">
+                  <h4 className="text-ux-label text-orac-text-primary">Unmatched Internal Stock / Delivery Records</h4>
+                  <ul className="mt-2 space-y-1 text-ux-caption text-orac-text-secondary">
+                    {(selectedOrder.unmatched_internal_items || []).map((item, idx) => (
+                      <li key={`ui-${item.id}-${idx}`}>{item.reference} ({item.type}, qty {item.quantity}): {item.reason}</li>
+                    ))}
+                    {(selectedOrder.unmatched_delivery_items || []).map((item, idx) => (
+                      <li key={`ud-${item.id}-${idx}`}>{item.reference} (delivery qty {item.quantity}): {item.reason}</li>
+                    ))}
+                  </ul>
                 </div>
               )}
 

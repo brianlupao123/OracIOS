@@ -43,7 +43,8 @@ test("FinanceOpenOrdersPanel uses DataTable, shared UI primitives, and server re
   assert.match(panel, /Reconciliation required/);
   assert.match(panel, /Excluded from Issued Totals/);
   assert.match(panel, /Internal fulfillment/);
-  assert.match(panel, /Missing workflow recorded for Wave 2/);
+  assert.match(panel, /CustomerDeliveryPanel order=\{selectedOrder\} user=\{user\}/);
+  assert.doesNotMatch(panel, /Missing workflow recorded for Wave 2|Missing Workflows Recorded for Wave 2/);
   assert.doesNotMatch(panel, /<button\b|<input\b|<select\b/);
 });
 

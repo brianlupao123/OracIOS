@@ -1154,18 +1154,7 @@ export function buildFinanceOpenOrders(rawDb = {}, filters = {}) {
     let totalOrderedSupplyQty = 0;
     let totalDeliveredSupplyQty = 0;
     let totalInternalFulfilledQty = 0;
-    const missingWorkflows = [];
-    const addMissingWorkflow = (code, targetWave, workflow, message) => {
-      if (missingWorkflows.some((w) => w.code === code)) return;
-      missingWorkflows.push({
-        code,
-        target_wave: targetWave,
-        workflow,
-        supported_in_orac_core: false,
-        status: "missing_workflow_wave_2",
-        message
-      });
-    };
+
 
     if (orderType === "supply" || orderType === "mixed") {
       for (const ls of lineSummaries) {
@@ -1176,15 +1165,9 @@ export function buildFinanceOpenOrders(rawDb = {}, filters = {}) {
         if (ls.evidence?.delivery_status === "missing_delivery_evidence" && (ls.remaining_net_cents === null || ls.remaining_net_cents > 0)) {
           const internalProgress = Number(ls.evidence?.internal_fulfilled_quantity || 0);
           const detail = internalProgress > 0
-            ? `Internal stock/material fulfillment recorded (${internalProgress} of ${ls.ordered_quantity ?? "?"}), but 0 of ${ls.ordered_quantity ?? "?"} has verified customer delivery/acceptance evidence — customer Delivery Note / POD workflow required in Wave 2 before invoicing.`
-            : `Supply line "${ls.description}": 0 of ${ls.ordered_quantity ?? "?"} has verified customer delivery/acceptance evidence — customer Delivery Note / POD workflow required in Wave 2 before invoicing.`;
+            ? `Internal stock/material fulfillment recorded (${internalProgress} of ${ls.ordered_quantity ?? "?"}), but no customer delivery has been verified. Record a delivery note and ask the customer's receiver to confirm it before invoicing.`
+            : `Supply line "${ls.description}": customer delivery is not yet verified (0 of ${ls.ordered_quantity ?? "?"} delivered). Record a delivery note and ask the customer's receiver to confirm it before invoicing.`;
           addException("DELIVERY_EVIDENCE_MISSING", "blocker", detail, true);
-          addMissingWorkflow(
-            "CUSTOMER_DELIVERY_EVIDENCE_WORKFLOW",
-            "Wave 2",
-            "Customer Delivery Note / POD & Line-Linked Acceptance",
-            "Verified, line-linked customer Delivery Note / POD workflow is unavailable in ORAC core and is recorded for Wave 2."
-          );
         } else if (ls.evidence?.delivery_status === "partial_delivery") {
           addException(
             "PARTIAL_DELIVERY_EVIDENCE",
@@ -1371,7 +1354,7 @@ export function buildFinanceOpenOrders(rawDb = {}, filters = {}) {
         unmatched_internal_fulfillment_count: unmatchedInternalItems.length,
         unmatched_delivery_count: unmatchedDeliveryItems.length
       },
-      missing_workflows: missingWorkflows,
+      missing_workflows: [],
       unmatched_internal_items: unmatchedInternalItems,
       unmatched_delivery_items: unmatchedDeliveryItems,
       exceptions,
