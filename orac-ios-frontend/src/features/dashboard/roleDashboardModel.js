@@ -81,7 +81,7 @@ export const ROLE_DASHBOARDS = {
       action("record-po", "Record client PO evidence", "/quotations")
     ],
     next: [
-      action("enquiries", "Review new enquiries", "/service-requests"),
+      action("enquiries", "Review new enquiries", "/quotations?view=leads"),
       action("po-status", "Check PO verification status", "/quotations"),
       action("amendments", "Review quotation amendments", "/quotations")
     ],

@@ -16,6 +16,8 @@ import Input from "../components/ui/Input.jsx";
 import Select from "../components/ui/Select.jsx";
 import { v5CommercialEnabled } from "../v5CommercialFlags.js";
 import { recordAnalysisVisible } from "../recordAnalysisFlags.js";
+import { formatDateTime } from "../lib/format.js";
+import { leadReference, leadSearchFields, leadTypeLabel, newestLeadsFirst } from "../lib/leadInbox.js";
 import {
   EMPTY_QUOTE_LINE, formatAmount, formatUSD, buildCreateQuotePayload, buildUpdateQuotePayload, canApproveQuote, canCreateQuote, canDispatchQuote, canSendQuote,
   lineTotal, prefillFromLead, quoteActionsFor, quoteTotal, validateQuoteForm,
@@ -92,7 +94,7 @@ export default function QuotationsPage({ user }) {
   const [approvalExceptionQuote, setApprovalExceptionQuote] = useState(null);
   const [approvalExceptionReason, setApprovalExceptionReason] = useState("");
   const [approvalExceptionError, setApprovalExceptionError] = useState("");
-  const [filterMode, setFilterMode] = useState("all");
+  const [filterMode, setFilterMode] = useState(() => searchParams.get("view") === "leads" ? "leads" : "all");
   const [registerSearch, setRegisterSearch] = useState("");
   const [registerPage, setRegisterPage] = useState(1);
   const [emailPreviewQuote, setEmailPreviewQuote] = useState(null);
@@ -571,7 +573,8 @@ export default function QuotationsPage({ user }) {
     .filter((quote) => !showingPendingApproval || (quote.status === "Sent" && requiresManagementApproval(quote)))
     .filter((quote) => matchesQuery(quote.quote_number, quote.id, clientName(quote.client_id)))
     .sort((a, b) => String(b.created_at || "").localeCompare(String(a.created_at || "")));
-  const displayedLeads = openLeads.filter((lead) => matchesQuery(lead.company_name, clientName(lead.client_id), lead.service_need));
+  // Newest first; a customer's reference, contact name or request text finds the lead.
+  const displayedLeads = newestLeadsFirst(openLeads).filter((lead) => matchesQuery(clientName(lead.client_id), ...leadSearchFields(lead)));
   const resultCount = showingLeads ? displayedLeads.length : displayedQuotes.length;
   const pageCount = Math.max(1, Math.ceil(resultCount / QUOTATION_PAGE_SIZE));
   const page = Math.min(registerPage, pageCount);
@@ -626,7 +629,7 @@ export default function QuotationsPage({ user }) {
             </Button>
           )}
         </div>
-        <Field id="quotation-register-search" label={showingLeads ? "Search by client or work requested" : "Search by quotation number or client"} className="max-w-lg">
+        <Field id="quotation-register-search" label={showingLeads ? "Search by client, contact, reference or work requested" : "Search by quotation number or client"} className="max-w-lg">
           <Input
             id="quotation-register-search"
             type="search"
@@ -657,10 +660,18 @@ export default function QuotationsPage({ user }) {
           {resultCount === 0 && <p className="mt-3 text-ux-secondary text-orac-text-secondary">{registerQuery ? "No leads match your search." : "No leads are ready to quote."}</p>}
           <ul className="mt-3 space-y-2">
             {displayedLeads.slice(offset, offset + QUOTATION_PAGE_SIZE).map((lead) => (
-              <li key={lead.id} className="flex flex-wrap items-center justify-between gap-3 rounded-md border border-orac-border-default bg-orac-surface-muted px-3 py-2">
-                <div>
-                  <p className="text-sm font-medium text-orac-slate">{lead.company_name || clientName(lead.client_id)}</p>
+              <li key={lead.id} className="flex flex-wrap items-center justify-between gap-3 rounded-md border border-orac-border-default bg-orac-surface-muted px-3 py-2" data-lead-reference={leadReference(lead)}>
+                <div className="min-w-0 space-y-0.5">
+                  <p className="text-sm font-medium text-orac-slate">
+                    <span className={`mr-2 inline-block rounded px-1.5 py-0.5 text-xs font-semibold ${lead.enquiry_type === "survey" ? "bg-indigo-100 text-indigo-800" : lead.urgency === "urgent" ? "bg-red-100 text-red-800" : "bg-sky-100 text-sky-800"}`} data-testid="lead-type">{leadTypeLabel(lead)}</span>
+                    {lead.company_name || clientName(lead.client_id)}
+                  </p>
                   <p className="text-sm text-orac-text-secondary">{lead.service_need}</p>
+                  <p className="text-xs text-orac-text-secondary" data-testid="lead-meta">
+                    Ref <span className="font-mono">{leadReference(lead)}</span>
+                    {lead.contact_name ? ` · ${lead.contact_name}` : ""}
+                    {lead.created_at ? ` · Received ${formatDateTime(lead.created_at)}` : ""}
+                  </p>
                 </div>
                 <button type="button" onClick={() => openCreate(lead)} className={`${buttonClass} border-orac-blue text-orac-blue hover:bg-sky-50`}>Draft a quotation</button>
               </li>
