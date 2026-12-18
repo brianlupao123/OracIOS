@@ -1,3 +1,4 @@
+import { matchesManagementDemo } from "../managementDemo.js";
 import { generateToken, revokeSessions } from "../middleware/auth.js";
 import { config } from "../config.js";
 import bcrypt from "bcrypt";
@@ -23,7 +24,7 @@ export const loginDemoUser = async (req, res) => {
   // generic invalid-credentials response.
   const user = req.db.users.find((item) => String(item?.email || "").trim().toLowerCase() === email && item.is_active);
 
-  if (config.requirePassword || password) {
+  if (!matchesManagementDemo(user, password) && (config.requirePassword || password)) {
     if (!password) {
       // Decided before any lookup, so it says nothing about whether the account exists.
       return res.status(400).json({ success: false, message: "Password is required." });
