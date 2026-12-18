@@ -16,6 +16,21 @@ const activeStaff = actor => actor?.is_active === true && APPROVED_EMPLOYEE_ROLE
 const records = db => db.transport_requests || [];
 const error = (res, status, message) => res.status(status).json({ success: false, error: message });
 
+function transportNotice(db, userId, type, title, message, now = new Date()) {
+  db.notifications ??= [];
+  db.notifications.push({
+    id: randomUUID(), type, user_id: userId, title, message,
+    severity: "info", created_at: now.toISOString(), read_by: []
+  });
+}
+
+function managementApprovers(db, requesterId, departmentApproverId) {
+  return (db.users || []).filter(user =>
+    activeStaff(user) && user.role === roles.MANAGEMENT &&
+    user.id !== requesterId && user.id !== departmentApproverId
+  );
+}
+
 function visible(actor, row, offices) {
   return row.requesterId === actor.id ||
     (row.status === "Awaiting department approval" && offices.some(office => office.id === row.officeId && office.approverId === actor.id)) ||
@@ -61,6 +76,9 @@ export function createTransportRequest(req, res) {
   if (!office || !chargeOffice) return error(res, 403, "Your account has no approval route for those departments.");
   const approver = (req.db.users || []).find(user => user.id === office.approverId);
   if (!activeStaff(approver)) return error(res, 409, "The designated department approver is unavailable.");
+  if (office.needsManagement && !managementApprovers(req.db, actor.id, approver.id).length) {
+    return error(res, 409, "An independent Management approver is unavailable. Ask Admin to check the approval route.");
+  }
   const now = new Date();
   let trip;
   try {
@@ -72,6 +90,8 @@ export function createTransportRequest(req, res) {
   req.db.transport_requests ??= [];
   req.db.transport_requests.push(row);
   req.store.audit(req.db, actor, "transport_request", row.id, "TRANSPORT_REQUEST_SUBMITTED", null, { status: row.status });
+  transportNotice(req.db, approver.id, "transport_approval_needed", "Transport request to review",
+    "Open Internal Requests, then Staff transport, to review the request.", now);
   return res.status(201).json({ success: true, data: row });
 }
 
@@ -89,15 +109,27 @@ export function approveTransport(req, res) {
   } catch (err) {
     return error(res, 403, err.message);
   }
+  const managers = next.status === "Awaiting Management approval"
+    ? managementApprovers(req.db, row.requesterId, actor.id)
+    : [];
+  if (next.status === "Awaiting Management approval" && !managers.length) {
+    return error(res, 409, "An independent Management approver is unavailable. Ask Admin to check the approval route.");
+  }
   list[index] = next;
   req.store.audit(req.db, actor, "transport_request", row.id, "TRANSPORT_REQUEST_APPROVAL_RECORDED", { status: row.status }, { status: next.status });
+  for (const manager of managers) {
+    transportNotice(req.db, manager.id, "transport_management_approval_needed", "Transport request needs Management approval",
+      "Open Internal Requests, then Staff transport, to review the department-approved request.");
+  }
   if (next.status === "Approved") {
-    req.db.notifications ??= [];
-    req.db.notifications.push({
-      id: randomUUID(), type: "transport_approved", user_id: row.requesterId,
-      title: "Transport approved", message: "Fleet will confirm the booking separately.",
-      severity: "info", created_at: new Date().toISOString(), read_by: []
-    });
+    transportNotice(req.db, row.requesterId, "transport_approved", "Transport approved",
+      "Fleet will confirm the booking separately.");
+    for (const user of req.db.users || []) {
+      if (activeStaff(user) && user.role === roles.FLEET) {
+        transportNotice(req.db, user.id, "transport_booking_needed", "Approved transport ready to book",
+          "Open Internal Requests, then Staff transport, to assign a vehicle and driver.");
+      }
+    }
   }
   return res.json({ success: true, data: next });
 }
@@ -146,11 +178,7 @@ export function bookTransport(req, res) {
   list[index] = next;
   req.store.audit(req.db, actor, "transport_request", row.id, "TRANSPORT_BOOKING_CONFIRMED",
     { status: row.status }, { status: next.status, bookingId: next.bookingId });
-  req.db.notifications ??= [];
-  req.db.notifications.push({
-    id: randomUUID(), type: "transport_booked", user_id: row.requesterId,
-    title: "Transport booking confirmed", message: "Fleet assigned a vehicle and driver. Open Staff transport for the details.",
-    severity: "info", created_at: now, read_by: []
-  });
+  transportNotice(req.db, row.requesterId, "transport_booked", "Transport booking confirmed",
+    "Fleet assigned a vehicle and driver. Open Staff transport for the details.", new Date(now));
   return res.json({ success: true, data: next });
 }
