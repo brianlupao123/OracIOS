@@ -1,6 +1,6 @@
 import React, { useState } from "react";
 import DemoRoles from "../components/DemoRoles.jsx";
-import { demoAvailable, practiceChoice } from "../stagingDemo.js";
+import { demoAvailable, practiceChoice, demoSession } from "../stagingDemo.js";
 import PasswordInput from "../components/ui/PasswordInput.jsx";
 import ErrorSummary from "../components/ui/ErrorSummary.jsx";
 import { problemFor, validateLogin, withoutProblems } from "../authFormModel.js";
@@ -16,7 +16,7 @@ import Input from "../components/ui/Input.jsx";
 export default function LoginPage({ onLogin, sessionExpired = false }) {
   const navigate = useNavigate();
   const [email, setEmail] = useState("");
-  const [practiceEmail, setPracticeEmail] = useState("");
+  const [passwordKey, resetMask] = useState(0);
   const [password, setPassword] = useState("");
   const [error, setError] = useState("");
   const [problems, setProblems] = useState([]); // Batch 5.3: field problems in a linked summary
@@ -28,13 +28,15 @@ export default function LoginPage({ onLogin, sessionExpired = false }) {
   function chooseRole(address) {
     const account = practiceChoice(address, email, password);
     if (!account || busy) return;
-    setPracticeEmail(account.email);
+    const saved = demoSession.password(address);
+    if (saved) resetMask(k => k + 1);
+    const selectedPassword = saved || account.password;
     setEmail(account.email);
-    setPassword(account.password);
+    setPassword(selectedPassword);
     setError("");
     setProblems([]);
-    if (account.password) {
-      handleSubmit(null, account.email, account.password);
+    if (selectedPassword) {
+      handleSubmit(null, account.email, selectedPassword);
     } else {
       document.getElementById("login-password")?.focus();
     }
@@ -65,6 +67,7 @@ export default function LoginPage({ onLogin, sessionExpired = false }) {
       onLogin(user);
       navigate("/", { replace: true });
     } catch (err) {
+      if (directPassword) setPassword("");
       setError(err.message);
       setBusy(false);
     }
@@ -209,17 +212,13 @@ export default function LoginPage({ onLogin, sessionExpired = false }) {
                   <label htmlFor="login-password" className="mb-2 block text-ux-label font-semibold text-orac-text-primary">
                     Password
                   </label>
-                  {practiceEmail && practiceEmail === email && !password && (
-                    <p role="status" className="text-ux-secondary text-orac-text-muted">
-                      Use your saved practice password. For automatic sign-in, open the ORAC Staging Demo desktop shortcut.
-                    </p>
-                  )}
                   <PasswordInput
                     id="login-password"
+                    key={passwordKey}
                     name="password"
                     value={password}
                     onChange={(e) => setPassword(e.target.value)}
-                    placeholder={practiceEmail === email && email ? "Enter your assigned practice password" : "Enter your password"}
+                    placeholder="Enter your password"
                     showCapsLockHint
                     autoComplete="current-password"
                     disabled={busy}
@@ -229,7 +228,7 @@ export default function LoginPage({ onLogin, sessionExpired = false }) {
 
                 <div className="text-right text-ux-secondary">
                   {demoAvailable(window.location.origin, import.meta.env.VITE_API_BASE_URL) && (
-                    <DemoRoles busy={busy} select={chooseRole} />
+                    <DemoRoles busy={busy} select={chooseRole} onError={setError} />
                   )}
                   <Link to="/forgot-password" className="font-semibold text-orac-accent hover:underline transition-colors">
                     Forgot password?

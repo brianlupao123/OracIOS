@@ -27,3 +27,26 @@ test("role selection uses only a matching or explicitly supplied password", () =
   assert.equal(practiceChoice(email, "another@example.test", "private").password, "");
   assert.equal(practiceChoice("other@example.test", "", "example"), null);
 });
+
+import { createDemoSession } from "../src/stagingDemo.js";
+
+test("private demo session matches each selected role and forgets it after 15 minutes or explicit end", () => {
+  let now = 1;
+  const session = createDemoSession(() => now);
+  const rows = demoRoles.map((r,i) => ({...r,status:"Active Synthetic Fixture",password:"fixture-"+i}));
+  session.load(rows);
+  for (const r of rows) assert.equal(session.password(r.email), r.password);
+  assert.equal(session.password("other@example.test"), undefined);
+  now += 900000;
+  assert.equal(session.password(rows[0].email), undefined);
+  session.load(rows);
+  session.clear();
+  assert.equal(session.active(),false);
+});
+test("reject wrong roles, duplicate accounts, non-fixtures and invalid files", () => {
+  const session = createDemoSession();
+  const r = {...demoRoles[0],status:"Active Synthetic Fixture",password:"fictional"};
+  for (const rows of [null,[],[r,r],[{...r,role:"Admin"}],[{...r,status:"Active"}],[{...r,password:""}],[null]])
+    assert.throws(() => session.load(rows));
+  assert.equal(session.active(),false);
+});
