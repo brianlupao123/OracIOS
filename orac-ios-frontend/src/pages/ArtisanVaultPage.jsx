@@ -27,6 +27,10 @@ export default function ArtisanVaultPage({ user }) {
   // a role without access keeps the typed fields. Nothing about the list is stored in the browser.
   const [chooser, setChooser] = useState({ status: "loading", options: [] });
   async function loadTechnicians() {
+    if (["Human Resources", "Technician"].includes(user?.role)) {
+      setChooser({ status: "unavailable", options: [] });
+      return;
+    }
     setChooser({ status: "loading", options: [] });
     try { setChooser(chooserStateFromResult({ data: await technicianProfiles.list() })); }
     catch (error) { setChooser(chooserStateFromResult({ error })); }

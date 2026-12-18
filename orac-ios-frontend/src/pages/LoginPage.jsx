@@ -16,6 +16,7 @@ import Input from "../components/ui/Input.jsx";
 export default function LoginPage({ onLogin, sessionExpired = false }) {
   const navigate = useNavigate();
   const [email, setEmail] = useState("");
+  const [practiceEmail, setPracticeEmail] = useState("");
   const [password, setPassword] = useState("");
   const [error, setError] = useState("");
   const [problems, setProblems] = useState([]); // Batch 5.3: field problems in a linked summary
@@ -27,6 +28,7 @@ export default function LoginPage({ onLogin, sessionExpired = false }) {
   function chooseRole(address) {
     const account = practiceChoice(address, email, password);
     if (!account || busy) return;
+    setPracticeEmail(account.email);
     setEmail(account.email);
     setPassword(account.password);
     setError("");
@@ -207,12 +209,17 @@ export default function LoginPage({ onLogin, sessionExpired = false }) {
                   <label htmlFor="login-password" className="mb-2 block text-ux-label font-semibold text-orac-text-primary">
                     Password
                   </label>
+                  {practiceEmail && practiceEmail === email && !password && (
+                    <p role="status" className="text-ux-secondary text-orac-text-muted">
+                      Use your saved practice password. For automatic sign-in, open the ORAC Staging Demo desktop shortcut.
+                    </p>
+                  )}
                   <PasswordInput
                     id="login-password"
                     name="password"
                     value={password}
                     onChange={(e) => setPassword(e.target.value)}
-                    placeholder="Enter your password"
+                    placeholder={practiceEmail === email && email ? "Enter your assigned practice password" : "Enter your password"}
                     showCapsLockHint
                     autoComplete="current-password"
                     disabled={busy}

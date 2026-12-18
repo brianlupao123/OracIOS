@@ -137,6 +137,8 @@ function withChildren(item) {
 export function sidebarGroups(role) {
   // Collect all policy-allowed items from visibleNavigationGroups(role)
   const policyGroups = visibleNavigationGroups(role);
+  // The HR policy already groups staff, requests and reports by task.
+  if (role === "Human Resources") return policyGroups;
   const itemMap = new Map();
 
   for (const group of policyGroups) {
@@ -162,6 +164,8 @@ export function sidebarGroups(role) {
     if (items.length) groups.push({ id, label, items: putFirst(items, first, (item) => item.path) });
   }
 
+  const officeGroup = policyGroups.find(group => group.id === "office");
+  if (officeGroup) groups.push(officeGroup);
   const tools = adminTools.filter((path) => itemMap.has(path)).map((path) => itemMap.get(path));
   if (tools.length) groups.push({ id: "more-tools", label: "More tools", items: tools });
   return groups;
