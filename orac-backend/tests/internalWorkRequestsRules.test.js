@@ -179,6 +179,12 @@ test("create-body parsing whitelists fields, trims text and enforces limits", ()
     request_type: "STOCK_AVAILABILITY", subject: "Availability", description: "Need 10 m2", priority: "Normal", recipient_role: "Operations",
     related_entity_type: "quote", related_entity_id: "q_a"
   });
+  // The receiving office is accepted as text and passed on for the controller to check. Nothing else is added.
+  assert.equal(parseCreateBody({ request_type: "STOCK_AVAILABILITY", subject: "s", description: "d", office_id: "off_1" }).value.office_id, "off_1");
+  assert.equal("office_id" in parseCreateBody({ request_type: "STOCK_AVAILABILITY", subject: "s", description: "d", office_id: "" }).value, false);
+  for (const office_id of [7, ["off_1"], "x".repeat(500)]) {
+    assert.equal(parseCreateBody({ request_type: "STOCK_AVAILABILITY", subject: "s", description: "d", office_id }).ok, false, String(office_id).slice(0, 12));
+  }
   const bad = (body) => parseCreateBody(body);
   assert.equal(bad(null).ok, false);
   assert.equal(bad([]).ok, false);

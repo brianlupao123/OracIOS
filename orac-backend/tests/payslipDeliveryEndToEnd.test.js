@@ -14,7 +14,6 @@ const [payroll, own, mail, fx] = await Promise.all([
 const { buildWorkerMonthChain } = await import("../src/modules/payroll-delivery/payChain.js");
 const { separationProblems } = await import("../src/modules/payroll-delivery/payslipSecrets.js");
 const { assertVerificationSafe } = await import("../src/modules/payroll-delivery/clientMailAcceptance.js");
-const skip = (!payroll || !own || !mail || !fx) && "needs full checkout";
 
 const MONTH = "2026-12", DAY = "2026-12-07", PIN = "739104"; // fictional attendance PIN
 const hours = (normal) => ({ normal, ot_15: 0, ot_20: 0 });
@@ -57,6 +56,10 @@ const opens = (bytes, password) => spawnSync(process.env.ORAC_PAYSLIP_PYTHON || 
   "import sys,json,base64,io\nfrom pypdf import PdfReader\nd=json.load(sys.stdin)\nr=PdfReader(io.BytesIO(base64.b64decode(d['b'])))\nassert r.is_encrypted\nassert not r.decrypt('')\nassert r.decrypt(d['p'])\nprint(' '.join(r.pages[0].extract_text().split()))"],
   { input: JSON.stringify({ b: bytes.toString("base64"), p: password }), timeout: 10000, encoding: "utf8" });
 const havePdfTools = spawnSync(process.env.ORAC_PAYSLIP_PYTHON || "python3", ["-c", "import pypdf"]).status === 0;
+// The payslip is encrypted by the same Python tool the server image installs (requirements-payslip-pdf.txt). Without it the
+// server rightly answers "temporarily unavailable", so there is nothing to test.
+const skip = (!payroll || !own || !mail || !fx) ? "needs full checkout"
+  : !havePdfTools && "needs python3 with pypdf; CI installs requirements-payslip-pdf.txt";
 
 test("approved 3 h + 4 h flow into one month, one Worksheet, one protected payslip, one captured email", { skip }, async () => {
   assertVerificationSafe({ COMMUNICATIONS_DRY_RUN: "true" });

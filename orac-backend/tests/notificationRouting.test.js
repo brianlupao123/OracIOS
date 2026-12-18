@@ -306,7 +306,7 @@ test("destination builder rejects unknown kinds and unsafe identifiers", () => {
 });
 
 test("every destination route, for every role, is an internal path the role's workspace can open", () => {
-  const ALLOWED_PATHS = new Set(["/", "/portal", "/service-requests", "/quotations", "/finance", "/internal-requests", "/worksheets", "/monthly-worksheets", "/inventory", "/admin", "/invoice-readiness"]);
+  const ALLOWED_PATHS = new Set(["/", "/portal", "/service-requests", "/quotations", "/finance", "/internal-requests", "/worksheets", "/monthly-worksheets", "/inventory", "/admin", "/invoice-readiness", "/bills"]);
   const db = makeDb();
   const roleUsers = db.users;
   for (const kind of DESTINATION_KINDS) {
@@ -319,6 +319,7 @@ test("every destination route, for every role, is an internal path the role's wo
       assert.ok(ALLOWED_PATHS.has(path), `${kind}/${user.role} -> ${path}`);
       if (user.role === "Client Viewer") assert.ok(["/", "/portal"].includes(path), `client ${kind} -> ${path}`);
       if (path === "/invoice-readiness") assert.ok(["Admin", "Sales", "Finance"].includes(user.role), `${kind}/${user.role} cannot open ${path}`);
+      if (path === "/bills") assert.equal(user.role, "Finance", `${kind}/${user.role} cannot open ${path}`);
     }
   }
 });

@@ -272,8 +272,8 @@ export const createInternalWorkRequest = (req, res) => {
 
   // Optional office routing. Without office_id the request is role-scoped exactly as before.
   let officeId = null;
-  if (req.body?.office_id !== undefined && req.body.office_id !== null && req.body.office_id !== "") {
-    const routed = resolveRoutingOffice(req.db, req.body.office_id, recipientRole);
+  if (input.office_id) {
+    const routed = resolveRoutingOffice(req.db, input.office_id, recipientRole);
     if (!routed.ok) return fail(res, routed.status, routed.message);
     officeId = routed.office.id;
   }

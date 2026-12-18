@@ -319,7 +319,18 @@ function parseTechnicianRegistrationCreate(body) {
   };
 }
 
+// The receiving office is the one optional routing field. It names where the request goes, never who sent it, and the
+// controller still checks that the office exists and has a current appointee for the recipient role.
 export function parseCreateBody(input) {
+  const parsed = parseCreateFields(input);
+  if (!parsed.ok) return parsed;
+  const raw = input && typeof input === "object" && !Array.isArray(input) ? input.office_id : undefined;
+  if (raw === undefined || raw === null || raw === "") return parsed;
+  if (typeof raw !== "string" || raw.length > INTERNAL_WORK_REQUEST_LIMITS.relatedId) return { ok: false, message: "The receiving office is not valid." };
+  return { ok: true, value: { ...parsed.value, office_id: raw } };
+}
+
+function parseCreateFields(input) {
   // Whitelist: nothing else in the body is ever read (sender, role, client,
   // status, assignee, history and timestamps are always server-owned).
   const body = input && typeof input === "object" && !Array.isArray(input) ? input : {};

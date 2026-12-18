@@ -49,6 +49,8 @@ import { onClockEvent } from "./attendance/clockEventHooks.js";
 import { kioskTimesheetClockHook } from "./kioskTimesheetDraft.js";
 
 const router = express.Router();
+// Office operations take their directory reader at start-up, so they are wrapped once here and mounted like any module.
+const officeOperationsRoutes = express.Router().use("/office-operations", createOfficeOperationsRouter({ readDirectory: readOfficeDirectory }));
 
 // ═══════════════════════════════════════════════════════════════════
 // PUBLIC ROUTES — No authentication required
@@ -84,7 +86,7 @@ router.use(adminRoutes);
 router.use(commercialRoutes);
 router.use(documentsRoutes);
 router.use(financeRoutes);
-router.use("/office-operations", createOfficeOperationsRouter({ readDirectory: readOfficeDirectory }));
+router.use(officeOperationsRoutes);
 router.use(fleetRoutes);
 router.use(hseRoutes);
 router.use(hrRoutes);
