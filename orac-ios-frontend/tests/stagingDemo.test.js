@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { demoAvailable, demoRoles, createDemoWindow } from "../src/stagingDemo.js";
+import { demoAvailable, demoRoles, practiceChoice } from "../src/stagingDemo.js";
 
 test("practice shortcuts require both exact staging destinations", () => {
   const web = "https://orac-portal-staging.onrender.com";
@@ -20,16 +20,10 @@ test("each practice role has one distinct address and no built-in password", () 
     assert.match(account.email, /^[a-z]+@orac\.co\.zw$/);
   }
 });
-test("switches cannot prolong the demo or survive clearing", () => {
-  let time = 3;
-  const demo = createDemoWindow(() => time);
-  assert.equal(demo.read(), "");
-  demo.start("example");
-  time += 599999;
-  assert.equal(demo.read(), "example");
-  time++;
-  assert.equal(demo.read(), "");
-  demo.start("example");
-  demo.clear();
-  assert.equal(demo.read(), "");
+test("role selection uses only a matching or explicitly supplied password", () => {
+  const email = "sales@orac.co.zw";
+  assert.deepEqual(practiceChoice(email, "", "example"), { email, password: "example" });
+  assert.deepEqual(practiceChoice(email, email, "example"), { email, password: "example" });
+  assert.equal(practiceChoice(email, "another@example.test", "private").password, "");
+  assert.equal(practiceChoice("other@example.test", "", "example"), null);
 });

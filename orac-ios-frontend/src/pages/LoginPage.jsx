@@ -1,5 +1,6 @@
 import React, { useState } from "react";
 import DemoRoles from "../components/DemoRoles.jsx";
+import { demoAvailable, practiceChoice } from "../stagingDemo.js";
 import PasswordInput from "../components/ui/PasswordInput.jsx";
 import ErrorSummary from "../components/ui/ErrorSummary.jsx";
 import { problemFor, validateLogin, withoutProblems } from "../authFormModel.js";
@@ -12,9 +13,8 @@ import Button from "../components/ui/Button.jsx";
 import Field from "../components/ui/Field.jsx";
 import Input from "../components/ui/Input.jsx";
 
-export default function LoginPage({ demo, onLogin, sessionExpired = false }) {
+export default function LoginPage({ onLogin, sessionExpired = false }) {
   const navigate = useNavigate();
-  const [selectedRole, setSelectedRole] = useState("");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [error, setError] = useState("");
@@ -25,30 +25,21 @@ export default function LoginPage({ demo, onLogin, sessionExpired = false }) {
   const [recoveryMode, setRecoveryMode] = useState(false);
 
   function chooseRole(address) {
-    if (busy) return;
-    // Never send another account's autofilled password to a practice account.
-    const saved = demo.read();
-    const supplied = !email || email === address || email === selectedRole ? password : "";
-    const secret = saved || supplied;
-    setEmail(address);
-    setSelectedRole(address);
-    setPassword(secret);
-    setProblems([]);
+    const account = practiceChoice(address, email, password);
+    if (!account || busy) return;
+    setEmail(account.email);
+    setPassword(account.password);
     setError("");
-    if (!secret) {
+    setProblems([]);
+    if (account.password) {
+      handleSubmit(null, account.email, account.password);
+    } else {
       document.getElementById("login-password")?.focus();
-      return;
     }
-    handleSubmit(null, address, secret, Boolean(saved));
   }
 
-  async function handleSubmit(e, directEmail = null, directPassword = null, switching = false) {
+  async function handleSubmit(e, directEmail = null, directPassword = null) {
     if (e) e.preventDefault();
-    if (busy) return;
-    if (!directEmail && selectedRole && email === selectedRole && !password) {
-      document.getElementById("login-password")?.focus();
-      return;
-    }
     const targetEmail = directEmail || email;
     const targetPassword = directPassword || password;
     // An empty submit used to do nothing; now it says what is missing. Password is not required here
@@ -64,22 +55,14 @@ export default function LoginPage({ demo, onLogin, sessionExpired = false }) {
       // development and answers "Password is required." where config.requirePassword is on.
       const user = await auth.login(targetEmail, targetPassword || undefined);
       if (user?.status === "verification_required") {
-        demo?.clear();
         setChallenge(user);
         setPassword("");
         setBusy(false);
         return;
       }
-      if (directEmail || (selectedRole && selectedRole === email)) {
-        if (!switching) demo?.start(targetPassword);
-      } else {
-        demo?.clear();
-      }
       onLogin(user);
       navigate("/", { replace: true });
     } catch (err) {
-      demo?.clear();
-      if (selectedRole || directEmail) setPassword("");
       setError(err.message);
       setBusy(false);
     }
@@ -110,7 +93,7 @@ export default function LoginPage({ demo, onLogin, sessionExpired = false }) {
   }
 
   return (
-    <AuthShell tag="Industrial Service Management" maxWidth={demo && !challenge ? "max-w-[860px]" : "max-w-[420px]"}>
+    <AuthShell tag="Industrial Service Management" maxWidth="max-w-[420px]">
             <div className="mb-8">
               <h1 className="text-2xl font-bold tracking-tight text-orac-text-primary sm:text-3xl">
                 {challenge ? "Verify your sign-in" : "Sign in to your account"}
@@ -118,7 +101,7 @@ export default function LoginPage({ demo, onLogin, sessionExpired = false }) {
               <p className="mt-2 text-ux-secondary text-orac-text-secondary sm:text-base">
                 {challenge
                   ? "Enter the 6-digit code from your authenticator app or use a recovery code."
-                  : demo ? "Staging only. Use fictional records." : "Enter your credentials to access your operational workspace."}
+                  : "Enter your credentials to access your operational workspace."}
               </p>
             </div>
 
@@ -196,7 +179,6 @@ export default function LoginPage({ demo, onLogin, sessionExpired = false }) {
                 </p>
               </form>
             ) : (
-              <div className={demo ? "grid gap-6 md:grid-cols-2" : undefined}>
               <form noValidate onSubmit={handleSubmit} className="space-y-5">
                 <ErrorSummary problems={problems} fieldIds={{ email: "login-email" }} serverError={error} />
                 <div>
@@ -210,7 +192,7 @@ export default function LoginPage({ demo, onLogin, sessionExpired = false }) {
                     autoComplete="username"
                     inputMode="email"
                     value={email}
-                    onChange={(e) => { setSelectedRole(""); if (demo?.active) demo.clear(); setEmail(e.target.value); setProblems((p) => withoutProblems(p, "email")); }}
+                    onChange={(e) => { setEmail(e.target.value); setProblems((p) => withoutProblems(p, "email")); }}
                     placeholder="you@company.com"
                     aria-invalid={problemFor(problems, "email") ? true : undefined}
                     aria-describedby={problemFor(problems, "email") ? "login-email-error" : undefined}
@@ -229,8 +211,8 @@ export default function LoginPage({ demo, onLogin, sessionExpired = false }) {
                     id="login-password"
                     name="password"
                     value={password}
-                    onChange={(e) => { if (demo?.active) demo.clear(); setPassword(e.target.value); }}
-                    placeholder={selectedRole ? "Enter the practice password" : "Enter your password"}
+                    onChange={(e) => setPassword(e.target.value)}
+                    placeholder="Enter your password"
                     showCapsLockHint
                     autoComplete="current-password"
                     disabled={busy}
@@ -238,10 +220,10 @@ export default function LoginPage({ demo, onLogin, sessionExpired = false }) {
                 </div>
 
 
-                {selectedRole && !password && (
-                  <p role="status" className="text-ux-secondary text-orac-text-secondary">Enter the practice password and press Sign in.</p>
-                )}
                 <div className="text-right text-ux-secondary">
+                  {demoAvailable(window.location.origin, import.meta.env.VITE_API_BASE_URL) && (
+                    <DemoRoles busy={busy} select={chooseRole} />
+                  )}
                   <Link to="/forgot-password" className="font-semibold text-orac-accent hover:underline transition-colors">
                     Forgot password?
                   </Link>
@@ -283,8 +265,6 @@ export default function LoginPage({ demo, onLogin, sessionExpired = false }) {
                   )}
                 </div>
               </form>
-              {demo && <DemoRoles demo={demo} busy={busy} email={email} select={chooseRole} />}
-              </div>
             )}
 
             <p className="mt-8 text-center text-ux-caption text-orac-text-muted">

@@ -12,22 +12,9 @@ export const demoRoles = [
   ["Human Resources", "hr"], ["Admin", "admin"]
 ].map(([role, name]) => ({ role, email: name + "@orac.co.zw" }));
 
-// Only successful demonstration sign-ins can start this fixed window.
-// Switching never extends it. Nothing is written to browser storage.
-export function createDemoWindow(now = Date.now) {
-  let secret = "";
-  let until = 0;
-  function clear() { secret = ""; until = 0; }
-  return {
-    clear,
-    start(value) {
-      secret = value;
-      until = now() + 10 * 60 * 1000;
-      return until;
-    },
-    read() {
-      if (now() >= until) clear();
-      return secret;
-    }
-  };
+export function practiceChoice(address, currentEmail, password) {
+  const account = demoRoles.find(item => item.email === address);
+  if (!account) return null;
+  // A saved password belonging to another account must never be submitted.
+  return { email: account.email, password: !currentEmail || currentEmail === address ? password : "" };
 }

@@ -26,7 +26,7 @@ export default function PortalLayout(props) {
   return <PortalWorkspace key={`${props.user.id}:${props.user.role}`} {...props} />;
 }
 
-function PortalWorkspace({ user, onLogout, onSwitchDemo, children }) {
+function PortalWorkspace({ user, onLogout, children }) {
   const location = useLocation();
   const { pathname } = location;
   const reads = usePortalDashboardReads(user.role, pathname);
@@ -184,12 +184,6 @@ function PortalWorkspace({ user, onLogout, onSwitchDemo, children }) {
           </div>
         </div>
       </header>
-      {onSwitchDemo && (
-        <div className="flex flex-wrap items-center justify-between gap-2 bg-orac-surface-muted px-4 py-2 text-ux-secondary text-orac-text-primary">
-          <span>Staging · {user.role} · Save your work before switching</span>
-          <Button type="button" onClick={onSwitchDemo}>Switch demo role</Button>
-        </div>
-      )}
 
       {!isOnline && (
         <div role="status" aria-live="polite" className="orac-offline-notice px-4 py-2 text-sm font-medium sm:px-6">
