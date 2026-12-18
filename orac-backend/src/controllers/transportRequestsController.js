@@ -42,6 +42,7 @@ export function listTransportRequests(req, res) {
   return res.json({ success: true, data: records(req.db).filter(row => visible(actor, row, offices)).map(row => ({
     ...row,
     canDepart: actor.role === roles.FLEET && row.status === "Booking confirmed" && Date.parse(row.pickupAt) <= Date.now(),
+    canReturn: actor.role === roles.FLEET && row.status === "Departed" && Boolean(row.tripId),
     canBook: actor.role === roles.FLEET && row.status === "Approved",
     canApprove: row.requesterId !== actor.id && (
       (row.status === "Awaiting department approval" && offices.some(office => office.id === row.officeId && office.approverId === actor.id)) ||

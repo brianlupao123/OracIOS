@@ -105,7 +105,7 @@ export default function TransportRequestsPanel({ fleet = false, onDeparted }) {
       await request("/fleet/dispatches", { method: "POST", body: JSON.stringify({
         transport_request_id: id, departure_odometer_km: Number(data.get("odometer"))
       }) });
-      setNotice("Departure recorded. Use Fleet trips to record the return.");
+      setNotice("Departure recorded. Return here to record the final odometer.");
       await load();
       onDeparted?.();
     } catch (err) {
@@ -114,6 +114,27 @@ export default function TransportRequestsPanel({ fleet = false, onDeparted }) {
       setBusy(false);
     }
   }
+  async function recordReturn(event, tripId) {
+    event.preventDefault();
+    const data = new FormData(event.currentTarget);
+    setBusy(true);
+    setError("");
+    setNotice("");
+    try {
+      await request("/fleet/dispatches/" + encodeURIComponent(tripId) + "/return", {
+        method: "POST",
+        body: JSON.stringify({ return_odometer_km: Number(data.get("returnOdometer")) })
+      });
+      setNotice("Return recorded.");
+      await load();
+      onDeparted?.();
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
   const office = options?.offices.find(item => item.id === officeId);
   const charges = options?.chargeOffices.filter(item => office?.chargeOfficeIds.includes(item.id)) || [];
   return <section className="space-y-3 rounded border border-orac-border-default bg-orac-surface p-4">
@@ -153,6 +174,12 @@ export default function TransportRequestsPanel({ fleet = false, onDeparted }) {
         {fleet && item.canDepart && <form className="grid gap-2" onSubmit={event => depart(event, item.id)}>
           <Field id={prefix + "-odometer" + item.id} label="Departure odometer (km)"><Input id={prefix + "-odometer" + item.id} name="odometer" type="number" min="0" step="0.1" required /></Field>
           <Button type="submit" disabled={busy}>Record departure</Button>
+        </form>}
+        {fleet && item.canReturn && <form className="grid gap-2" onSubmit={event => recordReturn(event, item.tripId)}>
+          <Field id={prefix + "-return-odometer" + item.id} label="Return odometer (km)">
+            <Input id={prefix + "-return-odometer" + item.id} name="returnOdometer" type="number" min="0" step="0.1" required />
+          </Field>
+          <Button type="submit" disabled={busy}>Record return</Button>
         </form>}
         {item.status === "Returned" && <p>Distance travelled: {item.distanceKm} km</p>}
         {item.canApprove && <Button type="button" disabled={busy} onClick={() => approve(item.id)}>Approve transport</Button>}

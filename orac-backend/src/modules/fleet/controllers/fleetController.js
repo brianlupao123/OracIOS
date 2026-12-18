@@ -228,6 +228,8 @@ export const returnVehicle = (req, res) => {
       return res.status(404).json({ success: false, message: "Vehicle trip record not found" });
     }
 
+    if (trip.transport_request_id) checkPermission(actor, ["Fleet & Facilities"]);
+
     if (trip.status !== "ACTIVE") {
       return res.status(409).json({ success: false, message: `Trip is already in status '${trip.status}'` });
     }
