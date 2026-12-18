@@ -14,7 +14,7 @@ import Input from "../components/ui/Input.jsx";
 
 export default function LoginPage({ demo, onLogin, sessionExpired = false }) {
   const navigate = useNavigate();
-  const [practice, setPractice] = useState(Boolean(demo?.active));
+  const [selectedRole, setSelectedRole] = useState("");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [error, setError] = useState("");
@@ -24,10 +24,31 @@ export default function LoginPage({ demo, onLogin, sessionExpired = false }) {
   const [factorValue, setFactorValue] = useState("");
   const [recoveryMode, setRecoveryMode] = useState(false);
 
+  function chooseRole(address) {
+    if (busy) return;
+    // Never send another account's autofilled password to a practice account.
+    const saved = demo.read();
+    const supplied = !email || email === address || email === selectedRole ? password : "";
+    const secret = saved || supplied;
+    setEmail(address);
+    setSelectedRole(address);
+    setPassword(secret);
+    setProblems([]);
+    setError("");
+    if (!secret) {
+      document.getElementById("login-password")?.focus();
+      return;
+    }
+    handleSubmit(null, address, secret, Boolean(saved));
+  }
+
   async function handleSubmit(e, directEmail = null, directPassword = null, switching = false) {
     if (e) e.preventDefault();
     if (busy) return;
-    if (directEmail) setEmail(directEmail);
+    if (!directEmail && selectedRole && email === selectedRole && !password) {
+      document.getElementById("login-password")?.focus();
+      return;
+    }
     const targetEmail = directEmail || email;
     const targetPassword = directPassword || password;
     // An empty submit used to do nothing; now it says what is missing. Password is not required here
@@ -49,11 +70,16 @@ export default function LoginPage({ demo, onLogin, sessionExpired = false }) {
         setBusy(false);
         return;
       }
-      if (directEmail && !switching) demo?.start(targetPassword);
+      if (directEmail || (selectedRole && selectedRole === email)) {
+        if (!switching) demo?.start(targetPassword);
+      } else {
+        demo?.clear();
+      }
       onLogin(user);
       navigate("/", { replace: true });
     } catch (err) {
       demo?.clear();
+      if (selectedRole || directEmail) setPassword("");
       setError(err.message);
       setBusy(false);
     }
@@ -84,7 +110,7 @@ export default function LoginPage({ demo, onLogin, sessionExpired = false }) {
   }
 
   return (
-    <AuthShell tag="Industrial Service Management" maxWidth="max-w-[420px]">
+    <AuthShell tag="Industrial Service Management" maxWidth={demo && !challenge ? "max-w-[860px]" : "max-w-[420px]"}>
             <div className="mb-8">
               <h1 className="text-2xl font-bold tracking-tight text-orac-text-primary sm:text-3xl">
                 {challenge ? "Verify your sign-in" : "Sign in to your account"}
@@ -92,16 +118,10 @@ export default function LoginPage({ demo, onLogin, sessionExpired = false }) {
               <p className="mt-2 text-ux-secondary text-orac-text-secondary sm:text-base">
                 {challenge
                   ? "Enter the 6-digit code from your authenticator app or use a recovery code."
-                  : practice ? "Staging only. Use fictional records." : "Enter your credentials to access your operational workspace."}
+                  : demo ? "Staging only. Use fictional records." : "Enter your credentials to access your operational workspace."}
               </p>
             </div>
 
-            {demo && !challenge && (
-              <Button type="button" disabled={busy} aria-expanded={practice} className="mb-4 w-full"
-                onClick={() => { demo.clear(); setEmail(""); setPassword(""); setError(""); setProblems([]); setPractice(!practice); }}>
-                {practice ? "Use regular sign-in" : "Staging demo · Choose one of 12 roles"}
-              </Button>
-            )}
             {sessionExpired && (
               <div data-evidence="session-expired-state" className="mb-6">
                 <SessionExpiredBanner />
@@ -176,12 +196,8 @@ export default function LoginPage({ demo, onLogin, sessionExpired = false }) {
                 </p>
               </form>
             ) : (
-              practice && demo ? (
-                <>
-                  {error && <p role="alert" className="mb-3 text-ux-secondary text-orac-danger-text">{error}</p>}
-                  <DemoRoles demo={demo} busy={busy} select={(address, secret, switching) => handleSubmit(null, address, secret, switching)} />
-                </>
-              ) : <form noValidate onSubmit={handleSubmit} className="space-y-5">
+              <div className={demo ? "grid gap-6 md:grid-cols-2" : undefined}>
+              <form noValidate onSubmit={handleSubmit} className="space-y-5">
                 <ErrorSummary problems={problems} fieldIds={{ email: "login-email" }} serverError={error} />
                 <div>
                   <label htmlFor="login-email" className="mb-2 block text-ux-label font-semibold text-orac-text-primary">
@@ -194,7 +210,7 @@ export default function LoginPage({ demo, onLogin, sessionExpired = false }) {
                     autoComplete="username"
                     inputMode="email"
                     value={email}
-                    onChange={(e) => { setEmail(e.target.value); setProblems((p) => withoutProblems(p, "email")); }}
+                    onChange={(e) => { setSelectedRole(""); if (demo?.active) demo.clear(); setEmail(e.target.value); setProblems((p) => withoutProblems(p, "email")); }}
                     placeholder="you@company.com"
                     aria-invalid={problemFor(problems, "email") ? true : undefined}
                     aria-describedby={problemFor(problems, "email") ? "login-email-error" : undefined}
@@ -213,8 +229,8 @@ export default function LoginPage({ demo, onLogin, sessionExpired = false }) {
                     id="login-password"
                     name="password"
                     value={password}
-                    onChange={(e) => setPassword(e.target.value)}
-                    placeholder="Enter your password"
+                    onChange={(e) => { if (demo?.active) demo.clear(); setPassword(e.target.value); }}
+                    placeholder={selectedRole ? "Enter the practice password" : "Enter your password"}
                     showCapsLockHint
                     autoComplete="current-password"
                     disabled={busy}
@@ -222,6 +238,9 @@ export default function LoginPage({ demo, onLogin, sessionExpired = false }) {
                 </div>
 
 
+                {selectedRole && !password && (
+                  <p role="status" className="text-ux-secondary text-orac-text-secondary">Enter the practice password and press Sign in.</p>
+                )}
                 <div className="text-right text-ux-secondary">
                   <Link to="/forgot-password" className="font-semibold text-orac-accent hover:underline transition-colors">
                     Forgot password?
@@ -264,6 +283,8 @@ export default function LoginPage({ demo, onLogin, sessionExpired = false }) {
                   )}
                 </div>
               </form>
+              {demo && <DemoRoles demo={demo} busy={busy} email={email} select={chooseRole} />}
+              </div>
             )}
 
             <p className="mt-8 text-center text-ux-caption text-orac-text-muted">
