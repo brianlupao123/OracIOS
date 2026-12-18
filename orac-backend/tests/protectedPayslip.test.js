@@ -55,7 +55,10 @@ assert "475.00" in text and "Net pay" in text and "Payroll revision" in text
 assert "/Logo" in page["/Resources"]["/XObject"]
 writer = PdfWriter()
 writer.add_page(page)
-writer.write(sys.stdout.buffer)
+# Newer pypdf seeks while writing, which a pipe cannot do, so the page is written to memory first (as the server does).
+out = BytesIO()
+writer.write(out)
+sys.stdout.buffer.write(out.getvalue())
 `;
 
 let server;
