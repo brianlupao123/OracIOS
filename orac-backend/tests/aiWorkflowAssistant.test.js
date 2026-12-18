@@ -90,22 +90,22 @@ function withRecordTrailEnabled(fn) {
 // ---------------------------------------------------------------------------
 const ROLE_MATRIX = {
   Admin: { allowed: ["How do I approve an access request?", "access-and-accounts"], denied: "How do I submit a timesheet for kiosk entry of walk-in cash sales?" },
-  Management: { allowed: ["Who can approve a timesheet?", "timesheet-lifecycle"], denied: "How do I acknowledge a service request?" },
-  Sales: { allowed: ["How do I send a quote?", "quote-lifecycle"], denied: "How do I approve a timesheet?" },
-  Finance: { allowed: ["What do I need before I can raise an invoice?", "invoicing"], denied: "How do I approve a timesheet?" },
+  Management: { allowed: ["How do I approve a quotation?", "quote-lifecycle", "1.1"], denied: "How do I acknowledge a service request?" },
+  Sales: { allowed: ["How do I send a quote?", "quote-lifecycle", "1.1"], denied: "How do I approve a timesheet?" },
+  Finance: { allowed: ["What do I need before I can raise an invoice?", "invoicing", "1.1"], denied: "How do I approve a timesheet?" },
   Operations: { allowed: ["Who reviews a timesheet and what does Client_Acknowledged mean?", "timesheet-lifecycle"], denied: "How do I raise an invoice?" },
   Supervisor: { allowed: ["How do I review a timesheet?", "timesheet-lifecycle"], denied: "How do I raise an invoice?" },
   Technician: { allowed: ["How do I resubmit a returned timesheet?", "timesheet-lifecycle"], denied: "How do I verify a purchase order?" },
-  "Client Viewer": { allowed: ["How do I submit my purchase order?", "po-and-amendments"], denied: "How do I record a stock movement?" }
+  "Client Viewer": { allowed: ["How do I submit my purchase order?", "po-and-amendments", "1.1"], denied: "How do I record a stock movement?" }
 };
 
 for (const role of ALL_ROLES) {
   test(`${role}: allowed workflow question is answered from its own role part with a cited, authorized link`, () => {
-    const [question, articleId] = ROLE_MATRIX[role].allowed;
+    const [question, articleId, version = "1.0"] = ROLE_MATRIX[role].allowed;
     const { req, data } = ask(role, question);
     assert.equal(data.label, "Workflow guidance", `${role}: ${data.message}`);
     assert.equal(data.guidance.articleId, articleId);
-    assert.match(data.message, new RegExp(`workflow guide "${articleId}" v1\\.0`));
+    assert.ok(data.message.includes(`workflow guide "${articleId}" v${version},`));
     assert.match(data.message, /owner approval pending/);
     assert.ok(data.message.includes(`Your part as ${role}:`));
     assert.ok(data.links.length > 0);
@@ -595,7 +595,7 @@ test("audit stores structured outcome data only, never the question or answer te
   assert.equal(audit.newValues.outcome, "answered");
   assert.deepEqual(audit.newValues.article_versions, ["1.0"]);
   assert.ok(Array.isArray(audit.newValues.link_ids));
-  assert.equal(audit.newValues.catalog_version, "1.0.2");
+  assert.equal(audit.newValues.catalog_version, "1.0.3");
 });
 
 // ---------------------------------------------------------------------------
@@ -642,7 +642,7 @@ const ROUTE_CONTRACT = {
   "/": Object.values(roles),
   "/portal": ["Client Viewer"],
   "/service-requests": ["Sales", "Operations"],
-  "/quotations": ["Admin", "Sales"],
+  "/quotations": ["Admin", "Management", "Sales"],
   "/finance": ["Admin", "Finance"],
   "/internal-requests": ["Admin", "Management", "Sales", "Finance", "Operations", "Supervisor", "Technician"],
   "/worksheets": ["Admin", "Management", "Operations", "Sales", "Supervisor", "Technician"],

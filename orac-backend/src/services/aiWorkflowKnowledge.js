@@ -24,7 +24,7 @@
 
 import { hasPermission, permissions, roles } from "../permissions.js";
 
-export const CATALOG_VERSION = "1.0.2";
+export const CATALOG_VERSION = "1.0.3";
 export const CATALOG_SOURCE_BASELINE = "orac-portal-api@855620dfd95374aac3eb00248acd37450bd1cc49";
 export const APPROVAL_STATE = "Code-derived from enforcing source; owner approval pending";
 
@@ -38,7 +38,7 @@ export const DESTINATIONS = Object.freeze({
   dashboard: { path: "/", label: "Dashboard", roles: ALL_ROLES },
   portal: { path: "/portal", label: "Client Portal", roles: [R.CLIENT_VIEWER], requires: "createServiceRequest" },
   serviceRequests: { path: "/service-requests", label: "Service Requests", roles: [R.SALES, R.OPERATIONS], requires: "triageServiceRequests" },
-  quotations: { path: "/quotations", label: "Quotations", roles: [R.ADMIN, R.SALES], requires: "createQuote" },
+  quotations: { path: "/quotations", label: "Quotations", roles: [R.ADMIN, R.MANAGEMENT, R.SALES], requires: "approveQuote" },
   finance: { path: "/finance", label: "PO & Invoicing", roles: [R.ADMIN, R.FINANCE], requires: "invoice" },
   internalRequests: { path: "/internal-requests", label: "Internal Requests", roles: [R.ADMIN, R.MANAGEMENT, R.SALES, R.FINANCE, R.OPERATIONS, R.SUPERVISOR, R.TECHNICIAN] },
   worksheets: { path: "/worksheets", label: "Timesheets", roles: [R.ADMIN, R.MANAGEMENT, R.OPERATIONS, R.SUPERVISOR, R.TECHNICIAN, R.SALES] },
@@ -202,7 +202,7 @@ export const ARTICLES = Object.freeze([
   },
   {
     id: "quote-lifecycle",
-    version: "1.0",
+    version: "1.1",
     title: "Quotes: from draft to invoiced",
     keywords: ["quote", "quotation", "quoting", "pipeline", "send quote", "draft quote", "approve quote", "cancel quote", "quote status", "quote stage"],
     destination: "quotations",
@@ -217,13 +217,14 @@ export const ARTICLES = Object.freeze([
       ["Invoiced", "An invoice exists for the work."]
     ],
     evidence: [
-      "Sales cannot approve a quote they personally sent. A different Sales colleague, Operations or Admin must approve it."
+      "Sales cannot approve a quotation they sent. An eligible independent Sales colleague, Management or Admin fallback can approve it.",
+      "A discounted quotation or one over USD 5,000 requires Management approval."
     ],
     roleParts: {
       [R.SALES]: { do: "Create, edit, send and cancel Draft quotes. Someone else must approve a quote you sent.", next: "Open Quotations and follow up quotes that are Sent or waiting for a PO.", link: "quotations" },
       [R.ADMIN]: { do: "Create, send and approve quotes.", next: "Open Quotations to see status by quote.", link: "quotations" },
-      [R.OPERATIONS]: { do: "Operations may approve a sent quote. It cannot create, send or cancel one.", next: "The Quotations screen is limited to Admin and Sales in this release, so approval cannot be done from a screen you can open. Ask Admin or Sales.", link: "dashboard" },
-      [R.MANAGEMENT]: { do: "Management monitors the quote pipeline and cannot create, send or approve quotes.", next: "Use the Dashboard and Reports for pipeline status.", link: "reports" },
+      [R.OPERATIONS]: { do: "Operations creates the Job Card once the purchase order is verified.", next: "Use Job Cards to follow released work. Ask Sales for the quotation decision.", link: "jobCards" },
+      [R.MANAGEMENT]: { do: "Open Quotations, find the sent quotation in the register and select Approve if the details agree.", next: "Use Pending Management approval for quotations that exceed USD 5,000 or include a discount. The approved quotation waits for a verified client purchase order.", link: "quotations" },
       [R.FINANCE]: { do: "Finance sees quotes waiting for a purchase order and acts on the PO and invoice steps, not on quote creation.", next: "Open PO & Invoicing.", link: "finance" },
       [R.CLIENT_VIEWER]: { do: "You see your own organisation's quotes. You can submit your purchase order reference for a quote of your organisation.", next: "Open the Client Portal.", link: "portal" }
     },
@@ -235,7 +236,7 @@ export const ARTICLES = Object.freeze([
   },
   {
     id: "po-and-amendments",
-    version: "1.0",
+    version: "1.1",
     title: "Purchase orders and PO amendments",
     keywords: ["purchase order", "po", "pos", "po reference", "po amount", "amendment", "amendments", "verify po", "awaiting po", "pending po", "blocked"],
     destination: "finance",
@@ -248,13 +249,14 @@ export const ARTICLES = Object.freeze([
     ],
     evidence: [
       "Verification needs a PO reference and an amount above zero.",
-      "Dispatch requires PO evidence unless an urgent pre-PO dispatch is explicitly authorised with a reason.",
+      "Operations can create the Job Card only after the client PO is verified.",
       "Amendment approval is limited to Admin and Finance and is subject to separation-of-duties controls."
     ],
     roleParts: {
-      [R.FINANCE]: { do: "Verify a PO and approve amendments.", next: "Open PO & Invoicing and clear amendments before invoice work.", link: "finance" },
+      [R.FINANCE]: { do: "Open PO & Invoicing, then Purchase orders. Download the original PO, compare its number, date and amount to the record, and use Review and verify.", next: "Return mismatched evidence to Sales. An eligible independent approver must review an amended PO before it can be used for invoicing.", link: "finance" },
+      [R.SALES]: { do: "Open the eligible quotation and choose Record client PO evidence. Enter the details and attach the original client's PO.", next: "Select Record for Finance review. Finance must verify the PO before Operations can open the Job Card.", link: "quotations" },
       [R.ADMIN]: { do: "Verify a PO and approve amendments.", next: "Open PO & Invoicing.", link: "finance" },
-      [R.OPERATIONS]: { do: "Operations may verify a PO. It cannot approve amendments.", next: "The PO & Invoicing screen is limited to Admin and Finance in this release. Ask Finance or Admin to action it.", link: "dashboard" },
+      [R.OPERATIONS]: { do: "Wait for Finance to verify the client PO before creating the Job Card.", next: "Ask Sales and Finance to clear missing or amended PO evidence.", link: "dashboard" },
       [R.MANAGEMENT]: { do: "Management monitors PO exposure and cannot verify a PO or approve an amendment.", next: "Use the Dashboard and Reports.", link: "reports" },
       [R.CLIENT_VIEWER]: { do: "Submit the purchase order reference and amount for a quote of your organisation.", next: "Open the Client Portal.", link: "portal" }
     },
@@ -263,22 +265,22 @@ export const ARTICLES = Object.freeze([
   },
   {
     id: "invoicing",
-    version: "1.0",
+    version: "1.1",
     title: "Invoices and invoice readiness",
     keywords: ["invoice", "invoices", "invoicing", "billing", "invoice ready", "invoice blocked", "void", "pastel", "export invoice", "payment"],
     destination: "finance",
     sources: ["src/stateMachine.js (Invoiced)", "src/permissions.js (invoice, exportPastel)", "src/controllers/coreController.js"],
-    summary: "An invoice can only be raised when the dispatch, the verified PO and an approved Timesheet all exist and no amendment is outstanding.",
+    summary: "For signed-paper service work, ORAC links the job, verified PO and approved work evidence to the invoice issued in Sage Pastel.",
     statuses: [],
     evidence: [
-      "A dispatch card must exist.",
+      "A Job Card must exist.",
       "A verified PO with a reference is required.",
-      "At least one Supervisor_Approved Timesheet is required.",
+      "A service Job Card needs approved work evidence. A supply Job Card needs the applicable delivery evidence.",
       "An unresolved PO amendment blocks invoicing.",
       "Voiding an invoice requires a reason."
     ],
     roleParts: {
-      [R.FINANCE]: { do: "Raise invoices when all four conditions are met, void with a reason, and export for Pastel.", next: "Open PO & Invoicing and check the blocking condition named on the quote.", link: "finance" },
+      [R.FINANCE]: { do: "For a signed-paper invoice pack approved to invoice, issue the invoice in Sage Pastel and record the number, amounts and original invoice PDF on the ORAC invoice pack.", next: "Sales records delivery to the client. For a confirmed receipt, open PO & Invoicing, choose Invoices & payments, then View settlement on the invoice.", link: "finance" },
       [R.ADMIN]: { do: "Admin holds the same invoice and export permissions as Finance.", next: "Open PO & Invoicing.", link: "finance" },
       [R.MANAGEMENT]: { do: "Management sees invoice counts for visibility and cannot raise, void or export invoices.", next: "Use the Dashboard and Reports.", link: "reports" },
       [R.CLIENT_VIEWER]: { do: "You see invoices for your own organisation only.", next: "Open Documents for your invoice documents.", link: "documents" }
