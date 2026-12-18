@@ -247,7 +247,14 @@ const NEW_PERMISSIONS = {
   // Role-scoped evidence history, Supervisor review notes (never mutates raw events), and Timesheet evidence bridge.
   viewAttendanceHistory: [A, O, V, T],
   reviewAttendanceSession: [V],
-  viewAttendanceTimesheetEvidence: [A, O, V, T, S]
+  viewAttendanceTimesheetEvidence: [A, O, V, T, S],
+  // Office & Staff directory (lane 01). These gate endpoints only. An office APPOINTMENT never grants any of them:
+  // account permissions come from the login role alone. Technicians raise requests but do not browse staff.
+  viewOfficeDirectory: APPROVED_EMPLOYEE_ROLES.filter((role) => role !== roles.TECHNICIAN),
+  manageOfficeDirectory: [A],
+  // Scoped HR employment records (dates, status and two personal values). HR and Admin only.
+  viewStaffEmployment: [A, roles.HR],
+  manageStaffEmployment: [A, roles.HR]
 };
 const OVERLAYS = [
   { flag: "TIMESHEET_SALES_ACCESS",

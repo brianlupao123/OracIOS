@@ -1,5 +1,5 @@
 import { roles } from "../permissions.js";
-import { activeInvoicePayments, creditNoteRequestHash, invoiceTotalCents, paymentRequestHash, refreshSettlementStatus, settlementSummary } from "../invoiceSettlement.js";
+import { activeInvoicePayments, creditNoteRequestHash, invoiceTotalCents, paymentRequestHash, previewReceiptAllocation, refreshSettlementStatus, settlementSummary } from "../invoiceSettlement.js";
 import { isInvoiceInSalesPortfolio } from "./coreController.js";
 
 function getActor(req) {
@@ -236,4 +236,12 @@ export const voidInvoicePayment = (req, res) => {
   req.store.audit(req.db, actor, "invoice_payment", payment.id, "INVOICE_PAYMENT_REVERSED", beforePayment, payment);
   req.store.audit(req.db, actor, "invoice", invoice.id, "INVOICE_SETTLEMENT_UPDATED", beforeInvoice, invoice);
   return res.json({ success: true, data: payment, settlement });
+};
+
+// Read-only. Writes nothing, audits nothing: no cross-invoice receipt policy is approved.
+export const previewReceiptAllocationHandler = (req, res) => {
+  const actor = getActor(req);
+  if (!canSettle(actor)) return rejectUnauthorized(res);
+  res.set("Cache-Control", "no-store");
+  return res.json({ success: true, data: previewReceiptAllocation(req.db, req.body) });
 };

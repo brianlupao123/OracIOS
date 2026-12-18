@@ -1,0 +1,177 @@
+{
+  "schema": "orac-role-evidence/1",
+  "environment": "staging",
+  "candidate_sha": "97a1de408c8e94e33c1fcc164f1e605aed78dd74",
+  "api_build": "v74",
+  "note": "Transcribed from HANDOFF.md. No screenshots were in the pack, so every item is attested, not evidenced.",
+  "roles": {
+    "Admin": {
+      "account_alias": "staging Admin account",
+      "read_refusal": {
+        "signin": "passed",
+        "permitted_read": "passed",
+        "refusal": "passed",
+        "evidence": [{"kind":"attestation","source":"HANDOFF.md","attested_by":"operator report in HANDOFF.md","statement":"Authentication, one permitted read and one permission refusal passed on staging.","step":"signin"},{"kind":"attestation","source":"HANDOFF.md","attested_by":"operator report in HANDOFF.md","statement":"Authentication, one permitted read and one permission refusal passed on staging.","step":"permitted_read"},{"kind":"attestation","source":"HANDOFF.md","attested_by":"operator report in HANDOFF.md","statement":"Authentication, one permitted read and one permission refusal passed on staging.","step":"refusal"}]
+      },
+      "workflow": {
+        "status": "not_run",
+        "scenario": null,
+        "evidence": []
+      }
+    },
+    "Management": {
+      "account_alias": "staging Management account",
+      "read_refusal": {
+        "signin": "passed",
+        "permitted_read": "passed",
+        "refusal": "passed",
+        "evidence": [{"kind":"attestation","source":"HANDOFF.md","attested_by":"operator report in HANDOFF.md","statement":"Authentication, one permitted read and one permission refusal passed on staging.","step":"signin"},{"kind":"attestation","source":"HANDOFF.md","attested_by":"operator report in HANDOFF.md","statement":"Authentication, one permitted read and one permission refusal passed on staging.","step":"permitted_read"},{"kind":"attestation","source":"HANDOFF.md","attested_by":"operator report in HANDOFF.md","statement":"Authentication, one permitted read and one permission refusal passed on staging.","step":"refusal"}]
+      },
+      "workflow": {
+        "status": "passed",
+        "scenario": "fictional-client-job",
+        "evidence": [{"kind":"attestation","source":"HANDOFF.md","attested_by":"operator report in HANDOFF.md","statement":"Fictional Q-0028 / JOB-0010 / ORAC-UAT-INV-181226 job passed on staging.","step":"workflow:fictional-client-job"}]
+      }
+    },
+    "Sales": {
+      "account_alias": "staging Sales account",
+      "read_refusal": {
+        "signin": "passed",
+        "permitted_read": "passed",
+        "refusal": "passed",
+        "evidence": [{"kind":"attestation","source":"HANDOFF.md","attested_by":"operator report in HANDOFF.md","statement":"Authentication, one permitted read and one permission refusal passed on staging.","step":"signin"},{"kind":"attestation","source":"HANDOFF.md","attested_by":"operator report in HANDOFF.md","statement":"Authentication, one permitted read and one permission refusal passed on staging.","step":"permitted_read"},{"kind":"attestation","source":"HANDOFF.md","attested_by":"operator report in HANDOFF.md","statement":"Authentication, one permitted read and one permission refusal passed on staging.","step":"refusal"}]
+      },
+      "workflow": {
+        "status": "passed",
+        "scenario": "fictional-client-job",
+        "evidence": [{"kind":"attestation","source":"HANDOFF.md","attested_by":"operator report in HANDOFF.md","statement":"Fictional Q-0028 / JOB-0010 / ORAC-UAT-INV-181226 job passed on staging.","step":"workflow:fictional-client-job"}]
+      }
+    },
+    "Operations": {
+      "account_alias": "staging Operations account",
+      "read_refusal": {
+        "signin": "passed",
+        "permitted_read": "passed",
+        "refusal": "passed",
+        "evidence": [{"kind":"attestation","source":"HANDOFF.md","attested_by":"operator report in HANDOFF.md","statement":"Authentication, one permitted read and one permission refusal passed on staging.","step":"signin"},{"kind":"attestation","source":"HANDOFF.md","attested_by":"operator report in HANDOFF.md","statement":"Authentication, one permitted read and one permission refusal passed on staging.","step":"permitted_read"},{"kind":"attestation","source":"HANDOFF.md","attested_by":"operator report in HANDOFF.md","statement":"Authentication, one permitted read and one permission refusal passed on staging.","step":"refusal"}]
+      },
+      "workflow": {
+        "status": "passed",
+        "scenario": "fictional-client-job",
+        "evidence": [{"kind":"attestation","source":"HANDOFF.md","attested_by":"operator report in HANDOFF.md","statement":"Fictional Q-0028 / JOB-0010 / ORAC-UAT-INV-181226 job passed on staging.","step":"workflow:fictional-client-job"}]
+      }
+    },
+    "Technician": {
+      "account_alias": "staging Technician account",
+      "read_refusal": {
+        "signin": "passed",
+        "permitted_read": "passed",
+        "refusal": "passed",
+        "evidence": [{"kind":"attestation","source":"HANDOFF.md","attested_by":"operator report in HANDOFF.md","statement":"Authentication, one permitted read and one permission refusal passed on staging.","step":"signin"},{"kind":"attestation","source":"HANDOFF.md","attested_by":"operator report in HANDOFF.md","statement":"Authentication, one permitted read and one permission refusal passed on staging.","step":"permitted_read"},{"kind":"attestation","source":"HANDOFF.md","attested_by":"operator report in HANDOFF.md","statement":"Authentication, one permitted read and one permission refusal passed on staging.","step":"refusal"}]
+      },
+      "workflow": {
+        "status": "not_run",
+        "scenario": null,
+        "evidence": []
+      }
+    },
+    "Supervisor": {
+      "account_alias": "staging Supervisor account",
+      "read_refusal": {
+        "signin": "passed",
+        "permitted_read": "passed",
+        "refusal": "passed",
+        "evidence": [{"kind":"attestation","source":"HANDOFF.md","attested_by":"operator report in HANDOFF.md","statement":"Authentication, one permitted read and one permission refusal passed on staging.","step":"signin"},{"kind":"attestation","source":"HANDOFF.md","attested_by":"operator report in HANDOFF.md","statement":"Authentication, one permitted read and one permission refusal passed on staging.","step":"permitted_read"},{"kind":"attestation","source":"HANDOFF.md","attested_by":"operator report in HANDOFF.md","statement":"Authentication, one permitted read and one permission refusal passed on staging.","step":"refusal"}]
+      },
+      "workflow": {
+        "status": "passed",
+        "scenario": "fictional-client-job",
+        "evidence": [{"kind":"attestation","source":"HANDOFF.md","attested_by":"operator report in HANDOFF.md","statement":"Fictional Q-0028 / JOB-0010 / ORAC-UAT-INV-181226 job passed on staging.","step":"workflow:fictional-client-job"}]
+      }
+    },
+    "Finance": {
+      "account_alias": "staging Finance account",
+      "read_refusal": {
+        "signin": "passed",
+        "permitted_read": "passed",
+        "refusal": "passed",
+        "evidence": [{"kind":"attestation","source":"HANDOFF.md","attested_by":"operator report in HANDOFF.md","statement":"Authentication, one permitted read and one permission refusal passed on staging.","step":"signin"},{"kind":"attestation","source":"HANDOFF.md","attested_by":"operator report in HANDOFF.md","statement":"Authentication, one permitted read and one permission refusal passed on staging.","step":"permitted_read"},{"kind":"attestation","source":"HANDOFF.md","attested_by":"operator report in HANDOFF.md","statement":"Authentication, one permitted read and one permission refusal passed on staging.","step":"refusal"}]
+      },
+      "workflow": {
+        "status": "passed",
+        "scenario": "fictional-client-job",
+        "evidence": [{"kind":"attestation","source":"HANDOFF.md","attested_by":"operator report in HANDOFF.md","statement":"Fictional Q-0028 / JOB-0010 / ORAC-UAT-INV-181226 job passed on staging.","step":"workflow:fictional-client-job"}]
+      }
+    },
+    "Client Viewer": {
+      "account_alias": "staging Client Viewer account",
+      "read_refusal": {
+        "signin": "passed",
+        "permitted_read": "passed",
+        "refusal": "passed",
+        "evidence": [{"kind":"attestation","source":"HANDOFF.md","attested_by":"operator report in HANDOFF.md","statement":"Authentication, one permitted read and one permission refusal passed on staging.","step":"signin"},{"kind":"attestation","source":"HANDOFF.md","attested_by":"operator report in HANDOFF.md","statement":"Authentication, one permitted read and one permission refusal passed on staging.","step":"permitted_read"},{"kind":"attestation","source":"HANDOFF.md","attested_by":"operator report in HANDOFF.md","statement":"Authentication, one permitted read and one permission refusal passed on staging.","step":"refusal"}]
+      },
+      "workflow": {
+        "status": "passed",
+        "scenario": "fictional-client-job",
+        "evidence": [{"kind":"attestation","source":"HANDOFF.md","attested_by":"operator report in HANDOFF.md","statement":"Fictional Q-0028 / JOB-0010 / ORAC-UAT-INV-181226 job passed on staging.","step":"workflow:fictional-client-job"}]
+      }
+    },
+    "Procurement & Stores": {
+      "account_alias": "staging Procurement & Stores account",
+      "read_refusal": {
+        "signin": "passed",
+        "permitted_read": "passed",
+        "refusal": "passed",
+        "evidence": [{"kind":"attestation","source":"HANDOFF.md","attested_by":"operator report in HANDOFF.md","statement":"Authentication, one permitted read and one permission refusal passed on staging.","step":"signin"},{"kind":"attestation","source":"HANDOFF.md","attested_by":"operator report in HANDOFF.md","statement":"Authentication, one permitted read and one permission refusal passed on staging.","step":"permitted_read"},{"kind":"attestation","source":"HANDOFF.md","attested_by":"operator report in HANDOFF.md","statement":"Authentication, one permitted read and one permission refusal passed on staging.","step":"refusal"}]
+      },
+      "workflow": {
+        "status": "not_run",
+        "scenario": null,
+        "evidence": []
+      }
+    },
+    "Fleet & Facilities": {
+      "account_alias": "staging Fleet & Facilities account",
+      "read_refusal": {
+        "signin": "passed",
+        "permitted_read": "passed",
+        "refusal": "passed",
+        "evidence": [{"kind":"attestation","source":"HANDOFF.md","attested_by":"operator report in HANDOFF.md","statement":"Authentication, one permitted read and one permission refusal passed on staging.","step":"signin"},{"kind":"attestation","source":"HANDOFF.md","attested_by":"operator report in HANDOFF.md","statement":"Authentication, one permitted read and one permission refusal passed on staging.","step":"permitted_read"},{"kind":"attestation","source":"HANDOFF.md","attested_by":"operator report in HANDOFF.md","statement":"Authentication, one permitted read and one permission refusal passed on staging.","step":"refusal"}]
+      },
+      "workflow": {
+        "status": "not_run",
+        "scenario": null,
+        "evidence": []
+      }
+    },
+    "HSE & Quality": {
+      "account_alias": "staging HSE & Quality account",
+      "read_refusal": {
+        "signin": "passed",
+        "permitted_read": "passed",
+        "refusal": "passed",
+        "evidence": [{"kind":"attestation","source":"HANDOFF.md","attested_by":"operator report in HANDOFF.md","statement":"Authentication, one permitted read and one permission refusal passed on staging.","step":"signin"},{"kind":"attestation","source":"HANDOFF.md","attested_by":"operator report in HANDOFF.md","statement":"Authentication, one permitted read and one permission refusal passed on staging.","step":"permitted_read"},{"kind":"attestation","source":"HANDOFF.md","attested_by":"operator report in HANDOFF.md","statement":"Authentication, one permitted read and one permission refusal passed on staging.","step":"refusal"}]
+      },
+      "workflow": {
+        "status": "not_run",
+        "scenario": null,
+        "evidence": []
+      }
+    },
+    "Human Resources": {
+      "account_alias": "staging Human Resources account",
+      "read_refusal": {
+        "signin": "passed",
+        "permitted_read": "passed",
+        "refusal": "passed",
+        "evidence": [{"kind":"attestation","source":"HANDOFF.md","attested_by":"operator report in HANDOFF.md","statement":"Authentication, one permitted read and one permission refusal passed on staging.","step":"signin"},{"kind":"attestation","source":"HANDOFF.md","attested_by":"operator report in HANDOFF.md","statement":"Authentication, one permitted read and one permission refusal passed on staging.","step":"permitted_read"},{"kind":"attestation","source":"HANDOFF.md","attested_by":"operator report in HANDOFF.md","statement":"Authentication, one permitted read and one permission refusal passed on staging.","step":"refusal"}]
+      },
+      "workflow": {
+        "status": "not_run",
+        "scenario": null,
+        "evidence": []
+      }
+    }
+  }
+}

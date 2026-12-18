@@ -136,7 +136,7 @@ function SidebarGroup({ group, pathname, search, onNavigate, expanded, onToggle 
   const hasActive = group.items.some((item) => isPathActive(item, pathname));
   const open = hasActive || expanded;
   const listId = useId();
-  const single = group.items.length === 1;
+  const single = group.items.length === 1 && !["office","reports","people","requests"].includes(group.id);
 
   return (
     <div className="orac-sidebar-group">

@@ -1,6 +1,7 @@
 import { roles } from "../permissions.js";
 import { bookingNoticeVisible } from "../modules/internal-meetings/notices.js";
 import { resolveDestination } from "../notificationDestinations.js";
+import { DUE_REMINDER_TYPES } from "../services/officeDueReminders.js";
 
 const MAX_NOTIFICATIONS_RETURNED = 100;
 
@@ -24,6 +25,9 @@ export function getVisibleNotifications(db, jwtUser, now = Date.now()) {
 
   return db.notifications.filter(notif => {
     if (notif.type === "fleet_licence_expiry" && (notif.resolved_at || user.role !== roles.FLEET)) return false;
+    // HR employment expiry and Finance bills ORAC owes: only the targeted role, never once resolved.
+    const dueRole = Object.hasOwn(DUE_REMINDER_TYPES, notif.type) ? DUE_REMINDER_TYPES[notif.type] : null;
+    if (dueRole && (notif.resolved_at || user.role !== dueRole)) return false;
     if (notif.booking_notice) return bookingNoticeVisible(db, user, notif, now);
     const targetRoles = Array.isArray(notif.target_roles) ? notif.target_roles : [];
 

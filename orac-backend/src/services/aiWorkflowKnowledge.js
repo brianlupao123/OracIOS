@@ -23,8 +23,10 @@
 // role named here still exists and that destinations mirror the permissions.
 
 import { hasPermission, permissions, roles } from "../permissions.js";
+import { authorizeGuideDestination } from "./guideDestinations.js";
+import { ROLE_ARTICLES } from "./guideRoleArticles.js";
 
-export const CATALOG_VERSION = "1.0.3";
+export const CATALOG_VERSION = "1.1.0";
 export const CATALOG_SOURCE_BASELINE = "orac-portal-api@855620dfd95374aac3eb00248acd37450bd1cc49";
 export const APPROVAL_STATE = "Code-derived from enforcing source; owner approval pending";
 
@@ -57,8 +59,9 @@ export const DESTINATIONS = Object.freeze({
 export function authorizeDestination(actor, destinationId) {
   // Own-property check: ids such as "__proto__" or "constructor" must not resolve.
   const destination = typeof destinationId === "string" && Object.hasOwn(DESTINATIONS, destinationId) ? DESTINATIONS[destinationId] : null;
-  if (!destination || !actor?.is_active) return null;
-  if (!destination.roles.includes(actor.role)) return null;
+  if (!actor?.is_active) return null;
+  // Feature-gated routes and the four specialist roles live in guideDestinations.js.
+  if (!destination || !destination.roles.includes(actor.role)) return authorizeGuideDestination(actor, destinationId);
   if (destination.requires && !hasPermission(actor, destination.requires)) return null;
   return { id: destinationId, path: destination.path, label: destination.label };
 }
@@ -469,7 +472,9 @@ export const ARTICLES = Object.freeze([
       "At this release the web app has no screen for the Timesheet period pack, so it cannot be downloaded from the Documents or Reports pages."
     ],
     metrics: {}
-  }
+  },
+  // Role-scoped articles for the 12-role Guide (lane 03). See guideRoleArticles.js.
+  ...ROLE_ARTICLES
 ]);
 
 export const ARTICLES_BY_ID = Object.freeze(Object.fromEntries(ARTICLES.map((article) => [article.id, article])));

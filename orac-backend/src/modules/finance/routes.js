@@ -18,7 +18,7 @@ import {
 } from "../../controllers/salesPortfolioController.js";
 import {
   getInvoiceSettlement, recordInvoicePayment, voidInvoicePayment,
-  createInvoiceCreditNote, issueInvoiceCreditNote
+  createInvoiceCreditNote, issueInvoiceCreditNote, previewReceiptAllocationHandler
 } from "../../controllers/invoiceSettlementController.js";
 import {
   createLegacyInvoiceDraft, issueLegacyInvoiceDraft, listLegacyInvoiceDrafts
@@ -69,6 +69,7 @@ financeRouter.post("/invoices/:id/payments", idempotencyKeyMiddleware, validate(
 financeRouter.post("/invoices/:id/payments/:paymentId/void", validate(VoidInvoicePaymentSchema), voidInvoicePayment);
 financeRouter.post("/invoices/:id/credit-notes", idempotencyKeyMiddleware, validate(CreateInvoiceCreditNoteSchema), createInvoiceCreditNote);
 financeRouter.post("/credit-notes/:creditNoteId/issue", validate(IssueInvoiceCreditNoteSchema), issueInvoiceCreditNote);
+financeRouter.post("/receipt-allocation-preview", previewReceiptAllocationHandler); // read-only; no policy approved for writes
 
 // Legacy Invoice Drafts (on dispatch cards)
 financeRouter.get("/dispatch_cards/:id/legacy-invoice-drafts", listLegacyInvoiceDrafts);

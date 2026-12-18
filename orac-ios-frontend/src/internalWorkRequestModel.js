@@ -248,12 +248,14 @@ export function validateInternalRequestForm(form, option, limits, requesterRole)
 // are left out when empty because the server schema is strict.
 export function buildInternalRequestPayload(form = {}, option) {
   const recipient = recipientFor(form, option);
+  const office = typeof form.office_id === "string" && recipient ? form.office_id.trim() : "";
   if (option.technician_registration) {
     // Details only: the server writes the subject and description, and a
     // technician request takes no related record.
     const details = form.technician && typeof form.technician === "object" ? form.technician : {};
     const body = { request_type: option.request_type, payload: {} };
     for (const key of TECHNICIAN_DETAIL_KEYS) body.payload[key] = key === "trade" || key === "worker_type" ? String(details[key] ?? "") : cleanText(details[key]);
+    if (office) body.office_id = office;
     if (recipient) body.recipient_role = recipient;
     if (typeof form.priority === "string" && form.priority) body.priority = form.priority;
     return body;
@@ -263,6 +265,7 @@ export function buildInternalRequestPayload(form = {}, option) {
     subject: String(form.subject ?? "").trim(),
     description: String(form.description ?? "").trim()
   };
+  if (office) payload.office_id = office;
   if (recipient) payload.recipient_role = recipient;
   if (typeof form.priority === "string" && form.priority) payload.priority = form.priority;
   const type = typeof form.related_entity_type === "string" ? form.related_entity_type : "";

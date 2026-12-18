@@ -26,8 +26,12 @@ import { getSummary, exportPastel, getCollection, reactivateEntity, deactivateEn
 import { getPastelReviewQuotes, getPastelReviewInvoiceReady, previewLeadImport, commitLeadImport, getOperationalAnalytics } from "../../controllers/operationalDataController.js";
 import { getPastelReviewOpenOrdersCsv } from "../../controllers/financeOpenOrdersController.js";
 import { getRetentionPreview } from "../../controllers/retentionController.js";
+import officeDirectoryRouter from "../office-directory/routes.js";
 
 const adminRouter = Router();
+
+// Office & Staff directory: offices, activities, dated appointments, approved import, request-routing offices.
+adminRouter.use(officeDirectoryRouter);
 
 // B9: report-only retention preview. No deletion path exists here or anywhere
 // this route leads -- see retentionController.js.

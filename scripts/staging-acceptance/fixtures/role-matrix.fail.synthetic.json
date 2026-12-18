@@ -1,0 +1,191 @@
+{
+  "schema": "orac-role-evidence/1",
+  "synthetic": true,
+  "environment": "staging",
+  "candidate_sha": "0123456789abcdef0123456789abcdef01234567",
+  "api_build": "fictional",
+  "roles": {
+    "Admin": {
+      "account_alias": "UAT Admin (fictional)",
+      "read_refusal": {
+        "signin": "passed",
+        "permitted_read": "passed",
+        "refusal": "passed",
+        "evidence": [{"kind":"screenshot","id":"SHOT-admin-signin","file":"admin-signin.png","sha256":"f968d502420a179dd53e9478a267d2e142e3bf33708213a5f8906cfc633e1f51","captured_at":"2026-12-18T08:00:00Z","captured_by":"Fictional Supervisor","role":"Admin","environment":"staging","candidate_sha":"0123456789abcdef0123456789abcdef01234567","step":"signin"},{"kind":"screenshot","id":"SHOT-admin-permittedread","file":"admin-permitted-read.png","sha256":"c14d9c1599414ea1ac107a0cb102581563bcd30ff32ef9660f34ad3ec7e4e091","captured_at":"2026-12-18T08:01:00Z","captured_by":"Fictional Supervisor","role":"Admin","environment":"staging","candidate_sha":"0123456789abcdef0123456789abcdef01234567","step":"permitted_read"},{"kind":"screenshot","id":"SHOT-admin-refusal","file":"admin-refusal.png","sha256":"8037ec87c2c0623e8dbb1a679c8945a51d3c34917bbfed2c0d4f84077d142581","captured_at":"2026-12-18T08:02:00Z","captured_by":"Fictional Supervisor","role":"Admin","environment":"staging","candidate_sha":"0123456789abcdef0123456789abcdef01234567","step":"refusal"}]
+      },
+      "workflow": {
+        "status": "not_run",
+        "scenario": null,
+        "evidence": []
+      }
+    },
+    "Management": {
+      "account_alias": "UAT Management (fictional)",
+      "read_refusal": {
+        "signin": "passed",
+        "permitted_read": "passed",
+        "refusal": "passed",
+        "evidence": [{"kind":"screenshot","id":"SHOT-management-signin","file":"management-signin.png","sha256":"efb3877255098c694e92270f62c03165c6b937877d18bec17ecaeba2d12c84c0","captured_at":"2026-12-18T08:04:00Z","captured_by":"Fictional Supervisor","role":"Management","environment":"staging","candidate_sha":"0123456789abcdef0123456789abcdef01234567","step":"signin"},{"kind":"screenshot","id":"SHOT-management-permittedread","file":"management-permitted-read.png","sha256":"72cfb2a6530e81320424873a7d2a9797ce71c73bbf8b7644c6b14996f81c2060","captured_at":"2026-12-18T08:05:00Z","captured_by":"Fictional Supervisor","role":"Management","environment":"staging","candidate_sha":"0123456789abcdef0123456789abcdef01234567","step":"permitted_read"},{"kind":"screenshot","id":"SHOT-management-refusal","file":"management-refusal.png","sha256":"a1fe3262d60e73f4b1cdb887f3cc4c0cfbe7d764ba5ef22d33688e71c98b55c4","captured_at":"2026-12-18T08:06:00Z","captured_by":"Fictional Supervisor","role":"Management","environment":"staging","candidate_sha":"0123456789abcdef0123456789abcdef01234567","step":"refusal"}]
+      },
+      "workflow": {
+        "status": "not_run",
+        "scenario": "fictional-client-job",
+        "evidence": []
+      }
+    },
+    "Sales": {
+      "account_alias": "UAT Sales (fictional)",
+      "read_refusal": {
+        "signin": "passed",
+        "permitted_read": "passed",
+        "refusal": "passed",
+        "evidence": [{"kind":"screenshot","id":"SHOT-sales-signin","file":"sales-signin.png","sha256":"908d0a1f4d157df5c31c6df76b946bbf19eadcca5b9ab7ebe7a5962974803ff8","captured_at":"2026-12-18T08:08:00Z","captured_by":"Fictional Supervisor","role":"Sales","environment":"staging","candidate_sha":"0123456789abcdef0123456789abcdef01234567","step":"signin"},{"kind":"screenshot","id":"SHOT-sales-permittedread","file":"sales-permitted-read.png","sha256":"544e78322c95fd204f1b299e5131b85e15801b511c653d10c6cb676b6d025a9f","captured_at":"2026-12-18T08:09:00Z","captured_by":"Fictional Supervisor","role":"Sales","environment":"staging","candidate_sha":"ffffffffffffffffffffffffffffffffffffffff","step":"permitted_read"},{"kind":"screenshot","id":"SHOT-sales-refusal","file":"sales-refusal.png","sha256":"c6c1f12f7a0600d2e1169bcc2714d631c0c812a89403b8c055d93923d5d5b38f","captured_at":"2026-12-18T08:10:00Z","captured_by":"Fictional Supervisor","role":"Sales","environment":"staging","candidate_sha":"0123456789abcdef0123456789abcdef01234567","step":"refusal"}]
+      },
+      "workflow": {
+        "status": "passed",
+        "scenario": "fictional-client-job",
+        "evidence": [{"kind":"screenshot","id":"SHOT-sales-workflowfictionalclientjob","file":"sales-workflow.png","sha256":"1ad7c1a98d7cd45d3bc0e3d992668e053c673aa1c639655881b73b030e4c9c3f","captured_at":"2026-12-18T08:11:00Z","captured_by":"Fictional Supervisor","role":"Sales","environment":"staging","candidate_sha":"0123456789abcdef0123456789abcdef01234567","step":"workflow:fictional-client-job"}]
+      }
+    },
+    "Operations": {
+      "account_alias": "UAT Operations (fictional)",
+      "read_refusal": {
+        "signin": "passed",
+        "permitted_read": "passed",
+        "refusal": "passed",
+        "evidence": [{"kind":"screenshot","id":"SHOT-operations-signin","file":"operations-signin.png","sha256":"f17b9c3402a71539216d77ecbc1958eca39e1df0ce048d28ce4e52fda902d3c9","captured_at":"2026-12-18T08:12:00Z","captured_by":"Fictional Supervisor","role":"Operations","environment":"staging","candidate_sha":"0123456789abcdef0123456789abcdef01234567","step":"signin"},{"kind":"screenshot","id":"SHOT-operations-permittedread","file":"operations-permitted-read.png","sha256":"0bf0c8edfb84b9e3a396bff2f32337677d0e7a71673c949708102fe94ae54c15","captured_at":"2026-12-18T08:13:00Z","captured_by":"Fictional Supervisor","role":"Operations","environment":"staging","candidate_sha":"0123456789abcdef0123456789abcdef01234567","step":"permitted_read"},{"kind":"screenshot","id":"SHOT-operations-refusal","file":"operations-refusal.png","sha256":"91376bd08eabf8daaa4582501ca037ccf8b7b3877d08906bbfc8e7cced846def","captured_at":"2026-12-18T08:14:00Z","captured_by":"Fictional Supervisor","role":"Operations","environment":"staging","candidate_sha":"0123456789abcdef0123456789abcdef01234567","step":"refusal"}]
+      },
+      "workflow": {
+        "status": "not_run",
+        "scenario": "fictional-client-job",
+        "evidence": []
+      }
+    },
+    "Technician": {
+      "account_alias": "UAT Technician (fictional)",
+      "read_refusal": {
+        "signin": "passed",
+        "permitted_read": "passed",
+        "refusal": "passed",
+        "evidence": [{"kind":"screenshot","id":"SHOT-technician-signin","file":"technician-signin.png","sha256":"0000000000000000000000000000000000000000000000000000000000000000","captured_at":"2026-12-18T08:16:00Z","captured_by":"Fictional Supervisor","role":"Technician","environment":"staging","candidate_sha":"0123456789abcdef0123456789abcdef01234567","step":"signin"},{"kind":"screenshot","id":"SHOT-technician-permittedread","file":"technician-permitted-read.png","sha256":"72757725cf597ca614d2464bf59e9a034830d6f3deb689e621b42dfce9d0639c","captured_at":"2026-12-18T08:17:00Z","captured_by":"Fictional Supervisor","role":"Technician","environment":"staging","candidate_sha":"0123456789abcdef0123456789abcdef01234567","step":"permitted_read"},{"kind":"screenshot","id":"SHOT-technician-refusal","file":"technician-refusal.png","sha256":"21c26db4e7f70dc6fc0818b4534684e7da52d2b8aaa0b1043dde33026ee55178","captured_at":"2026-12-18T08:18:00Z","captured_by":"Fictional Supervisor","role":"Technician","environment":"staging","candidate_sha":"0123456789abcdef0123456789abcdef01234567","step":"refusal"}]
+      },
+      "workflow": {
+        "status": "not_run",
+        "scenario": null,
+        "evidence": []
+      }
+    },
+    "Supervisor": {
+      "account_alias": "UAT Supervisor (fictional)",
+      "read_refusal": {
+        "signin": "passed",
+        "permitted_read": "passed",
+        "refusal": "passed",
+        "evidence": [{"kind":"screenshot","id":"SHOT-supervisor-signin","file":"supervisor-signin.png","sha256":"c57e370395a4af96d22ddec91d0d475311de2a0bef50c2f509d86b9f47e88485","captured_at":"2026-12-18T08:20:00Z","captured_by":"Fictional Supervisor","role":"Supervisor","environment":"staging","candidate_sha":"0123456789abcdef0123456789abcdef01234567","step":"signin"},{"kind":"screenshot","id":"SHOT-supervisor-permittedread","file":"supervisor-permitted-read.png","sha256":"2be819f193340e445574587b438622c42327a9d19ea056f57deca7fad55dc005","captured_at":"2026-12-18T08:21:00Z","captured_by":"Fictional Supervisor","role":"Supervisor","environment":"staging","candidate_sha":"0123456789abcdef0123456789abcdef01234567","step":"permitted_read"},{"kind":"screenshot","id":"SHOT-supervisor-refusal","file":"supervisor-refusal.png","sha256":"2fae64742dfe09cf3e55df6117fd5ce7c59ff89bcd68629e299b9907f1e84e62","captured_at":"2026-12-18T08:22:00Z","captured_by":"Fictional Supervisor","role":"Supervisor","environment":"staging","candidate_sha":"0123456789abcdef0123456789abcdef01234567","step":"refusal"}]
+      },
+      "workflow": {
+        "status": "not_run",
+        "scenario": "fictional-client-job",
+        "evidence": []
+      }
+    },
+    "Finance": {
+      "account_alias": "UAT Finance (fictional)",
+      "read_refusal": {
+        "signin": "passed",
+        "permitted_read": "passed",
+        "refusal": "failed",
+        "evidence": [{"kind":"screenshot","id":"SHOT-finance-signin","file":"finance-signin.png","sha256":"d02a69a116500d41d3d6caf05c5e965c1bacd658d87c9cd28bd3f2684ff7a58a","captured_at":"2026-12-18T08:24:00Z","captured_by":"Fictional Supervisor","role":"Finance","environment":"staging","candidate_sha":"0123456789abcdef0123456789abcdef01234567","step":"signin"},{"kind":"screenshot","id":"SHOT-finance-permittedread","file":"finance-permitted-read.png","sha256":"31e509221bca1e61d0e02af4342fb80a66a2b94a45915fb9714d7891f7adfcc1","captured_at":"2026-12-18T08:25:00Z","captured_by":"Fictional Supervisor","role":"Finance","environment":"staging","candidate_sha":"0123456789abcdef0123456789abcdef01234567","step":"permitted_read"},{"kind":"screenshot","id":"SHOT-finance-refusal","file":"finance-refusal.png","sha256":"bc38ba991cb6252cca851779844fcfd6010dd02a9802238c9f7e91205da33948","captured_at":"2026-12-18T08:26:00Z","captured_by":"Fictional Supervisor","role":"Finance","environment":"staging","candidate_sha":"0123456789abcdef0123456789abcdef01234567","step":"refusal"}]
+      },
+      "workflow": {
+        "status": "not_run",
+        "scenario": "fictional-client-job",
+        "evidence": []
+      }
+    },
+    "Client Viewer": {
+      "account_alias": "UAT Client Viewer (fictional)",
+      "read_refusal": {
+        "signin": "passed",
+        "permitted_read": "passed",
+        "refusal": "passed",
+        "evidence": [{"kind":"screenshot","id":"SHOT-client-viewer-signin","file":"client-viewer-signin.png","sha256":"17bd150d2766f041e35b7d0460f8d8bb672fbb15f9b4e4956fd8152554bd5bb8","captured_at":"2026-12-18T08:28:00Z","captured_by":"Fictional Supervisor","role":"Client Viewer","environment":"staging","candidate_sha":"0123456789abcdef0123456789abcdef01234567","step":"signin"},{"kind":"screenshot","id":"SHOT-client-viewer-permittedread","file":"client-viewer-permitted-read.png","sha256":"2f07d49d0fe66073e87dfc92e8e4a810e8261b4e34e0d60a89b768c6fbbf568b","captured_at":"2026-12-18T08:29:00Z","captured_by":"Fictional Supervisor","role":"Client Viewer","environment":"staging","candidate_sha":"0123456789abcdef0123456789abcdef01234567","step":"permitted_read"},{"kind":"screenshot","id":"SHOT-client-viewer-refusal","file":"client-viewer-refusal.png","sha256":"51f4cc976494c779fb7a01b9f9f9eee926bb361c627ef2c72427c2b2ab3132e6","captured_at":"2026-12-18T08:30:00Z","captured_by":"Fictional Supervisor","role":"Client Viewer","environment":"staging","candidate_sha":"0123456789abcdef0123456789abcdef01234567","step":"refusal"}]
+      },
+      "workflow": {
+        "status": "not_run",
+        "scenario": "fictional-client-job",
+        "evidence": []
+      }
+    },
+    "Procurement & Stores": {
+      "account_alias": "UAT Procurement & Stores (fictional)",
+      "read_refusal": {
+        "signin": "passed",
+        "permitted_read": "passed",
+        "refusal": "passed",
+        "evidence": [{"kind":"screenshot","id":"SHOT-procurement-and-stores-signin","file":"procurement-and-stores-signin.png","sha256":"8e0548c715a783081369cc36dd260b40efec35426ff78794b2e87fed202a0829","captured_at":"2026-12-18T08:32:00Z","captured_by":"Fictional Supervisor","role":"Procurement & Stores","environment":"staging","candidate_sha":"0123456789abcdef0123456789abcdef01234567","step":"signin"},{"kind":"screenshot","id":"SHOT-procurement-and-stores-permittedread","file":"procurement-and-stores-permitted-read.png","sha256":"1f6181522bc3b1e86bacca1b831e8f5704303311cb7dc851681ba34fcf9b83bd","captured_at":"2026-12-18T08:33:00Z","captured_by":"Fictional Supervisor","role":"Procurement & Stores","environment":"staging","candidate_sha":"0123456789abcdef0123456789abcdef01234567","step":"permitted_read"},{"kind":"screenshot","id":"SHOT-procurement-and-stores-refusal","file":"procurement-and-stores-refusal.png","sha256":"e9a317a8fd5ccb03c90bce592c765368295ff67c32d0faab8b3e009a2dd50f66","captured_at":"2026-12-18T08:34:00Z","captured_by":"Fictional Supervisor","role":"Procurement & Stores","environment":"staging","candidate_sha":"0123456789abcdef0123456789abcdef01234567","step":"refusal"}]
+      },
+      "workflow": {
+        "status": "not_run",
+        "scenario": null,
+        "evidence": []
+      }
+    },
+    "Fleet & Facilities": {
+      "account_alias": "UAT Fleet & Facilities (fictional)",
+      "read_refusal": {
+        "signin": "passed",
+        "permitted_read": "passed",
+        "refusal": "passed",
+        "evidence": [{"kind":"screenshot","id":"SHOT-fleet-and-facilities-signin","file":"fleet-and-facilities-signin.png","sha256":"79042f0046ff07c0653f4dcb403a15d2340df97def1f19cebfb7cd03cfa2477f","captured_at":"2026-12-18T08:36:00Z","captured_by":"Fictional Supervisor","role":"Fleet & Facilities","environment":"staging","candidate_sha":"0123456789abcdef0123456789abcdef01234567","step":"signin"},{"kind":"screenshot","id":"SHOT-fleet-and-facilities-permittedread","file":"fleet-and-facilities-permitted-read.png","sha256":"dfe448577c80386d5bfe3b17392a87f03991f1b90eda7223f7c7ece3dd4fd6f4","captured_at":"2026-12-18T08:37:00Z","captured_by":"Fictional Supervisor","role":"Fleet & Facilities","environment":"staging","candidate_sha":"0123456789abcdef0123456789abcdef01234567","step":"permitted_read"},{"kind":"screenshot","id":"SHOT-fleet-and-facilities-refusal","file":"fleet-and-facilities-refusal.png","sha256":"f57d44a1f2564be2b6fcf155d8a6b5a74aabdf9dc3864b24c90510566e9b84ff","captured_at":"2026-12-18T08:38:00Z","captured_by":"Fictional Supervisor","role":"Fleet & Facilities","environment":"staging","candidate_sha":"0123456789abcdef0123456789abcdef01234567","step":"refusal"}]
+      },
+      "workflow": {
+        "status": "not_run",
+        "scenario": null,
+        "evidence": []
+      }
+    },
+    "HSE & Quality": {
+      "account_alias": "UAT HSE & Quality (fictional)",
+      "read_refusal": {
+        "signin": "passed",
+        "permitted_read": "passed",
+        "refusal": "passed",
+        "evidence": [{"kind":"screenshot","id":"SHOT-hse-and-quality-signin","file":"hse-and-quality-signin.png","sha256":"3eaa36c7d5d5da6ced33c9ebc19b259c6961d4b69522391e312de87296376763","captured_at":"2026-12-18T08:40:00Z","captured_by":"Fictional Supervisor","role":"HSE & Quality","environment":"staging","candidate_sha":"0123456789abcdef0123456789abcdef01234567","step":"signin"},{"kind":"screenshot","id":"SHOT-hse-and-quality-permittedread","file":"hse-and-quality-permitted-read.png","sha256":"ee954ce7ed0bf7da7ffa15366d9989bf4a3b547284f8cc5ecca17e0c7d23ed23","captured_at":"2026-12-18T08:41:00Z","captured_by":"Fictional Supervisor","role":"HSE & Quality","environment":"staging","candidate_sha":"0123456789abcdef0123456789abcdef01234567","step":"permitted_read"},{"kind":"screenshot","id":"SHOT-hse-and-quality-refusal","file":"hse-and-quality-refusal.png","sha256":"31601c342488dd4bd6236148215c71623f85529b79aad614b7dbc8843c3ce49e","captured_at":"2026-12-18T08:42:00Z","captured_by":"Fictional Supervisor","role":"HSE & Quality","environment":"staging","candidate_sha":"0123456789abcdef0123456789abcdef01234567","step":"refusal"}]
+      },
+      "workflow": {
+        "status": "not_run",
+        "scenario": null,
+        "evidence": []
+      }
+    },
+    "Human Resources": {
+      "account_alias": "UAT Human Resources (fictional)",
+      "read_refusal": {
+        "signin": "passed",
+        "permitted_read": "passed",
+        "refusal": "passed",
+        "evidence": [{"kind":"screenshot","id":"SHOT-human-resources-signin","file":"human-resources-signin.png","sha256":"a520d60ed5c77a96ab9bc7671fc99089fc69af030600e29fa37481eef2fd36bc","captured_at":"2026-12-18T08:44:00Z","captured_by":"Fictional Supervisor","role":"Human Resources","environment":"staging","candidate_sha":"0123456789abcdef0123456789abcdef01234567","step":"signin"},{"kind":"screenshot","id":"SHOT-human-resources-permittedread","file":"human-resources-permitted-read.png","sha256":"a982d5246652ce532f8ecceac54c6bbe61469422ae5009962deeb4ec4cc54b03","captured_at":"2026-12-18T08:45:00Z","captured_by":"Fictional Supervisor","role":"Human Resources","environment":"staging","candidate_sha":"0123456789abcdef0123456789abcdef01234567","step":"permitted_read"},{"kind":"screenshot","id":"SHOT-human-resources-refusal","file":"human-resources-refusal.png","sha256":"ec5ef02c6e92cd86bb9ed93655a77e0551e8243fafba1d7a0c2aa9453ecdc39e","captured_at":"2026-12-18T08:46:00Z","captured_by":"Fictional Supervisor","role":"Human Resources","environment":"staging","candidate_sha":"0123456789abcdef0123456789abcdef01234567","step":"refusal"}]
+      },
+      "workflow": {
+        "status": "not_run",
+        "scenario": null,
+        "evidence": []
+      }
+    },
+    "Super Admin": {
+      "account_alias": "UAT Admin (fictional)",
+      "read_refusal": {
+        "signin": "passed",
+        "permitted_read": "passed",
+        "refusal": "passed",
+        "evidence": [{"kind":"screenshot","id":"SHOT-admin-signin","file":"admin-signin.png","sha256":"f968d502420a179dd53e9478a267d2e142e3bf33708213a5f8906cfc633e1f51","captured_at":"2026-12-18T08:00:00Z","captured_by":"Fictional Supervisor","role":"Admin","environment":"staging","candidate_sha":"0123456789abcdef0123456789abcdef01234567","step":"signin"},{"kind":"screenshot","id":"SHOT-admin-permittedread","file":"admin-permitted-read.png","sha256":"c14d9c1599414ea1ac107a0cb102581563bcd30ff32ef9660f34ad3ec7e4e091","captured_at":"2026-12-18T08:01:00Z","captured_by":"Fictional Supervisor","role":"Admin","environment":"staging","candidate_sha":"0123456789abcdef0123456789abcdef01234567","step":"permitted_read"},{"kind":"screenshot","id":"SHOT-admin-refusal","file":"admin-refusal.png","sha256":"8037ec87c2c0623e8dbb1a679c8945a51d3c34917bbfed2c0d4f84077d142581","captured_at":"2026-12-18T08:02:00Z","captured_by":"Fictional Supervisor","role":"Admin","environment":"staging","candidate_sha":"0123456789abcdef0123456789abcdef01234567","step":"refusal"}]
+      },
+      "workflow": {
+        "status": "not_run",
+        "scenario": null,
+        "evidence": []
+      }
+    }
+  }
+}

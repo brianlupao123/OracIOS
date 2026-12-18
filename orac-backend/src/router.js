@@ -1,3 +1,5 @@
+import { createOfficeOperationsRouter } from "./modules/office-operations/routes.js";
+import { readOfficeDirectory } from "./modules/office-directory/directoryReader.js";
 /**
  * ORAC Enterprise Router — Modular Architecture
  *
@@ -82,6 +84,7 @@ router.use(adminRoutes);
 router.use(commercialRoutes);
 router.use(documentsRoutes);
 router.use(financeRoutes);
+router.use("/office-operations", createOfficeOperationsRouter({ readDirectory: readOfficeDirectory }));
 router.use(fleetRoutes);
 router.use(hseRoutes);
 router.use(hrRoutes);

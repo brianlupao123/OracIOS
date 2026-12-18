@@ -28,6 +28,7 @@ const InventoryPage = lazy(() => import("./pages/InventoryPage.jsx"));
 const ProcurementPage = lazy(() => import("./pages/ProcurementPage.jsx"));
 const FleetManagementPage = lazy(() => import("./pages/FleetManagementPage.jsx"));
 const HseCompliancePage = lazy(() => import("./pages/HseCompliancePage.jsx"));
+const OfficePage = lazy(() => import("./features/office-directory/OfficePage.jsx"));
 const ArtisanVaultPage = lazy(() => import("./pages/ArtisanVaultPage.jsx"));
 const VirtualSurveysPage = lazy(() => import("./pages/VirtualSurveysPage.jsx"));
 const ClientFeedbackPage = lazy(() => import("./pages/ClientFeedbackPage.jsx"));
@@ -156,6 +157,9 @@ export default function App() {
             <Route path="/hse" element={<GuardedRoute user={user} path="/hse"><HseCompliancePage user={user} /></GuardedRoute>} />
           </>
         )}
+        <Route path="/employment" element={<GuardedRoute user={user} path="/employment"><OfficePage key={user?.id + "/employment"} path="/employment"/></GuardedRoute>} />
+        <Route path="/office-report" element={<GuardedRoute user={user} path="/office-report"><OfficePage key={user?.id + "/office-report"} path="/office-report"/></GuardedRoute>} />
+        <Route path="/bills" element={<GuardedRoute user={user} path="/bills"><OfficePage key={user?.id + "/bills"} path="/bills"/></GuardedRoute>} />
         {artisanVaultEnabled() && (
           <Route path="/artisans" element={<GuardedRoute user={user} path="/artisans"><ArtisanVaultPage user={user} /></GuardedRoute>} />
         )}

@@ -1,3 +1,4 @@
+import { GUIDE_FEATURE_DESTINATIONS, withGuideFeatures } from "../src/services/guideDestinations.js";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { existsSync, readFileSync } from "node:fs";
@@ -595,7 +596,7 @@ test("audit stores structured outcome data only, never the question or answer te
   assert.equal(audit.newValues.outcome, "answered");
   assert.deepEqual(audit.newValues.article_versions, ["1.0"]);
   assert.ok(Array.isArray(audit.newValues.link_ids));
-  assert.equal(audit.newValues.catalog_version, "1.0.3");
+  assert.equal(audit.newValues.catalog_version, "1.1.0");
 });
 
 // ---------------------------------------------------------------------------
@@ -607,15 +608,15 @@ test("every article names valid roles, sources that exist, and only links its ro
     assert.ok(!ids.has(article.id), `duplicate article ${article.id}`);
     ids.add(article.id);
     assert.match(article.version, /^\d+\.\d+$/);
-    assert.ok(DESTINATIONS[article.destination]);
+    assert.ok(DESTINATIONS[article.destination] || GUIDE_FEATURE_DESTINATIONS[article.destination], article.id);
     assert.ok(article.sources.length > 0);
     for (const source of article.sources) {
       const path = source.split(" (")[0];
       assert.ok(existsSync(new URL(`../${path}`, import.meta.url)), `${article.id}: source ${path} must exist`);
     }
     for (const [role, part] of Object.entries(article.roleParts)) {
-      assert.ok(ALL_ROLES.includes(role), `${article.id}: unknown role ${role}`);
-      assert.ok(authorizeDestination({ role, is_active: true }, part.link), `${article.id}: ${role} cannot open ${part.link}`);
+      assert.ok(Object.values(roles).includes(role), `${article.id}: unknown role ${role}`);
+      assert.ok(withGuideFeatures({ procurement:true, fleetHse:true, artisanVault:true }, () => authorizeDestination({ role, is_active: true }, part.link)), `${article.id}: ${role} cannot open ${part.link}`);
       assert.ok(part.do && part.next);
     }
     for (const role of Object.keys(article.metrics)) assert.ok(Object.hasOwn(article.roleParts, role), `${article.id}: metrics for ${role} without a role part`);

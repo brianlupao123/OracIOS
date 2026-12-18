@@ -1,3 +1,5 @@
+import { officeApi } from "../features/office-directory/client.js";
+import OfficeDirectoryPanel from "../features/office-directory/OfficeDirectoryPanel.jsx";
 import React, { useEffect, useMemo, useState } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import { collections, admin, totp } from "../api/client.js";
@@ -253,6 +255,7 @@ export default function AdminPage({ user }) {
 
   const tabs = [
     canManageUsers && { id: "users", label: "User management" },
+    canManageUsers && { id: "offices", label: "Offices & appointments" },
     canManageClients && { id: "clients", label: "Client directory" },
     canManageUsers && { id: "access-requests", label: "Access requests" },
     (canManageUsers || canManageProfile) && { id: "analytics", label: "Analytics" },
@@ -283,6 +286,7 @@ export default function AdminPage({ user }) {
 
       <div className="pt-2" role="tabpanel" id={`panel-${activeTab}`} aria-labelledby={`tab-${activeTab}`} tabIndex={-1}>
 
+        {activeTab === "offices" && canManageUsers && <OfficeDirectoryPanel api={officeApi} />}
         {activeTab === "users" && canManageUsers && (
           <div className="space-y-4">
             <div className="flex flex-wrap items-center justify-between gap-3">

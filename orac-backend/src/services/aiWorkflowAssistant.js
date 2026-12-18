@@ -20,6 +20,8 @@ import {
   articlesForRole,
   authorizeDestination
 } from "./aiWorkflowKnowledge.js";
+import { guideFeatureEnabled } from "./guideDestinations.js";
+import { GUIDE_PROCEDURAL_PATTERN } from "./guideQuestions.js";
 
 export const LABEL_GUIDANCE = "Workflow guidance";
 export const LABEL_DECLINED = "Declined";
@@ -189,7 +191,9 @@ function composeGuidance(actor, payload, article, claimFactory, generatedAt) {
   if (article.statuses.length) blocks.push(`Status meanings:\n${article.statuses.map(([name, meaning]) => `- ${name}: ${meaning}`).join("\n")}`);
   if (article.evidence.length) blocks.push(`Evidence and controls:\n${article.evidence.map((line) => `- ${line}`).join("\n")}`);
   blocks.push(`Next: ${part.next}`);
+  if (article.feature && !guideFeatureEnabled(article.feature)) blocks.push("Screen availability: ORAC could not confirm that this screen is enabled in the current configuration, so no Open button is shown. The steps above apply once it is enabled.");
   if (article.knownLimits.length) blocks.push(`Known limits in this release:\n${article.knownLimits.map((line) => `- ${line}`).join("\n")}`);
+  if (article.coverage?.length) blocks.push(`Not covered by this guide:\n${article.coverage.map((line) => `- ${line}`).join("\n")}`);
   if (live.lines.length) blocks.push(`Live evidence (your scoped summary, ${generatedAt}):\n${live.lines.map((line) => `- ${line}`).join("\n")}`);
   blocks.push(`Source: ORAC workflow guide "${article.id}" v${article.version}, catalog ${CATALOG_VERSION}. ${APPROVAL_STATE}. Enforced by: ${article.sources.join("; ")}.`);
   return {
@@ -278,7 +282,7 @@ export function buildWorkflowReply({ actor, question, payload, lastContext = nul
     return null;
   }
 
-  const procedural = PROCEDURAL_PATTERN.test(text);
+  const procedural = PROCEDURAL_PATTERN.test(text) || GUIDE_PROCEDURAL_PATTERN.test(text);
   if (!procedural || !matches.length) return null;
 
   const eligible = Object.hasOwn(matches[0].article.roleParts, actor.role) ? matches[0] : null;

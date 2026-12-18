@@ -89,6 +89,9 @@ export const DESTINATIONS = Object.freeze({
     label: "Invoice readiness",
     routes: Object.fromEntries([ADMIN, SALES, FINANCE].map((role) => [role, { path: "/invoice-readiness" }]))
   },
+  finance_due_item: {
+    collection: "finance_due_items", label: "Bills due", routes: { [FINANCE]: { path: "/bills" } }
+  },
   invoice: {
     collection: "invoices",
     label: "PO & Invoicing",

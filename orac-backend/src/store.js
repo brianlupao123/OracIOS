@@ -273,6 +273,7 @@ export const DEFAULT_COMPANY_PROFILE = Object.freeze({
 });
 
 export const SCHEMA_COLLECTIONS = [
+  "offices", "office_activities", "office_appointments", "staff_employment_records", "office_import_batches", "finance_due_items",
   "users", "clients", "mine_sites", "plants", "plant_sections", "equipment_tags",
   "catalog_items", "rate_book_versions", "leads", "idempotency_keys", "import_jobs", "quotes", "quote_lines",
   "purchase_orders", "po_amendments", "po_amendment_requests", "invoice_packs", "dispatch_cards", "customer_deliveries", "customer_delivery_attachments", "field_worksheets", "paper_files",

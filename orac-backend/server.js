@@ -16,6 +16,11 @@ import { securityHeaders } from "./src/middleware/securityHeaders.js";
 import { createPublicEndpointLimits } from "./src/middleware/rateLimit.js";
 import { createCors } from "./src/middleware/cors.js";
 import { errorHandler } from "./src/middleware/errorHandler.js";
+import { readOfficeDirectory } from "./src/modules/office-directory/directoryReader.js";
+import { updateOfficeDueReminders } from "./src/services/officeDueReminders.js";
+import { setGuideFeatureResolver } from "./src/services/guideDestinations.js";
+const guideFlags = { procurement:"VITE_ORAC_PROCUREMENT_SUBSYSTEM", fleetHse:"VITE_ORAC_FLEET_HSE_SUBSYSTEM", artisanVault:"VITE_ORAC_ARTISAN_VAULT_SUBSYSTEM" };
+setGuideFeatureResolver(feature => process.env[guideFlags[feature]] === "enabled");
 import { updateFleetLicenceReminders } from "./src/services/fleetLicenceReminders.js";
 import { scanAndGenerateAlerts } from "./src/services/reorderAlertService.js";
 import { evaluateArtisanVault } from "./src/services/expiryWatcherService.js";
@@ -104,6 +109,7 @@ async function runDailySystemAudit() {
     try {
       scanAndGenerateAlerts({ store, db });
       updateFleetLicenceReminders(db);
+      updateOfficeDueReminders(db, new Date(), { readDirectory: readOfficeDirectory });
       evaluateArtisanVault(db.artisan_qualifications || [], db.mine_site_inductions || []);
       await store.write(db, release);
       console.log("[SYSTEM] Daily statutory compliance & inventory audit completed.");

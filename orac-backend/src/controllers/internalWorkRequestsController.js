@@ -33,6 +33,10 @@ import {
   toAuditSnapshot
 } from "../internalWorkRequestRules.js";
 import { TECHNICIAN_TRADES } from "../trades.js";
+import {
+  OFFICE_HANDOVER_AUDIT, canReadRouted, isRoutedRecipient, isRoutedRequest, mayTakeOver,
+  officeNameFor, resolveRoutingOffice, routedInboxVisible
+} from "../modules/office-directory/requestRouting.js";
 
 // Internal Work Requests: a controlled staff-to-staff request. Handlers only
 // mutate req.db and call req.store.audit(); persistence is the store's job (one
@@ -50,6 +54,13 @@ const lookup = (list, id) => (id ? (list || []).find((item) => item.id === id) |
 export const NOT_FOUND = "Internal work request not found.";
 const UNAVAILABLE_RELATED = "The selected related record is not available to you.";
 const AUDIT_READ_ONLY = "Admin audit access is read-only.";
+const OFFICE_ONLY = "Only a current appointee of the addressed office can do that with this request.";
+
+// Office-aware access. A request with no office_id uses the original role-scoped rule untouched.
+const canRead = (db, record, actor) => (isRoutedRequest(record)
+  ? canReadRouted(db, record, actor, { relation: relationOf(record, actor), auditReader: isAuditReader(actor) })
+  : canReadRequest(record, actor));
+const inInbox = (db, record, actor) => (isRoutedRequest(record) ? routedInboxVisible(db, record, actor, relationOf(record, actor)) : belongsInInbox(record, actor));
 
 // True when the caller can read this request ONLY through Admin audit access.
 export const readOnlyAuditor = (record, actor) => {
@@ -88,6 +99,15 @@ export function resolveRelatedEntity(db, actor, type, id) {
 // Views. Built field by field so a future field on the stored record is never
 // exposed by accident.
 // ---------------------------------------------------------------------------
+// Office-routed requests: what the viewer may do is computed against a copy shaped by the office rules, so the original
+// role/assignee logic stays the single source of truth. A successor may take over a claim; someone who left sees no working actions.
+function actionRecord(db, record, actor) {
+  if (!isRoutedRequest(record)) return record;
+  if (mayTakeOver(db, record, actor)) return { ...record, assigned_to_user_id: actor.id };
+  if (!isRoutedRecipient(db, record, actor)) return { ...record, recipient_role: null, assigned_to_user_id: record.assigned_to_user_id === actor.id ? null : record.assigned_to_user_id };
+  return record;
+}
+
 export function toView(record, db, actor, { includeHistory = false } = {}) {
   let related = null;
   if (record.related_entity_type) {
@@ -114,6 +134,8 @@ export function toView(record, db, actor, { includeHistory = false } = {}) {
     created_by_name: lookup(db.users, record.created_by_user_id)?.name || null,
     created_by_role: record.created_by_role,
     recipient_role: record.recipient_role,
+    office_id: record.office_id ?? null,
+    office_name: officeNameFor(db, record.office_id),
     assigned_to_user_id: record.assigned_to_user_id ?? null,
     assigned_to_name: lookup(db.users, record.assigned_to_user_id)?.name || null,
     related_entity: related,
@@ -130,7 +152,7 @@ export function toView(record, db, actor, { includeHistory = false } = {}) {
       is_assignee: relation.isAssignee,
       is_audit_only: !relation.isRequester && !relation.isAssignee && !relation.isResolver && !(relation.holdsRecipientRole && record.status === INTERNAL_WORK_REQUEST_STATUS.SUBMITTED)
     },
-    allowed_actions: allowedActionsFor(record, actor)
+    allowed_actions: allowedActionsFor(actionRecord(db, record, actor), actor)
   };
   if (isTechnicianRegistration(record)) {
     // Built field by field. Only participants reach this view (canReadRequest).
@@ -248,6 +270,14 @@ export const createInternalWorkRequest = (req, res) => {
     return deny(res, actor, `send ${policy.label} requests to ${recipientRole}`);
   }
 
+  // Optional office routing. Without office_id the request is role-scoped exactly as before.
+  let officeId = null;
+  if (req.body?.office_id !== undefined && req.body.office_id !== null && req.body.office_id !== "") {
+    const routed = resolveRoutingOffice(req.db, req.body.office_id, recipientRole);
+    if (!routed.ok) return fail(res, routed.status, routed.message);
+    officeId = routed.office.id;
+  }
+
   // Related record: allow-listed for the type and readable by THIS requester.
   let relatedType = null;
   let relatedId = null;
@@ -288,6 +318,7 @@ export const createInternalWorkRequest = (req, res) => {
     updated_at: timestamp,
     resolved_at: null
   };
+  if (officeId) record.office_id = officeId;
   // Only a technician registration carries a payload (and, once approved, the
   // id of the account it created). Every other request keeps its exact shape.
   if (input.request_type === NEW_TECHNICIAN_REGISTRATION) {
@@ -332,7 +363,7 @@ export const listInternalWorkRequestInbox = (req, res) => {
   const filter = statusFilter(req);
   if (!filter.ok) return fail(res, 400, filter.message);
   const items = requests(req.db)
-    .filter((record) => belongsInInbox(record, actor))
+    .filter((record) => inInbox(req.db, record, actor))
     .filter((record) => filter.status === undefined || record.status === filter.status)
     .sort(compareCreatedAsc);
   return res.json({ success: true, data: items.map((record) => toView(record, req.db, actor)) });
@@ -344,7 +375,7 @@ export const getInternalWorkRequest = (req, res) => {
   const actor = actorFor(req);
   if (!canUseAnyPart(actor)) return deny(res, actor, "view internal work requests");
   const record = requests(req.db).find((item) => item.id === req.params.id);
-  if (!record || !canReadRequest(record, actor)) return fail(res, 404, NOT_FOUND);
+  if (!record || !canRead(req.db, record, actor)) return fail(res, 404, NOT_FOUND);
   return res.json({ success: true, data: toView(record, req.db, actor, { includeHistory: true }) });
 };
 
@@ -360,8 +391,13 @@ export const acknowledgeInternalWorkRequest = (req, res) => {
   // other caller gets the same 404 as for an unknown id.
   if (relation.isRequester) return fail(res, 403, "You cannot acknowledge a request you raised.");
   if (actor.role !== record.recipient_role) {
-    if (!canReadRequest(record, actor)) return fail(res, 404, NOT_FOUND);
+    if (!canRead(req.db, record, actor)) return fail(res, 404, NOT_FOUND);
     return fail(res, 403, readOnlyAuditor(record, actor) ? AUDIT_READ_ONLY : `Only the addressed ${record.recipient_role} recipient can acknowledge this request.`);
+  }
+  // Same role is not enough for an office request: the actor needs a current appointment in that office.
+  if (isRoutedRequest(record) && !isRoutedRecipient(req.db, record, actor)) {
+    if (!canRead(req.db, record, actor)) return fail(res, 404, NOT_FOUND);
+    return fail(res, 403, OFFICE_ONLY);
   }
   if (record.status !== INTERNAL_WORK_REQUEST_STATUS.SUBMITTED) {
     const message = record.status === INTERNAL_WORK_REQUEST_STATUS.ACKNOWLEDGED || record.status === INTERNAL_WORK_REQUEST_STATUS.IN_PROGRESS
@@ -392,8 +428,9 @@ export const transitionInternalWorkRequest = (req, res) => {
   const action = findLifecycleAction(actionName);
 
   const record = requests(req.db).find((item) => item.id === req.params.id);
-  if (!record || !canReadRequest(record, actor)) return fail(res, 404, NOT_FOUND);
+  if (!record || !canRead(req.db, record, actor)) return fail(res, 404, NOT_FOUND);
   const relation = relationOf(record, actor);
+  const routed = isRoutedRequest(record);
 
   // 1. Who may take this action (403). Admin audit access is read-only.
   if (actionName === "cancel") {
@@ -401,6 +438,7 @@ export const transitionInternalWorkRequest = (req, res) => {
   } else {
     const recipient = hasPermission(actor, "workInternalWorkRequest") && actor.role === record.recipient_role && !relation.isRequester;
     if (!recipient) return fail(res, 403, readOnlyAuditor(record, actor) ? AUDIT_READ_ONLY : `Only the addressed ${record.recipient_role} recipient can ${actionName} this request.`);
+    if (routed && !isRoutedRecipient(req.db, record, actor)) return fail(res, 403, OFFICE_ONLY);
   }
 
   // 1b. A registration is finished by approving it, which creates the account;
@@ -424,11 +462,20 @@ export const transitionInternalWorkRequest = (req, res) => {
   // 4. Once claimed, only the assignee works it (403).
   const needsAssignee = actionName === "start" || actionName === "complete" ||
     (actionName === "reject" && record.status === INTERNAL_WORK_REQUEST_STATUS.ACKNOWLEDGED);
-  if (needsAssignee && !relation.isAssignee) return fail(res, 403, `Only the assigned recipient can ${actionName} this request.`);
+  // A successor may take over a claim whose holder has left the office. The holder's own entries stay as recorded.
+  const takeOver = needsAssignee && !relation.isAssignee && mayTakeOver(req.db, record, actor);
+  if (needsAssignee && !relation.isAssignee && !takeOver) return fail(res, 403, `Only the assigned recipient can ${actionName} this request.`);
 
   const timestamp = new Date().toISOString();
   const from = record.status;
   commit(req, actor, record, action.audit, () => {
+    if (takeOver) {
+      const previous = record.assigned_to_user_id;
+      const priorSnapshot = toAuditSnapshot(record);
+      record.assigned_to_user_id = actor.id;
+      record.history = [...record.history, historyEntry(actor, "office_handover", from, from, `Taken over from user ${previous} after an office appointment change.`, timestamp)];
+      req.store.audit(req.db, actor, "internal_work_request", record.id, OFFICE_HANDOVER_AUDIT, priorSnapshot, toAuditSnapshot(record));
+    }
     record.status = action.to;
     record.updated_at = timestamp;
     if (action.note === "required") {

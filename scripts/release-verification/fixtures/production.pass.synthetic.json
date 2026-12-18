@@ -1,0 +1,121 @@
+{
+  "schema": "orac-release-evidence/1",
+  "synthetic": true,
+  "_note": "FICTIONAL FIXTURE. Not evidence about any real release.",
+  "target": "production",
+  "captured_at": "2026-12-18T09:30:00Z",
+  "candidate": {
+    "sha": "0123456789abcdef0123456789abcdef01234567",
+    "branch": "review/fictional-candidate"
+  },
+  "ci": {
+    "backend": {
+      "sha": "0123456789abcdef0123456789abcdef01234567",
+      "conclusion": "success",
+      "run_ref": "FICTIONAL-CI-BACKEND-1"
+    },
+    "frontend": {
+      "sha": "0123456789abcdef0123456789abcdef01234567",
+      "conclusion": "success",
+      "run_ref": "FICTIONAL-CI-FRONTEND-1"
+    }
+  },
+  "api": {
+    "app": "orac-operations-api",
+    "version": 75,
+    "commit": "0123456789abcdef0123456789abcdef01234567",
+    "image": "registry.fly.io/orac-operations-api:deployment-01FICTIONAL000000000075",
+    "expected_image": "registry.fly.io/orac-operations-api:deployment-01FICTIONAL000000000075",
+    "health": {
+      "status_code": 200,
+      "observed_at": "2026-12-18T09:20:00Z",
+      "body": {
+        "success": true,
+        "status": "ok",
+        "store_driver": "postgres"
+      }
+    },
+    "machines": {
+      "total": 1,
+      "started": 1,
+      "checks_passing": 1,
+      "checks_total": 1
+    }
+  },
+  "frontend": {
+    "release_id": "fictional-portal-build-31",
+    "commit": "0123456789abcdef0123456789abcdef01234567",
+    "api_base_url": "https://orac-operations-api.fly.dev/api",
+    "api_hosts_in_bundle": [
+      "orac-operations-api.fly.dev"
+    ]
+  },
+  "databases": {
+    "staging": {
+      "host_fingerprint": "sha256:1111111111111111",
+      "database_fingerprint": "sha256:aaaaaaaaaaaaaaaa"
+    },
+    "production": {
+      "host_fingerprint": "sha256:2222222222222222",
+      "database_fingerprint": "sha256:bbbbbbbbbbbbbbbb"
+    }
+  },
+  "backup": {
+    "provider": "Fictional provider",
+    "snapshot_ref": "FICTIONAL-SNAPSHOT-0001",
+    "environment": "production",
+    "database_fingerprint": "sha256:bbbbbbbbbbbbbbbb",
+    "tables_covered": [
+      "store",
+      "stored_files"
+    ],
+    "taken_at": "2026-12-18T07:00:00Z",
+    "approval": {
+      "approved_by": "Fictional Approver",
+      "approved_at": "2026-12-18T07:30:00Z",
+      "ref": "FICTIONAL-APPROVAL-1"
+    },
+    "restore_test": {
+      "performed": true,
+      "restored_at": "2026-12-18T08:00:00Z",
+      "target_fingerprint": "sha256:cccccccccccccccc",
+      "verified_by": "Fictional Operator",
+      "evidence_ref": "FICTIONAL-RESTORE-NOTE-1",
+      "row_counts": {
+        "store": {"source":1,"restored":1},
+        "stored_files": {"source":12,"restored":12}
+      }
+    }
+  },
+  "rollback": {
+    "backend_image": {
+      "ref": "registry.fly.io/orac-operations-api:deployment-01FICTIONAL000000000074",
+      "recorded_at": "2026-12-18T06:00:00Z",
+      "source": "flyctl releases"
+    },
+    "frontend": {
+      "kind": "commit",
+      "ref": "fedcba9876543210fedcba9876543210fedcba98",
+      "recorded_at": "2026-12-18T06:05:00Z"
+    }
+  },
+  "admin_onboarding": {
+    "requested_role": "Admin",
+    "preflight": {
+      "inspect_ref": "FICTIONAL-INSPECT-OUTPUT-1",
+      "active_admin_count_before": 1
+    },
+    "setup_flow": {
+      "status": "completed",
+      "performed_by": "Fictional Existing Admin",
+      "completed_at": "2026-12-18T09:00:00Z",
+      "evidence_ref": "FICTIONAL-SETUP-NOTE-1",
+      "password_set_by": "account_owner"
+    },
+    "post_setup": {
+      "observed_role": "Admin",
+      "observed_active": true,
+      "active_admin_count_after": 2
+    }
+  }
+}

@@ -16,6 +16,12 @@ const ALL_ROLES = Object.values(ROLES);
 // Routes that are not assistant destinations (the Guide does not link to them). Needs owner approval.
 const ASSISTANT_EXEMPT_ROUTES = ["/imports", "/attendance", "/internal-meetings"];
 const ROUTE_CONTRACT = {
+  ...Object.fromEntries(Object.entries({
+    "/procurement":["Admin","Management","Operations","Finance","Procurement & Stores"],
+    "/fleet":["Admin","Management","Operations","Supervisor","Finance","Fleet & Facilities"],
+    "/hse":["Admin","Management","Operations","Supervisor","Technician","HSE & Quality"],
+    "/artisans":["Admin","Management","Operations","Supervisor","Technician","Human Resources"]
+  }).filter(([route]) => Object.hasOwn(ROUTE_ACCESS,route))),
   "/": ALL_ROLES,
   "/portal": ["Client Viewer"],
   "/service-requests": ["Sales", "Operations"],

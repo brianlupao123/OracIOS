@@ -15,8 +15,12 @@ import {
   createLeave, listLeaves, getLeave, submitLeave, approveLeave,
   rejectLeave, cancelLeave, getBalance, getCalendar, getLeaveTypes
 } from "../../controllers/leaveController.js";
+import hrEmploymentRouter from "../office-directory/hrRoutes.js";
 
 const hrRouter = Router();
+
+// Scoped employment records (start/end dates, status). HR and Admin only; checked in the handlers.
+hrRouter.use(hrEmploymentRouter);
 
 // Artisan Qualifications & Mine Inductions
 hrRouter.post("/artisans/qualifications", createArtisanQualification);

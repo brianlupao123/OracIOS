@@ -95,6 +95,9 @@ export const ROUTE_ACCESS = Object.freeze({
 
 export const NAV_ITEMS = Object.freeze([
   { path: "/", label: "Dashboard" },
+  { path: "/employment", label: "Employment records" },
+  { path: "/office-report", label: "Monthly office report" },
+  { path: "/bills", label: "Bills due" },
   { path: "/portal", label: "Client Portal" },
   { path: "/service-requests", label: "Service Requests" },
   { path: "/quotations", label: "Quotations" },
@@ -195,6 +198,9 @@ export function internalRequestsWorkspace(role) {
 }
 
 export function canAccessRoute(role, path) {
+  if (path === "/employment") return ["Admin","Human Resources"].includes(role);
+  if (path === "/bills") return role === "Finance";
+  if (path === "/office-report") return ["Admin","Management","Sales","Finance","Supervisor","Operations","Technician","Human Resources","Procurement & Stores","Fleet & Facilities","HSE & Quality"].includes(role);
   if (path === "/procurement" && !procurementEnabled()) return false;
   if ((path === "/fleet" || path === "/hse") && !fleetHseEnabled()) return false;
   if (path === "/artisans" && !artisanVaultEnabled()) return false;
@@ -229,7 +235,13 @@ export function visibleNavigation(role) {
 export function visibleNavigationGroups(role) {
   const itemsByPath = new Map(visibleNavigation(role).map((item) => [item.path, item]));
 
-  return NAV_GROUPS.map((group) => ({
+  const groups = role === "Human Resources" ? [
+    { id:"workspace", label:"Workspace", paths:["/", "/documents", "/operational-data"] },
+    { id:"people", label:"Staff and qualifications", paths:["/employment","/artisans"] },
+    { id:"requests", label:"Requests and meetings", paths:["/internal-requests","/internal-meetings"] },
+    { id:"reports", label:"Reports", paths:["/office-report"] }
+  ] : [...NAV_GROUPS, { id:"office", label:"Office records", paths:["/employment","/bills","/office-report"] }];
+  return groups.map((group) => ({
     ...group,
     items: group.paths.map((path) => itemsByPath.get(path)).filter(Boolean)
   })).filter((group) => group.items.length > 0);

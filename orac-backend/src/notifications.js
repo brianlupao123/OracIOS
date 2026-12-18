@@ -1,3 +1,4 @@
+import { currentMemberIds } from "./modules/office-directory/directoryReader.js";
 import { hasPermission, permissions } from "./permissions.js";
 import { buildDestination } from "./notificationDestinations.js";
 import { poName } from "./invoicePacks.js";
@@ -283,6 +284,18 @@ export function handleAuditForNotifications(db, auditEntry, options = {}) {
       if (!workRequestsEnabled) break;
       const recipientRole = new_values?.recipient_role;
       if (recipientRole && roleCanSeeInbox(recipientRole)) {
+        const officeId = db.internal_work_requests?.find(r => r.id === entity_id)?.office_id || new_values?.office_id;
+        if (officeId) {
+          for (const id of currentMemberIds(db, officeId)) {
+            if (id === new_values?.created_by_user_id || !db.users.some(u => u.id === id && u.role === recipientRole)) continue;
+            personal.push({
+              type: "internal_request", title: "New Internal Request", severity: "info",
+              message: "A new internal request is waiting in your office inbox.",
+              user_id: id, destination: buildDestination("internal_work_request", entity_id)
+            });
+          }
+          break;
+        }
         notif = {
           type: "internal_request",
           title: "New Internal Request",

@@ -1,3 +1,5 @@
+import { officeApi } from "../features/office-directory/client.js";
+import OfficeSelect from "../features/office-directory/OfficeSelect.jsx";
 import React, { useEffect, useRef, useState } from "react";
 import { PageEmptyState } from "./PageStates.jsx";
 import { ICONS } from "./icons.jsx";
@@ -29,6 +31,9 @@ export default function InternalRequestForm({ options, requesterRole, onCreate }
   const summaryRef = useRef(null);
 
   const option = findOption(options, form.request_type);
+  const setOfficeId = value => setForm(prev => ({...prev, office_id:value}));
+  const recipient = option?.recipients?.length === 1 ? option.recipients[0] : form.recipient_role;
+  useEffect(() => setOfficeId(""), [recipient, form.request_type]);
   const choices = relatedTypeChoices(option, requesterRole);
   const registration = option?.technician_registration || null;
   const { limits } = options;
@@ -132,6 +137,7 @@ export default function InternalRequestForm({ options, requesterRole, onCreate }
               </Field>
             )}
 
+            {recipient && <OfficeSelect api={officeApi} recipientRole={recipient} value={form.office_id || ""} onChange={setOfficeId} />}
             <Field id="iwr-priority" label="Priority">
               <Select id="iwr-priority" value={form.priority} onChange={update("priority")}>
                 <option value="">Default priority</option>
