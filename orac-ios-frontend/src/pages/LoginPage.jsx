@@ -1,4 +1,5 @@
 import React, { useState } from "react";
+import DemoRoles from "../components/DemoRoles.jsx";
 import PasswordInput from "../components/ui/PasswordInput.jsx";
 import ErrorSummary from "../components/ui/ErrorSummary.jsx";
 import { problemFor, validateLogin, withoutProblems } from "../authFormModel.js";
@@ -11,8 +12,9 @@ import Button from "../components/ui/Button.jsx";
 import Field from "../components/ui/Field.jsx";
 import Input from "../components/ui/Input.jsx";
 
-export default function LoginPage({ onLogin, sessionExpired = false }) {
+export default function LoginPage({ demo, onLogin, sessionExpired = false }) {
   const navigate = useNavigate();
+  const [practice, setPractice] = useState(Boolean(demo?.active));
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [error, setError] = useState("");
@@ -22,8 +24,10 @@ export default function LoginPage({ onLogin, sessionExpired = false }) {
   const [factorValue, setFactorValue] = useState("");
   const [recoveryMode, setRecoveryMode] = useState(false);
 
-  async function handleSubmit(e, directEmail = null, directPassword = null) {
+  async function handleSubmit(e, directEmail = null, directPassword = null, switching = false) {
     if (e) e.preventDefault();
+    if (busy) return;
+    if (directEmail) setEmail(directEmail);
     const targetEmail = directEmail || email;
     const targetPassword = directPassword || password;
     // An empty submit used to do nothing; now it says what is missing. Password is not required here
@@ -39,14 +43,17 @@ export default function LoginPage({ onLogin, sessionExpired = false }) {
       // development and answers "Password is required." where config.requirePassword is on.
       const user = await auth.login(targetEmail, targetPassword || undefined);
       if (user?.status === "verification_required") {
+        demo?.clear();
         setChallenge(user);
         setPassword("");
         setBusy(false);
         return;
       }
+      if (directEmail && !switching) demo?.start(targetPassword);
       onLogin(user);
       navigate("/", { replace: true });
     } catch (err) {
+      demo?.clear();
       setError(err.message);
       setBusy(false);
     }
@@ -85,10 +92,16 @@ export default function LoginPage({ onLogin, sessionExpired = false }) {
               <p className="mt-2 text-ux-secondary text-orac-text-secondary sm:text-base">
                 {challenge
                   ? "Enter the 6-digit code from your authenticator app or use a recovery code."
-                  : "Enter your credentials to access your operational workspace."}
+                  : practice ? "Staging only. Use fictional records." : "Enter your credentials to access your operational workspace."}
               </p>
             </div>
 
+            {demo && !challenge && (
+              <Button type="button" disabled={busy} aria-expanded={practice} className="mb-4 w-full"
+                onClick={() => { demo.clear(); setEmail(""); setPassword(""); setError(""); setProblems([]); setPractice(!practice); }}>
+                {practice ? "Use regular sign-in" : "Staging demo · Choose one of 12 roles"}
+              </Button>
+            )}
             {sessionExpired && (
               <div data-evidence="session-expired-state" className="mb-6">
                 <SessionExpiredBanner />
@@ -163,7 +176,12 @@ export default function LoginPage({ onLogin, sessionExpired = false }) {
                 </p>
               </form>
             ) : (
-              <form noValidate onSubmit={handleSubmit} className="space-y-5">
+              practice && demo ? (
+                <>
+                  {error && <p role="alert" className="mb-3 text-ux-secondary text-orac-danger-text">{error}</p>}
+                  <DemoRoles demo={demo} busy={busy} select={(address, secret, switching) => handleSubmit(null, address, secret, switching)} />
+                </>
+              ) : <form noValidate onSubmit={handleSubmit} className="space-y-5">
                 <ErrorSummary problems={problems} fieldIds={{ email: "login-email" }} serverError={error} />
                 <div>
                   <label htmlFor="login-email" className="mb-2 block text-ux-label font-semibold text-orac-text-primary">

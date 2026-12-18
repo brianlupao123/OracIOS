@@ -5,7 +5,8 @@ import { surveysEnabled } from "./surveyFlags.js";
 import { feedbackAndQrEnabled } from "./feedbackFlags.js";
 import { iotAndSyncEnabled } from "./iotAndSyncFlags.js";
 import React, { lazy, Suspense, useEffect, useState } from "react";
-import { Routes, Route, Navigate } from "react-router-dom";
+import { createDemoWindow, demoAvailable } from "./stagingDemo.js";
+import { Routes, Route, Navigate, useNavigate } from "react-router-dom";
 import { auth, onSessionExpired, uatState } from "./api/client.js";
 import { canAccessRoute } from "./accessPolicy.js";
 import LoginPage from "./pages/LoginPage.jsx";
@@ -64,6 +65,32 @@ function GuardedRoute({ user, path, children }) {
 
 export default function App() {
   const [user, setUser] = useState(auth.getCachedUser());
+  const navigate = useNavigate();
+  const [vault] = useState(() => demoAvailable(window.location.origin, import.meta.env.VITE_API_BASE_URL) ? createDemoWindow() : null);
+  const [deadline, setDeadline] = useState(0);
+  function clearDemo() {
+    vault?.clear();
+    setDeadline(0);
+  }
+  useEffect(() => {
+    if (!deadline) return;
+    const timer = setTimeout(clearDemo, Math.max(0, deadline - Date.now()));
+    window.addEventListener("pagehide", clearDemo);
+    window.addEventListener("storage", clearDemo);
+    return () => {
+      clearTimeout(timer);
+      window.removeEventListener("pagehide", clearDemo);
+      window.removeEventListener("storage", clearDemo);
+    };
+  }, [deadline]);
+  function switchDemo() {
+    if (!vault?.read()) { clearDemo(); return; }
+    auth.logout();
+    setUser(null);
+    navigate("/login", { replace: true });
+  }
+  const demo = vault && { active: Boolean(deadline), read: vault.read, clear: clearDemo,
+    start: value => setDeadline(vault.start(value)) };
   const [checking, setChecking] = useState(true);
   const [sessionExpired, setSessionExpired] = useState(false);
 
@@ -76,6 +103,7 @@ export default function App() {
 
   useEffect(() => {
     return onSessionExpired(() => {
+      clearDemo();
       setUser(null);
       setChecking(false);
       setSessionExpired(true);
@@ -104,7 +132,7 @@ export default function App() {
     return (
       <Routes>
         <Route path="/" element={<LandingPage />} />
-        <Route path="/login" element={<LoginPage onLogin={(nextUser) => { setSessionExpired(false); setUser(nextUser); }} sessionExpired={sessionExpired} />} />
+        <Route path="/login" element={<LoginPage demo={demo} onLogin={(nextUser) => { setSessionExpired(false); setUser(nextUser); }} sessionExpired={sessionExpired} />} />
         <Route path="/forgot-password" element={<ForgotPassword />} />
         <Route path="/reset-password" element={<ResetPassword />} />
         <Route path="/request-access" element={<RequestAccess />} />
@@ -123,7 +151,7 @@ export default function App() {
           — the server is the real gate, so every authenticated role may load this route. */}
       <Route path="/staff-id-card/:id" element={<Suspense fallback={<PageLoadingSkeleton label="Loading page" />}><StaffIdCardPrintPage /></Suspense>} />
       <Route path="/*" element={
-        <PortalLayout user={user} onLogout={() => { auth.logout(); setUser(null); }}>
+        <PortalLayout user={user} onSwitchDemo={deadline ? switchDemo : null} onLogout={() => { clearDemo(); auth.logout(); setUser(null); }}>
           <Routes>
         <Route path="/" element={
           <Suspense fallback={<PageLoadingSkeleton label="Loading dashboard" />}>
