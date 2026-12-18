@@ -1,19 +1,21 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { NAV_ITEMS, ROLES, ROUTE_ACCESS, canAccessRoute, visibleNavigation } from "../src/accessPolicy.js";
+import { NAV_ITEMS, ROLES, ROUTE_ACCESS, canAccessRoute, internalRequestsWorkspace, visibleNavigation } from "../src/accessPolicy.js";
 
 const ROUTE = "/internal-requests";
 const ALLOWED = [ROLES.ADMIN, ROLES.MANAGEMENT, ROLES.SALES, ROLES.FINANCE, ROLES.OPERATIONS, ROLES.SUPERVISOR, ROLES.TECHNICIAN];
 
-test("/internal-requests is restricted to the seven approved staff roles by the central route policy", () => {
+test("Internal Requests grants the general inbox to seven roles and Staff transport to specialist roles", () => {
   assert.deepEqual([...ROUTE_ACCESS[ROUTE]].sort(), [...ALLOWED].sort());
   assert.equal(new Set(ROUTE_ACCESS[ROUTE]).size, ROUTE_ACCESS[ROUTE].length, "no duplicate roles");
   for (const role of Object.values(ROLES)) {
     assert.equal(canAccessRoute(role, ROUTE), ALLOWED.includes(role), `${role} access to ${ROUTE}`);
+    assert.equal(internalRequestsWorkspace(role), ALLOWED.includes(role) ? "general" : null);
   }
   for (const role of ["Procurement & Stores", "Fleet & Facilities", "HSE & Quality", "Human Resources"]) {
-    assert.equal(canAccessRoute(role, ROUTE), false, `${role} direct route`);
-    assert.equal(visibleNavigation(role).some((item) => item.path === ROUTE), false, `${role} navigation`);
+    assert.equal(canAccessRoute(role, ROUTE), true, `${role} direct route`);
+    assert.equal(visibleNavigation(role).some((item) => item.path === ROUTE), true, `${role} navigation`);
+    assert.equal(internalRequestsWorkspace(role), role === "Fleet & Facilities" ? "fleet" : "transport");
   }
 });
 

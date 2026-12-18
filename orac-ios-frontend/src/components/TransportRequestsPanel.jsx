@@ -1,12 +1,15 @@
-import React, { useEffect, useState } from "react";
+import Button from "./ui/Button.jsx";
+import Input from "./ui/Input.jsx";
+import Field from "./ui/Field.jsx";
+import Select from "./ui/Select.jsx";
+import React, { useEffect, useId, useState } from "react";
 import { request } from "../api/client.js";
 
 const path = "/transport-requests";
-const inputClass = "w-full rounded border border-orac-border-default bg-orac-surface p-2";
-const buttonClass = "rounded border border-orac-blue px-3 py-2 text-orac-blue";
 
 function TripField({ name, label, type = "text", min, max }) {
-  return <label className="block">{label}<input className={inputClass} name={name} type={type} required min={min} max={max} maxLength={160} /></label>;
+  const id = useId();
+  return <Field id={id} label={label}><Input id={id} name={name} type={type} required min={min} max={max} maxLength={160} /></Field>;
 }
 
 export default function TransportRequestsPanel({ fleet = false, onDeparted }) {
@@ -16,6 +19,7 @@ export default function TransportRequestsPanel({ fleet = false, onDeparted }) {
   const [items, setItems] = useState([]);
   const [officeId, setOfficeId] = useState("");
   const [returnTrip, setReturnTrip] = useState(false);
+  const prefix = useId();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
@@ -113,27 +117,27 @@ export default function TransportRequestsPanel({ fleet = false, onDeparted }) {
   const office = options?.offices.find(item => item.id === officeId);
   const charges = options?.chargeOffices.filter(item => office?.chargeOfficeIds.includes(item.id)) || [];
   return <section className="space-y-3 rounded border border-orac-border-default bg-orac-surface p-4">
-    <button className={buttonClass} type="button" aria-expanded={open} onClick={() => setOpen(value => !value)}>Staff transport</button>
+    <Button type="button" aria-expanded={open} onClick={() => setOpen(value => !value)}>Staff transport</Button>
     {open && <>
       {error && <p role="alert">{error}</p>}
       {notice && <p role="status">{notice}</p>}
       {options && !office && <p>Your account has no department route for submitting transport.</p>}
       {office && <form className="grid gap-3 sm:grid-cols-2" onSubmit={submit}>
-        <label>Requesting department<select className={inputClass} name="officeId" value={officeId} onChange={event => setOfficeId(event.target.value)}>{options.offices.map(item => <option key={item.id} value={item.id}>{item.label}</option>)}</select></label>
-        <label>Department to charge<select className={inputClass} name="chargeOfficeId" key={officeId} required>{charges.map(item => <option key={item.id} value={item.id}>{item.label}</option>)}</select></label>
+        <Field id={prefix + "-officeId"} label="Requesting department"><Select id={prefix + "-officeId"} name="officeId" value={officeId} onChange={event => setOfficeId(event.target.value)}>{options.offices.map(item => <option key={item.id} value={item.id}>{item.label}</option>)}</Select></Field>
+        <Field id={prefix + "-chargeOfficeId"} label="Department to charge"><Select id={prefix + "-chargeOfficeId"} name="chargeOfficeId" key={officeId} required>{charges.map(item => <option key={item.id} value={item.id}>{item.label}</option>)}</Select></Field>
         <TripField name="purpose" label="Trip purpose" />
         <TripField name="passengerCount" label="Number of passengers" type="number" min="1" />
         <TripField name="pickupPoint" label="Pickup point" />
         <TripField name="pickupAt" label="Pickup date and time (Zimbabwe)" type="datetime-local" />
         <TripField name="dropOff" label="Drop-off point" />
-        <label><input type="checkbox" checked={returnTrip} onChange={event => setReturnTrip(event.target.checked)} /> Return trip needed</label>
+        <label><Input className="!h-4 !min-h-0 !w-4" type="checkbox" checked={returnTrip} onChange={event => setReturnTrip(event.target.checked)} /> Return trip needed</label>
         {returnTrip && <>
           <TripField name="returnPickupPoint" label="Return pickup point" />
           <TripField name="returnPickupAt" label="Return pickup date and time (Zimbabwe)" type="datetime-local" />
           <TripField name="returnDropOff" label="Return drop-off point" />
         </>}
         <p>Submit at least 24 hours before pickup.</p>
-        <button className={buttonClass} disabled={busy || !charges.length}>Submit transport request</button>
+        <Button type="submit" disabled={busy || !charges.length}>Submit transport request</Button>
       </form>}
       {items.map(item => <article key={item.id} className="space-y-2 border-t border-orac-border-default pt-3">
         <h3 className="font-semibold">{item.purpose}</h3>
@@ -141,17 +145,17 @@ export default function TransportRequestsPanel({ fleet = false, onDeparted }) {
         <p>{item.status}</p>
         {item.status === "Booking confirmed" && <p>Vehicle: {item.vehicleLabel} · Driver: {item.driverLabel}</p>}
         {fleet && item.canBook && booking && <form className="grid gap-2" onSubmit={event => book(event, item.id)}>
-          <label>Vehicle<select className={inputClass} name="vehicleId" required><option value="">Select vehicle</option>{booking.vehicles.map(option => <option key={option.id} value={option.id}>{option.label}</option>)}</select></label>
-          <label>Driver<select className={inputClass} name="driverId" required><option value="">Select driver</option>{booking.drivers.map(option => <option key={option.id} value={option.id}>{option.label}</option>)}</select></label>
-          <label><input name="confirmed" type="checkbox" required /> I checked driver licence and availability, seating, passenger cover and applicable vehicle fitness through the trip.</label>
-          <button className={buttonClass} disabled={busy}>Confirm booking</button>
+          <Field id={prefix + "-vehicleId" + item.id} label="Vehicle"><Select id={prefix + "-vehicleId" + item.id} name="vehicleId" required><option value="">Select vehicle</option>{booking.vehicles.map(option => <option key={option.id} value={option.id}>{option.label}</option>)}</Select></Field>
+          <Field id={prefix + "-driverId" + item.id} label="Driver"><Select id={prefix + "-driverId" + item.id} name="driverId" required><option value="">Select driver</option>{booking.drivers.map(option => <option key={option.id} value={option.id}>{option.label}</option>)}</Select></Field>
+          <label><Input className="!h-4 !min-h-0 !w-4" name="confirmed" type="checkbox" required /> I checked driver licence and availability, seating, passenger cover and applicable vehicle fitness through the trip.</label>
+          <Button type="submit" disabled={busy}>Confirm booking</Button>
         </form>}
         {fleet && item.canDepart && <form className="grid gap-2" onSubmit={event => depart(event, item.id)}>
-          <label>Departure odometer (km)<input className={inputClass} name="odometer" type="number" min="0" step="0.1" required /></label>
-          <button className={buttonClass} disabled={busy}>Record departure</button>
+          <Field id={prefix + "-odometer" + item.id} label="Departure odometer (km)"><Input id={prefix + "-odometer" + item.id} name="odometer" type="number" min="0" step="0.1" required /></Field>
+          <Button type="submit" disabled={busy}>Record departure</Button>
         </form>}
         {item.status === "Returned" && <p>Distance travelled: {item.distanceKm} km</p>}
-        {item.canApprove && <button className={buttonClass} type="button" disabled={busy} onClick={() => approve(item.id)}>Approve transport</button>}
+        {item.canApprove && <Button type="button" disabled={busy} onClick={() => approve(item.id)}>Approve transport</Button>}
       </article>)}
     </>}
   </section>;

@@ -1,3 +1,4 @@
+import { internalRequestsWorkspace } from "../accessPolicy.js";
 import TransportRequestsPanel from "../components/TransportRequestsPanel.jsx";
 import { surveysEnabled } from "../surveyFlags.js";
 import { SurveyAssignmentList } from "../components/SurveyAppointment.jsx";
@@ -20,11 +21,11 @@ const EMPTY_LIST = { items: [], loading: true, loaded: false, error: "", forbidd
 // options and each request's allowed_actions; this page renders them and
 // reloads from the server after every successful change.
 export default function InternalRequestsPage({ user }) {
-  const transportOnly = ["Procurement & Stores", "Fleet & Facilities", "HSE & Quality", "Human Resources"].includes(user?.role);
-  if (transportOnly) {
+  const workspace = internalRequestsWorkspace(user?.role);
+  if (workspace && workspace !== "general") {
     return <div className="space-y-6">
       <PageHeaderBanner eyebrow="Staff coordination" title="Internal Requests" subtitle="Request transport or review requests assigned to you." iconPath={ICONS.clipboard} />
-      <TransportRequestsPanel key={user.id} fleet={user.role === "Fleet & Facilities"} />
+      <TransportRequestsPanel key={user.id} fleet={workspace === "fleet"} />
     </div>;
   }
 

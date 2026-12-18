@@ -1,9 +1,12 @@
-import React, { useState } from "react";
+import Button from "./ui/Button.jsx";
+import Input from "./ui/Input.jsx";
+import Field from "./ui/Field.jsx";
+import React, { useId, useState } from "react";
 import { request } from "../api/client.js";
 
-const fieldClass = "w-full rounded border border-orac-border-default bg-orac-surface p-2";
 
 export default function RecordClientPoForm({ quoteId, onSaved }) {
+  const prefix = useId();
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState("");
   const [error, setError] = useState("");
@@ -50,17 +53,17 @@ export default function RecordClientPoForm({ quoteId, onSaved }) {
 
   return <details className="mt-3 rounded border border-orac-border-default p-3">
     <summary className="cursor-pointer font-semibold text-orac-blue">Record client PO evidence</summary>
-    <p className="my-2 text-sm">Use the order received from the client. Enter a reference Finance can use to find the original paper or email.</p>
+    <p className="my-2 text-ux-body">Use the order received from the client. Enter a reference Finance can use to find the original paper or email.</p>
     <form className="grid gap-3 sm:grid-cols-2" onSubmit={submit}>
-      <label>Client PO number<input className={fieldClass} name="po_reference" required maxLength={100} /></label>
-      <label>PO amount (USD)<input className={fieldClass} name="po_amount" type="number" min="0.01" step="0.01" required /></label>
-      <label>Date received<input className={fieldClass} name="date_received" type="date" required /></label>
-      <label>PO issue date<input className={fieldClass} name="po_issue_date" type="date" /></label>
-      <label>Original document reference<input className={fieldClass} name="document_reference" required minLength={3} maxLength={100} pattern="[A-Za-z0-9._:\-]+" title="Use letters, numbers, dots, underscores, colons or hyphens" /></label>
-      <label>Original purchase order<input className={fieldClass} name="purchase_order_file" type="file" accept="application/pdf,image/png,image/jpeg" required /></label>
-      <div className="flex items-end"><button type="submit" disabled={busy} className="rounded bg-orac-blue px-3 py-2 text-white disabled:opacity-50">{busy ? "Recording…" : "Record for Finance review"}</button></div>
+      <Field id={prefix + "-po_reference"} label="Client PO number"><Input id={prefix + "-po_reference"} name="po_reference" required maxLength={100} /></Field>
+      <Field id={prefix + "-po_amount"} label="PO amount (USD)"><Input id={prefix + "-po_amount"} name="po_amount" type="number" min="0.01" step="0.01" required /></Field>
+      <Field id={prefix + "-date_received"} label="Date received"><Input id={prefix + "-date_received"} name="date_received" type="date" required /></Field>
+      <Field id={prefix + "-po_issue_date"} label="PO issue date"><Input id={prefix + "-po_issue_date"} name="po_issue_date" type="date" /></Field>
+      <Field id={prefix + "-document_reference"} label="Original document reference"><Input id={prefix + "-document_reference"} name="document_reference" required minLength={3} maxLength={100} pattern="[A-Za-z0-9._:\-]+" title="Use letters, numbers, dots, underscores, colons or hyphens" /></Field>
+      <Field id={prefix + "-purchase_order_file"} label="Original purchase order"><Input id={prefix + "-purchase_order_file"} name="purchase_order_file" type="file" accept="application/pdf,image/png,image/jpeg" required /></Field>
+      <div className="flex items-end"><Button type="submit" disabled={busy} variant="primary">{busy ? "Recording…" : "Record for Finance review"}</Button></div>
     </form>
     {error && <p className="mt-2" role="alert">{error}</p>}
-    {message && <p className="mt-2" role="status">{message} <button type="button" className="underline" onClick={onSaved}>Refresh register</button></p>}
+    {message && <p className="mt-2" role="status">{message} <Button type="button" variant="link" onClick={onSaved}>Refresh register</Button></p>}
   </details>;
 }

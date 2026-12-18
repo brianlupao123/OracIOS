@@ -183,12 +183,24 @@ export function canEnterPaperTimesheet(role) {
   return PAPER_ENTRY_ROLES.includes(role) && canAccessRoute(role, "/worksheets");
 }
 
+const TRANSPORT_WORKSPACES = new Map([
+  ["Procurement & Stores", "transport"],
+  ["Fleet & Facilities", "fleet"],
+  ["HSE & Quality", "transport"],
+  ["Human Resources", "transport"]
+]);
+
+export function internalRequestsWorkspace(role) {
+  return TRANSPORT_WORKSPACES.get(role) || (ROUTE_ACCESS["/internal-requests"].includes(role) ? "general" : null);
+}
+
 export function canAccessRoute(role, path) {
   if (path === "/procurement" && !procurementEnabled()) return false;
   if ((path === "/fleet" || path === "/hse") && !fleetHseEnabled()) return false;
   if (path === "/artisans" && !artisanVaultEnabled()) return false;
 
-  if (["/internal-meetings", "/internal-requests"].includes(path) && ["Procurement & Stores", "Fleet & Facilities", "HSE & Quality", "Human Resources"].includes(role)) return true;
+  if (path === "/internal-requests") return Boolean(internalRequestsWorkspace(role));
+  if (path === "/internal-meetings" && TRANSPORT_WORKSPACES.has(role)) return true;
 
   // Support specialized operational roles cleanly without altering the 8-role ROUTE_ACCESS snapshot
   if (role === "Procurement & Stores") {

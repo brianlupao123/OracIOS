@@ -250,7 +250,9 @@ test("the page reads the signed-in identity only to reset page state and reads t
   const resetKey = /<InternalRequestsWorkspace key=\{JSON\.stringify\(\[user\?\.id, user\?\.role, user\?\.client_id\]\)\} user=\{user\} \/>/;
   assert.match(body, resetKey);
   const workspace = body.replace(resetKey, "");
-  assert.deepEqual(workspace.match(/\buser\b\??\.?\w*/g).filter((token) => token !== "user"), ["user?.role"]);
+  assert.deepEqual(workspace.match(/\buser\b\??\.?\w*/g).filter((token) => token !== "user"), ["user?.role", "user.id", "user?.role"]);
+  assert.match(workspace, /internalRequestsWorkspace\(user\?\.role\)/);
+  assert.match(workspace, /<TransportRequestsPanel key=\{user\.id\}/);
   assert.doesNotMatch(workspace, /getCachedUser|\.client_id|created_by_user_id|assigned_to_user_id/);
   for (const [name, code] of Object.entries({ card, form })) assert.doesNotMatch(stripComments(code), /\buser\b/, `${name}: reads the user`);
 });
