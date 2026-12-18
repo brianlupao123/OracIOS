@@ -171,6 +171,7 @@ test("Phase 3A: Authoritative Purchase Order Lifecycle Test Suite", async (t) =>
       const { db: freshDb, release: rel } = await store.read();
       freshDb.quotes.push({
         id: "q_active_zim_2",
+        sales_owner_id: "u_sales",
         quote_number: "Q-2026-ZIM-002",
         client_id: "c_zimplats",
         status: "Approved_Pending_PO",
