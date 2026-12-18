@@ -24,7 +24,7 @@
 
 import { hasPermission, permissions, roles } from "../permissions.js";
 
-export const CATALOG_VERSION = "1.0.1";
+export const CATALOG_VERSION = "1.0.2";
 export const CATALOG_SOURCE_BASELINE = "orac-portal-api@855620dfd95374aac3eb00248acd37450bd1cc49";
 export const APPROVAL_STATE = "Code-derived from enforcing source; owner approval pending";
 
@@ -41,7 +41,7 @@ export const DESTINATIONS = Object.freeze({
   quotations: { path: "/quotations", label: "Quotations", roles: [R.ADMIN, R.SALES], requires: "createQuote" },
   finance: { path: "/finance", label: "PO & Invoicing", roles: [R.ADMIN, R.FINANCE], requires: "invoice" },
   internalRequests: { path: "/internal-requests", label: "Internal Requests", roles: [R.ADMIN, R.MANAGEMENT, R.SALES, R.FINANCE, R.OPERATIONS, R.SUPERVISOR, R.TECHNICIAN] },
-  worksheets: { path: "/worksheets", label: "Timesheets", roles: [R.ADMIN, R.MANAGEMENT, R.OPERATIONS, R.SUPERVISOR, R.TECHNICIAN] },
+  worksheets: { path: "/worksheets", label: "Timesheets", roles: [R.ADMIN, R.MANAGEMENT, R.OPERATIONS, R.SUPERVISOR, R.TECHNICIAN, R.SALES] },
   kiosk: { path: "/kiosk", label: "Kiosk Mode", roles: [R.ADMIN, R.MANAGEMENT, R.OPERATIONS, R.SUPERVISOR] },
   inventory: { path: "/inventory", label: "Inventory", roles: [R.ADMIN, R.MANAGEMENT, R.OPERATIONS], requires: "manageInventory" },
   reports: { path: "/reports", label: "Reports", roles: [R.ADMIN, R.MANAGEMENT, R.OPERATIONS, R.SUPERVISOR, R.SALES, R.FINANCE] },
@@ -74,6 +74,68 @@ export const METRIC_LABELS_EXTRA = Object.freeze({
 });
 
 export const ARTICLES = Object.freeze([
+  {
+    id: "find-client-enquiry",
+    version: "1.0",
+    title: "Find a client enquiry by reference",
+    keywords: ["enquiry", "enquiry reference", "customer reference", "ready to quote", "find enquiry", "website enquiry"],
+    destination: "quotations",
+    sources: ["../orac-ios-frontend/src/pages/QuotationsPage.jsx", "src/permissions.js (createQuote)"],
+    summary: "Sales can use the reference from a client enquiry to find it in Ready to quote.",
+    statuses: [],
+    evidence: [],
+    roleParts: {
+      [R.SALES]: { do: "Open Quotations, select Ready to quote, and enter the reference in the search box. You can also search by client, contact or work requested.", next: "Check that the enquiry matches the client's request before selecting Draft a quotation.", link: "quotations" }
+    },
+    knownLimits: ["If no enquiry matches, check the reference and try the client name. Ask the client for their submitted enquiry reference before creating another record."],
+    metrics: {}
+  },
+  {
+    id: "signed-paper-timesheet",
+    version: "1.0",
+    title: "Enter hours from a signed paper timesheet",
+    keywords: ["paper entry", "signed paper timesheet", "signed paper", "enter signed hours"],
+    destination: "worksheets",
+    sources: ["../orac-ios-frontend/src/components/PaperEntryModal.jsx", "../orac-ios-frontend/src/accessPolicy.js"],
+    summary: "Use the signed paper sheet to record hours against the correct job and worker.",
+    statuses: [],
+    evidence: [],
+    roleParts: {
+      [R.SALES]: { do: "Open Timesheets and choose Add Timesheet (Paper Entry). Select the job and worker, enter the hours from the signed sheet, and attach the signed evidence.", next: "Choose Save as draft if you still need to check details. Choose Submit paper entry when it is ready for review.", link: "worksheets" }
+    },
+    knownLimits: ["If the job, worker or signed evidence is missing, check the source records before submitting."],
+    metrics: {}
+  },
+  {
+    id: "sales-signed-crew-sheet",
+    version: "1.0",
+    title: "Enter a signed crew sheet",
+    keywords: ["signed crew sheet", "signed crew timesheet", "crew paper timesheet"],
+    destination: "worksheets",
+    sources: ["../orac-ios-frontend/src/components/CrewSheetModal.jsx", "../orac-ios-frontend/src/accessPolicy.js"],
+    summary: "Record the hours for several workers from the same signed paper sheet.",
+    statuses: [], evidence: [],
+    roleParts: {
+      [R.SALES]: { do: "Open Timesheets, choose Signed crew sheet, and select the Job Card. Enter the paper reference and the client representative who signed. Add a photo or scan, check the crew against the paper, and enter the dates and hours.", next: "Check the totals. Choose Save as drafts to review later, or Save and send to the client when the sheet is ready.", link: "worksheets" }
+    },
+    knownLimits: ["If the same sheet covers another Job Card, use Same paper, another Job Card and check the hours for that job separately."],
+    metrics: {}
+  },
+  {
+    id: "sales-timesheet-bulk-import",
+    version: "1.0",
+    title: "Bring signed hours in from Excel or CSV",
+    keywords: ["bulk import", "import timesheet", "import timesheets", "excel", "paste hours", "timesheet csv"],
+    destination: "worksheets",
+    sources: ["../orac-ios-frontend/src/components/TimesheetBulkImportModal.jsx", "../orac-ios-frontend/src/pages/WorksheetsPage.jsx"],
+    summary: "Bring in hours from one client-signed paper sheet at a time.",
+    statuses: [], evidence: [],
+    roleParts: {
+      [R.SALES]: { do: "Open Timesheets and select Bulk Import (CSV / Excel). Copy the Excel cells with their headings and paste them into the box, or choose Upload File (.csv, .tsv). Check the job, workers and hours before saving.", next: "Find the imported rows under Paper drafts to send. Check the whole sheet and its signed evidence before sending.", link: "worksheets" }
+    },
+    knownLimits: ["An Excel workbook cannot be uploaded directly. Paste its cells or save it as CSV. Sales imports save the sheet as drafts together."],
+    metrics: {}
+  },
   {
     id: "timesheet-lifecycle",
     version: "1.0",

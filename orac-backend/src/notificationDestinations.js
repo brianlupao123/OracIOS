@@ -23,6 +23,7 @@ const {
 // the `focus` query value. Only pages that really do this may set it; every
 // other page opens its list and the message says so honestly.
 export const DESTINATIONS = Object.freeze({
+  fleet_vehicle: { collection: "vehicles", label: "Fleet Logistics", routes: { [roles.FLEET]: { path: "/fleet" } } },
   access_request: {
     collection: "access_requests",
     label: "Access requests",

@@ -88,7 +88,28 @@ export const dispatchVehicle = (req, res) => {
     const actor = resolveActor(req);
     checkPermission(actor, ["Admin", "Management", "Operations", "Supervisor", "Fleet & Facilities"]);
 
-    const parseResult = DispatchVehicleSchema.safeParse(req.body);
+    const requestId = req.body?.transport_request_id;
+    let booking = null;
+    if (requestId !== undefined) {
+      checkPermission(actor, ["Fleet & Facilities"]);
+      booking = (req.db.transport_requests || []).find(row => row.id === requestId && row.status === "Booking confirmed");
+      if (!booking) return res.status(409).json({ success: false, message: "A confirmed staff transport booking is required." });
+      if (Date.now() < Date.parse(booking.pickupAt)) {
+        return res.status(409).json({ success: false, message: "Departure can be recorded from the booked pickup time." });
+      }
+      if (!(req.db.users || []).some(user => user.id === booking.driverId && user.is_active === true)) {
+        return res.status(409).json({ success: false, message: "The booked driver is unavailable." });
+      }
+    }
+    const input = booking ? {
+      vehicle_id: booking.vehicleId,
+      driver_id: booking.driverId,
+      driver_name: booking.driverLabel,
+      destination: booking.dropOff,
+      purpose: booking.purpose,
+      departure_odometer_km: req.body.departure_odometer_km
+    } : req.body;
+    const parseResult = DispatchVehicleSchema.safeParse(input);
     if (!parseResult.success) {
       return res.status(400).json({
         success: false,
@@ -132,12 +153,30 @@ export const dispatchVehicle = (req, res) => {
       });
     }
 
+    if (booking && val.departure_odometer_km < Number(vehicle.current_odometer_km || 0)) {
+      return res.status(400).json({ success: false, message: "Departure odometer cannot be below the vehicle's current reading." });
+    }
+    const todayLocal = new Intl.DateTimeFormat("en-CA", { timeZone: "Africa/Harare", year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date());
+    const reserved = (req.db.transport_requests || []).some(row =>
+      row.id !== booking?.id && row.status === "Booking confirmed" &&
+      (row.vehicleId === vehicle.id || row.driverId === val.driver_id) &&
+      row.pickupAt.slice(0,10) <= todayLocal &&
+      (row.returnTrip?.pickupAt || row.pickupAt).slice(0,10) >= todayLocal);
+    if (booking && req.db.vehicle_dispatches.some(trip => trip.driver_id === val.driver_id && trip.status === "ACTIVE")) {
+      return res.status(409).json({ success: false, message: "The booked driver already has an active trip." });
+    }
+    if (reserved) return res.status(409).json({ success: false, message: "This vehicle or driver is reserved for another staff trip today." });
+    if (booking && ["vid_expiry_date", "insurance_expiry_date", "licence_expiry_date"].some(field =>
+      !/^\d{4}-\d{2}-\d{2}$/.test(vehicle[field] || "") || vehicle[field] < todayLocal)) {
+      return res.status(409).json({ success: false, message: "The booked vehicle's compliance documents must be current before departure." });
+    }
     const tripId = req.store.id("trip");
     const tripNumber = `TRIP-${Date.now().toString().slice(-6)}`;
 
     const dispatch = {
       id: tripId,
       trip_number: tripNumber,
+      ...(booking ? { transport_request_id: booking.id } : {}),
       vehicle_id: vehicle.id,
       plate_number: vehicle.plate_number,
       dispatch_card_id: val.dispatch_card_id || null,
@@ -156,6 +195,7 @@ export const dispatchVehicle = (req, res) => {
     vehicle.current_odometer_km = Number(val.departure_odometer_km);
 
     req.db.vehicle_dispatches.push(dispatch);
+    if (booking) Object.assign(booking, { status: "Departed", tripId: dispatch.id });
     req.store.audit(req.db, actor, "vehicle_dispatch", dispatch.id, "VEHICLE_DISPATCHED", null, dispatch);
 
     return res.status(201).json({ success: true, data: dispatch });
@@ -211,6 +251,9 @@ export const returnVehicle = (req, res) => {
     trip.distance_travelled_km = Number((val.return_odometer_km - trip.departure_odometer_km).toFixed(1));
     trip.returned_at = new Date().toISOString();
 
+    const booking = (req.db.transport_requests || []).find(row =>
+      row.id === trip.transport_request_id && row.tripId === trip.id && row.status === "Departed");
+    if (booking) Object.assign(booking, { status: "Returned", returnedAt: trip.returned_at, distanceKm: trip.distance_travelled_km });
     req.store.audit(req.db, actor, "vehicle_dispatch", trip.id, "VEHICLE_RETURNED", null, trip);
 
     return res.json({ success: true, data: trip });
@@ -290,3 +333,31 @@ export const getFleetSummary = (req, res) => {
     return res.status(err.statusCode || 500).json({ success: false, message: err.message });
   }
 };
+
+export function updateVehicleLicence(req, res) {
+  try {
+    const actor = resolveActor(req);
+    checkPermission(actor, ["Admin", "Fleet & Facilities"]);
+    const expiry = req.body?.licence_expiry_date;
+    const parsed = typeof expiry === "string" && /^\d{4}-\d{2}-\d{2}$/.test(expiry) ? new Date(expiry + "T00:00:00Z") : null;
+    if (!parsed || !Number.isFinite(parsed.getTime()) || parsed.toISOString().slice(0, 10) !== expiry) {
+      return res.status(400).json({ success: false, message: "Enter a valid vehicle licence expiry date." });
+    }
+    const vehicle = (req.db.vehicles || []).find(item => item.id === req.params.id);
+    if (!vehicle) return res.status(404).json({ success: false, message: "Vehicle not found." });
+    const previous = vehicle.licence_expiry_date ?? null;
+    if (previous !== expiry) {
+      vehicle.licence_expiry_date = expiry;
+      for (const notice of req.db.notifications || []) {
+        if (notice.type === "fleet_licence_expiry" && notice.destination?.id === vehicle.id && notice.expiry_date !== expiry) {
+          notice.resolved_at ??= new Date().toISOString();
+        }
+      }
+      req.store.audit(req.db, actor, "vehicle", vehicle.id, "VEHICLE_LICENCE_UPDATED",
+        { licence_expiry_date: previous }, { licence_expiry_date: expiry });
+    }
+    return res.json({ success: true, data: vehicle });
+  } catch (err) {
+    return res.status(err.statusCode || 500).json({ success: false, message: err.message });
+  }
+}

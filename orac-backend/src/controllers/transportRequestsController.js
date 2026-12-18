@@ -1,0 +1,155 @@
+import { randomUUID } from "node:crypto";
+import { APPROVED_EMPLOYEE_ROLES, roles } from "../permissions.js";
+import { actorFor } from "./internalWorkRequestsController.js";
+import { approveTransportRequest, confirmTransportBooking, prepareTransportRequest } from "../services/transportRequestRules.js";
+
+function policyForOffice() {
+  try {
+    const offices = JSON.parse(process.env.ORAC_TRANSPORT_OFFICES || "[]");
+    return Array.isArray(offices) ? offices : [];
+  } catch {
+    return [];
+  }
+}
+
+const activeStaff = actor => actor?.is_active === true && APPROVED_EMPLOYEE_ROLES.includes(actor.role);
+const records = db => db.transport_requests || [];
+const error = (res, status, message) => res.status(status).json({ success: false, error: message });
+
+function visible(actor, row, offices) {
+  return row.requesterId === actor.id ||
+    (row.status === "Awaiting department approval" && offices.some(office => office.id === row.officeId && office.approverId === actor.id)) ||
+    (row.status === "Awaiting Management approval" && actor.role === roles.MANAGEMENT) ||
+    (["Approved", "Booking confirmed", "Departed", "Returned"].includes(row.status) && actor.role === roles.FLEET);
+}
+
+export function getTransportOptions(req, res) {
+  const actor = actorFor(req);
+  if (!activeStaff(actor)) return error(res, 403, "Staff access is required.");
+  const offices = policyForOffice();
+  const own = offices.filter(office => Array.isArray(office.requesterIds) && office.requesterIds.includes(actor.id));
+  const charges = new Set(own.flatMap(office => Array.isArray(office.chargeOfficeIds) ? office.chargeOfficeIds : []));
+  return res.json({ success: true, data: {
+    offices: own.map(({ id, label, chargeOfficeIds }) => ({ id, label, chargeOfficeIds: Array.isArray(chargeOfficeIds) ? chargeOfficeIds : [] })),
+    chargeOffices: offices.filter(office => charges.has(office.id)).map(({ id, label }) => ({ id, label }))
+  } });
+}
+
+export function listTransportRequests(req, res) {
+  const actor = actorFor(req);
+  if (!activeStaff(actor)) return error(res, 403, "Staff access is required.");
+  const offices = policyForOffice();
+  return res.json({ success: true, data: records(req.db).filter(row => visible(actor, row, offices)).map(row => ({
+    ...row,
+    canDepart: actor.role === roles.FLEET && row.status === "Booking confirmed" && Date.parse(row.pickupAt) <= Date.now(),
+    canBook: actor.role === roles.FLEET && row.status === "Approved",
+    canApprove: row.requesterId !== actor.id && (
+      (row.status === "Awaiting department approval" && offices.some(office => office.id === row.officeId && office.approverId === actor.id)) ||
+      (row.status === "Awaiting Management approval" && actor.role === roles.MANAGEMENT && row.approvedBy !== actor.id)
+    )
+  })) });
+}
+
+export function createTransportRequest(req, res) {
+  const actor = actorFor(req);
+  if (!activeStaff(actor)) return error(res, 403, "Staff access is required.");
+  const offices = policyForOffice();
+  const input = req.body || {};
+  const office = offices.find(item => item.id === input.officeId && Array.isArray(item.requesterIds) && item.requesterIds.includes(actor.id));
+  const chargeOffice = offices.find(item => item.id === input.chargeOfficeId && Array.isArray(office?.chargeOfficeIds) && office.chargeOfficeIds.includes(item.id));
+  if (!office || !chargeOffice) return error(res, 403, "Your account has no approval route for those departments.");
+  const approver = (req.db.users || []).find(user => user.id === office.approverId);
+  if (!activeStaff(approver)) return error(res, 409, "The designated department approver is unavailable.");
+  const now = new Date();
+  let trip;
+  try {
+    trip = prepareTransportRequest({ input, actor, office, chargeOffice, policy: office, now });
+  } catch (err) {
+    return error(res, 400, err.message);
+  }
+  const row = { ...trip, id: randomUUID(), createdAt: now.toISOString() };
+  req.db.transport_requests ??= [];
+  req.db.transport_requests.push(row);
+  req.store.audit(req.db, actor, "transport_request", row.id, "TRANSPORT_REQUEST_SUBMITTED", null, { status: row.status });
+  return res.status(201).json({ success: true, data: row });
+}
+
+export function approveTransport(req, res) {
+  const actor = actorFor(req);
+  if (!activeStaff(actor)) return error(res, 403, "Staff access is required.");
+  const offices = policyForOffice();
+  const list = records(req.db);
+  const index = list.findIndex(row => row.id === req.params.id && visible(actor, row, offices));
+  if (index < 0) return error(res, 404, "Transport request unavailable.");
+  const row = list[index];
+  let next;
+  try {
+    next = approveTransportRequest({ request: row, actor, currentApproverId: offices.find(office => office.id === row.officeId)?.approverId });
+  } catch (err) {
+    return error(res, 403, err.message);
+  }
+  list[index] = next;
+  req.store.audit(req.db, actor, "transport_request", row.id, "TRANSPORT_REQUEST_APPROVAL_RECORDED", { status: row.status }, { status: next.status });
+  if (next.status === "Approved") {
+    req.db.notifications ??= [];
+    req.db.notifications.push({
+      id: randomUUID(), type: "transport_approved", user_id: row.requesterId,
+      title: "Transport approved", message: "Fleet will confirm the booking separately.",
+      severity: "info", created_at: new Date().toISOString(), read_by: []
+    });
+  }
+  return res.json({ success: true, data: next });
+}
+
+export function getTransportBookingOptions(req, res) {
+  const actor = actorFor(req);
+  if (!activeStaff(actor) || actor.role !== roles.FLEET) return error(res, 403, "Fleet access is required.");
+  return res.json({ success: true, data: {
+    vehicles: (req.db.vehicles || []).filter(vehicle => vehicle.status === "AVAILABLE")
+      .map(vehicle => ({ id: vehicle.id, label: vehicle.plate_number || vehicle.registration_number || vehicle.id })),
+    drivers: (req.db.users || []).filter(activeStaff).map(user => ({ id: user.id, label: user.name || user.full_name || user.id }))
+  } });
+}
+
+export function bookTransport(req, res) {
+  const actor = actorFor(req);
+  if (!activeStaff(actor) || actor.role !== roles.FLEET) return error(res, 403, "Fleet access is required.");
+  const list = records(req.db);
+  const index = list.findIndex(row => row.id === req.params.id && row.status === "Approved");
+  if (index < 0) return error(res, 404, "Approved transport request unavailable.");
+  const row = list[index];
+  const vehicle = (req.db.vehicles || []).find(item => item.id === req.body?.vehicleId);
+  const driver = (req.db.users || []).find(user => user.id === req.body?.driverId);
+  const endDay = (row.returnTrip?.pickupAt || row.pickupAt).slice(0, 10);
+  const day = row.pickupAt.slice(0, 10);
+  if (Date.parse(row.pickupAt) <= Date.now()) return error(res, 409, "The pickup time has passed.");
+  const expiresBeforeTrip = field => !/^\d{4}-\d{2}-\d{2}$/.test(vehicle?.[field] || "") || vehicle[field] < endDay;
+  if (!vehicle || vehicle.status !== "AVAILABLE" || !activeStaff(driver) ||
+      ["vid_expiry_date", "insurance_expiry_date", "licence_expiry_date"].some(expiresBeforeTrip) ||
+      req.body?.complianceConfirmed !== true) {
+    return error(res, 409, "Select an available vehicle and driver. Confirm the licence, roadworthiness, insurance and Fleet checks.");
+  }
+  const allocationConflict = list.some(item => item.status === "Booking confirmed" &&
+    (item.vehicleId === vehicle.id || item.driverId === driver.id) &&
+    item.pickupAt.slice(0, 10) <= endDay && (item.returnTrip?.pickupAt || item.pickupAt).slice(0, 10) >= day);
+  if (allocationConflict) return error(res, 409, "The vehicle or driver is already booked on a trip date.");
+  const now = new Date().toISOString();
+  const next = {
+    ...confirmTransportBooking({ request: row, actor, booking: { id: randomUUID(), requestId: row.id, vehicleId: vehicle.id, driverId: driver.id, ready: true } }),
+    vehicleId: vehicle.id,
+    driverId: driver.id,
+    vehicleLabel: vehicle.plate_number || vehicle.registration_number || vehicle.id,
+    driverLabel: driver.name || driver.full_name || driver.id,
+    complianceCheckedAt: now
+  };
+  list[index] = next;
+  req.store.audit(req.db, actor, "transport_request", row.id, "TRANSPORT_BOOKING_CONFIRMED",
+    { status: row.status }, { status: next.status, bookingId: next.bookingId });
+  req.db.notifications ??= [];
+  req.db.notifications.push({
+    id: randomUUID(), type: "transport_booked", user_id: row.requesterId,
+    title: "Transport booking confirmed", message: "Fleet assigned a vehicle and driver. Open Staff transport for the details.",
+    severity: "info", created_at: now, read_by: []
+  });
+  return res.json({ success: true, data: next });
+}

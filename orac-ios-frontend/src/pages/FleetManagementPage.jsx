@@ -1,3 +1,5 @@
+import { request } from "../api/client.js";
+import TransportRequestsPanel from "../components/TransportRequestsPanel.jsx";
 import React, { useEffect, useState } from "react";
 import Field from "../components/ui/Field.jsx";
 import Input from "../components/ui/Input.jsx";
@@ -103,6 +105,19 @@ export default function FleetManagementPage({ user }) {
     odometer_km: 0
   });
 
+  async function saveVehicleLicence(event, id) {
+    event.preventDefault();
+    setError("");
+    try {
+      const expiry = new FormData(event.currentTarget).get("licence");
+      await request("/fleet/vehicles/" + encodeURIComponent(id) + "/licence", {
+        method: "PATCH", body: JSON.stringify({ licence_expiry_date: expiry })
+      });
+      await loadAll();
+    } catch (err) {
+      setError(err.message);
+    }
+  }
   async function loadAll() {
     setLoading(true);
     setError("");
@@ -250,6 +265,7 @@ export default function FleetManagementPage({ user }) {
             </div>
 
             <div className="p-6 bg-white border border-gray-200 rounded-lg shadow-sm space-y-4">
+              <TransportRequestsPanel fleet onDeparted={loadAll} />
               <SectionTitle title="Fleet Quick Actions" />
               <div className="flex flex-wrap gap-3">
                 <Button onClick={() => { resetFleet("vehicle"); setVehicleModalOpen(true); }}>+ Register New Vehicle</Button>
@@ -293,7 +309,15 @@ export default function FleetManagementPage({ user }) {
                     </span>
                   );
                 }},
-                { key: "insurance_expiry_date", title: "Insurance Expiry" }
+                { key: "insurance_expiry_date", title: "Insurance Expiry" },
+                { key: "licence_expiry_date", title: "Vehicle Licence Expiry", render: vehicle =>
+                  ["Admin", "Fleet & Facilities"].includes(user?.role)
+                    ? <form onSubmit={event => saveVehicleLicence(event, vehicle.id)} className="flex flex-wrap items-center gap-2">
+                        <input aria-label="Vehicle licence expiry" name="licence" type="date" defaultValue={vehicle.licence_expiry_date || ""} required />
+                        <Button type="submit" size="sm" variant="secondary">Save expiry</Button>
+                      </form>
+                    : vehicle.licence_expiry_date || "Missing"
+                }
               ]}
             />
           </div>

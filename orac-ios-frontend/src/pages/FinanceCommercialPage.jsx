@@ -1,3 +1,4 @@
+import { paperFiles as poFiles } from "../api/client.js";
 import PaymentAllocationPreview from "../components/PaymentAllocationPreview.jsx";
 import React, { useCallback, useEffect, useMemo, useState } from "react";
 import { Link } from "react-router-dom";
@@ -269,6 +270,19 @@ export default function FinanceCommercialPage({ user }) {
                         {quote && <StatusBadge status={quote.status} />}
                       </div>
                       <PurchaseOrderEvidence po={po} quote={quote} />
+                      {po.document_file_id && <button type="button" className={buttonClass} onClick={async () => {
+                        try {
+                          const blob = await poFiles.open(po.document_file_id);
+                          const url = URL.createObjectURL(blob);
+                          const link = document.createElement("a");
+                          link.href = url;
+                          link.download = "Client-PO-" + (po.po_reference || po.id);
+                          link.click();
+                          setTimeout(() => URL.revokeObjectURL(url), 1000);
+                        } catch (err) {
+                          setFormError(err.message);
+                        }
+                      }}>Download original PO</button>}
                       {canVerifyPo(po, quote) ? (
                         open ? (
                           <form onSubmit={(event) => submitVerify(event, po)} className="mt-3 space-y-2">
@@ -313,6 +327,19 @@ export default function FinanceCommercialPage({ user }) {
                       <p className="text-sm font-medium text-orac-slate">{po.po_reference || po.id} {"\u00b7"} {quoteLabel(po.quotation_id)}</p>
                       <p className="text-sm text-gray-700">PO amount {formatAmount(po.po_amount)} {"\u00b7"} logged work {formatAmount(po.logged_value)}</p>
                       <PurchaseOrderEvidence po={po} quote={quote} />
+                      {po.document_file_id && <button type="button" className={buttonClass} onClick={async () => {
+                        try {
+                          const blob = await poFiles.open(po.document_file_id);
+                          const url = URL.createObjectURL(blob);
+                          const link = document.createElement("a");
+                          link.href = url;
+                          link.download = "Client-PO-" + (po.po_reference || po.id);
+                          link.click();
+                          setTimeout(() => URL.revokeObjectURL(url), 1000);
+                        } catch (err) {
+                          setFormError(err.message);
+                        }
+                      }}>Download original PO</button>}
                       {open ? (
                         <form onSubmit={(event) => submitAmendment(event, po)} className="mt-3 space-y-2">
                           {formError && <ErrorBanner message={formError} />}

@@ -188,7 +188,7 @@ export function canAccessRoute(role, path) {
   if ((path === "/fleet" || path === "/hse") && !fleetHseEnabled()) return false;
   if (path === "/artisans" && !artisanVaultEnabled()) return false;
 
-  if (path === "/internal-meetings" && ["Procurement & Stores", "Fleet & Facilities", "HSE & Quality", "Human Resources"].includes(role)) return true;
+  if (["/internal-meetings", "/internal-requests"].includes(path) && ["Procurement & Stores", "Fleet & Facilities", "HSE & Quality", "Human Resources"].includes(role)) return true;
 
   // Support specialized operational roles cleanly without altering the 8-role ROUTE_ACCESS snapshot
   if (role === "Procurement & Stores") {

@@ -12,6 +12,7 @@ import { Router } from "express";
 
 import {
   createVehicle,
+  updateVehicleLicence,
   listVehicles,
   dispatchVehicle,
   returnVehicle,
@@ -34,6 +35,7 @@ const fleetRouter = Router();
 // ── Core Fleet ───────────────────────────────────────────────────────
 fleetRouter.get("/fleet/vehicles", listVehicles);
 fleetRouter.post("/fleet/vehicles", createVehicle);
+fleetRouter.patch("/fleet/vehicles/:id/licence", updateVehicleLicence);
 fleetRouter.post("/fleet/dispatches", dispatchVehicle);
 fleetRouter.post("/fleet/dispatches/:id/return", returnVehicle);
 fleetRouter.post("/fleet/fuel-logs", logFuel);

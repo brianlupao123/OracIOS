@@ -12,7 +12,6 @@ const FOCUSABLE = "a[href], button:not([disabled]), input:not([disabled]), texta
 const ROLE_COPY = {
   Admin: {
     scope: "Admin role-scoped dashboard evidence",
-    placeholder: "Ask about clients, quotes, blocked amendments, or system attention...",
     quick: [
       { label: "Summarize admin view", type: "briefing" },
       { label: "Find admin attention", type: "attention" },
@@ -22,7 +21,6 @@ const ROLE_COPY = {
   },
   Management: {
     scope: "Management role-scoped dashboard evidence",
-    placeholder: "Ask about pipeline, dispatches, invoices, or review pressure...",
     quick: [
       { label: "Summarize management", type: "briefing" },
       { label: "Find business risks", type: "attention" },
@@ -32,7 +30,6 @@ const ROLE_COPY = {
   },
   Sales: {
     scope: "Sales role-scoped dashboard evidence",
-    placeholder: "Ask about clients, active quotes, or sales follow-up...",
     quick: [
       { label: "Summarize sales", type: "briefing" },
       { label: "Find follow-ups", type: "attention" },
@@ -42,7 +39,6 @@ const ROLE_COPY = {
   },
   Finance: {
     scope: "Finance role-scoped dashboard evidence",
-    placeholder: "Ask about invoices, quotes, PO items, or finance risks...",
     quick: [
       { label: "Summarize finance", type: "briefing" },
       { label: "Find finance risks", type: "attention" },
@@ -52,7 +48,6 @@ const ROLE_COPY = {
   },
   Operations: {
     scope: "Operations role-scoped dashboard evidence",
-    placeholder: "Ask about dispatches, worksheets, reviews, or corrections...",
     quick: [
       { label: "Summarize operations", type: "briefing" },
       { label: "Find operational risks", type: "attention" },
@@ -62,7 +57,6 @@ const ROLE_COPY = {
   },
   Supervisor: {
     scope: "Supervisor role-scoped dashboard evidence",
-    placeholder: "Ask about dispatches, worksheet reviews, or returned work...",
     quick: [
       { label: "Summarize review work", type: "briefing" },
       { label: "Find review priorities", type: "attention" },
@@ -72,7 +66,6 @@ const ROLE_COPY = {
   },
   Technician: {
     scope: "Technician role-scoped dashboard evidence",
-    placeholder: "Ask about assigned dispatches, worksheets, or submitted work...",
     quick: [
       { label: "Summarize my work", type: "briefing" },
       { label: "Find my priorities", type: "attention" },
@@ -82,7 +75,6 @@ const ROLE_COPY = {
   },
   "Client Viewer": {
     scope: "Client role-scoped dashboard evidence",
-    placeholder: "Ask about your organisation's quotes, dispatches, or invoices...",
     quick: [
       { label: "Summarize my service", type: "briefing" },
       { label: "Find items to watch", type: "attention" },
@@ -139,7 +131,7 @@ export default function AIAssistantPanel({ user }) {
       if (event.key === "Escape") { setOpen(false); return; }
       if (event.key !== "Tab" || !panelRef.current) return;
       // Keep keyboard focus inside the modal drawer while it is open.
-      const items = [...panelRef.current.querySelectorAll(FOCUSABLE)];
+      const items = [...panelRef.current.querySelectorAll(FOCUSABLE)].filter((item) => item.getClientRects().length > 0);
       if (items.length === 0) return;
       const first = items[0];
       const last = items[items.length - 1];
@@ -231,13 +223,17 @@ export default function AIAssistantPanel({ user }) {
     }
   }
 
+  function renderQuickAction(action) {
+    return <button key={action.label} type="button" disabled={loading} onClick={() => runQuick(action)} className="rounded-lg border border-slate-200 bg-white px-3 py-2.5 text-left text-sm font-semibold text-slate-700 hover:border-orac-blue hover:bg-sky-50 disabled:opacity-60 dark:border-slate-700 dark:bg-transparent dark:text-slate-200 dark:hover:bg-sky-950/40">{action.label}</button>;
+  }
+
   return <>
     <button
       ref={launcherRef}
       type="button"
       onClick={() => setOpen(true)}
       className="orac-guide-trigger fixed right-4 z-20 flex h-11 w-11 sm:h-auto sm:w-auto items-center justify-center sm:justify-start gap-2.5 rounded-full bg-orac-blue p-0 sm:px-4 sm:py-2.5 text-white shadow-lg transition-transform hover:scale-105 focus:outline-none focus:ring-4 focus:ring-orac-blue/30"
-      aria-label={`Open ${user.role} ORAC guide (read-only, not generative AI)`}
+      aria-label="Open ORAC Guide"
       title={`Open ${copy.scope}`}
       aria-haspopup="dialog"
       aria-expanded={open}
@@ -253,31 +249,34 @@ export default function AIAssistantPanel({ user }) {
         <header className="border-b border-slate-200 px-5 py-4 dark:border-slate-700">
           <div className="flex items-start justify-between gap-4">
             <div>
-              <div className="flex items-center gap-2">
-                <span className="h-2 w-2 rounded-full bg-emerald-500" />
-                <p className="text-xs font-semibold uppercase tracking-wide text-orac-blue">{user.role}</p>
-              </div>
-              <h2 id="assistant-title" className="mt-1 text-xl font-semibold text-orac-blue">ORAC guide</h2>
-              <p className="mt-1 text-sm text-slate-500 dark:text-slate-400">Role-scoped dashboard evidence and workflow guidance. Read-only and not generative AI: it explains and links, and never approves, sends or changes anything.</p>
+              <h2 id="assistant-title" className="text-xl font-semibold text-orac-blue">ORAC Guide</h2>
+              <p className="mt-1 text-ux-secondary text-orac-text-muted">Find a task or understand a status.</p>
             </div>
             <button type="button" onClick={() => setOpen(false)} className="shrink-0 rounded-lg border border-slate-300 px-3 py-2 text-sm font-semibold text-slate-700 hover:bg-slate-50 dark:border-slate-600 dark:text-slate-200 dark:hover:bg-slate-800">Close</button>
           </div>
         </header>
 
-        <div className="border-b border-slate-200 px-5 py-4 dark:border-slate-700">
+        <div className="min-h-0 flex-1 overflow-y-auto px-5 py-4">
           <div className="grid gap-2 sm:grid-cols-2">
-            {copy.quick.map((action) => <button key={action.label} type="button" disabled={loading} onClick={() => runQuick(action)} className="rounded-lg border border-slate-200 bg-white px-3 py-2.5 text-left text-sm font-semibold text-slate-700 hover:border-orac-blue hover:bg-sky-50 disabled:opacity-60 dark:border-slate-700 dark:bg-transparent dark:text-slate-200 dark:hover:bg-sky-950/40">{action.label}</button>)}
+            {copy.quick.slice(0, 2).map(renderQuickAction)}
           </div>
-          {config.workflow_topics?.length > 0 && <div className="mt-4">
-            <p className="text-xs font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400">Workflow guides for {user.role}</p>
-            <ul className="mt-2 flex flex-wrap gap-2">
+          {(copy.quick.length > 2 || config.workflow_topics?.length > 0) && (
+            <details className="mt-3">
+              <summary className="cursor-pointer rounded-md px-2 py-2 text-ux-label text-orac-accent">More help topics</summary>
+              <p className="mt-2 text-ux-secondary text-orac-text-muted">Role-scoped dashboard evidence. This guide is not generative AI. I cannot do the task for you.</p>
+              <div className="mt-2 grid gap-2 sm:grid-cols-2">
+                {copy.quick.slice(2).map(renderQuickAction)}
+              </div>
+              {config.workflow_topics?.length > 0 && (
+                <>
+                  <p className="mt-3 text-ux-label">Workflow guides for {user.role}</p>
+                  <ul className="mt-2 flex flex-wrap gap-2">
               {config.workflow_topics.map((topic) => <li key={topic.id}><button type="button" disabled={loading} onClick={() => runGuide(topic)} className="rounded-full border border-slate-200 bg-white px-3 py-1.5 text-left text-xs font-semibold text-slate-700 hover:border-orac-blue hover:bg-sky-50 disabled:opacity-60 dark:border-slate-700 dark:bg-transparent dark:text-slate-200 dark:hover:bg-sky-950/40">{topic.title}</button></li>)}
-            </ul>
-          </div>}
-        </div>
-
-        <div className="flex-1 overflow-y-auto px-5 py-5">
-          {messages.length === 0 && <div className="rounded-lg border border-sky-100 bg-sky-50 p-4 text-sm leading-6 text-slate-700 dark:border-sky-900/50 dark:bg-sky-950/30 dark:text-slate-300"><p className="font-semibold text-slate-800 dark:text-slate-100">How can I help?</p><p className="mt-1">Ask where to do a task, what a status means, or what evidence is needed. I answer from reviewed ORAC guidance and evidence available to your role, and I cite the source. I cannot do the task for you.</p></div>}
+                  </ul>
+                </>
+              )}
+            </details>
+          )}
           <div className="mt-4 space-y-4" role="log" aria-live="polite" aria-relevant="additions" aria-label="Conversation with the ORAC guide">
             {messages.map((message) => <div key={message.id} className={message.sender === "user" ? "ml-auto max-w-[85%] rounded-2xl bg-orac-blue px-4 py-3 text-sm leading-6 text-white" : "mr-auto max-w-[92%] rounded-2xl border border-slate-200 bg-slate-50 px-4 py-3 text-sm leading-6 text-slate-700 dark:border-slate-700 dark:bg-slate-800/60 dark:text-slate-200"}>
               {message.sender === "assistant" && message.response?.label && <p className="mb-1 text-xs font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400">{message.response.label}</p>}
@@ -288,7 +287,7 @@ export default function AIAssistantPanel({ user }) {
               {message.response?.links?.filter((link) => canAccessRoute(user.role, link.path)).length > 0 && <div className="mt-3 flex flex-wrap gap-2">{message.response.links.filter((link) => canAccessRoute(user.role, link.path)).map((link) => <button key={`${message.id}-${link.id}`} type="button" onClick={() => openLink(link)} className="rounded-full bg-orac-blue px-3 py-1 text-xs font-semibold text-white hover:opacity-90 focus:outline-none focus:ring-2 focus:ring-orac-blue/40">Open {link.label}</button>)}</div>}
               {message.response?.evidenceRefs?.length > 0 && <div className="mt-3 flex flex-wrap gap-2">{message.response.evidenceRefs.map((ref) => <button key={`${message.id}-${ref.metric}-${ref.targetId}`} type="button" onClick={() => focusEvidence(ref)} className="rounded-full border border-sky-200 bg-white px-3 py-1 text-xs font-semibold text-orac-blue hover:bg-sky-50 dark:border-sky-800/60 dark:bg-transparent dark:hover:bg-sky-950/40">Show evidence: {ref.label}</button>)}</div>}
             </div>)}
-            {loading && <div role="status" className="mr-auto max-w-sm rounded-2xl border border-slate-200 bg-slate-50 px-4 py-3 text-sm text-slate-600 dark:border-slate-700 dark:bg-slate-800/60 dark:text-slate-300">Checking ORAC guidance and your scoped evidence...</div>}
+            {loading && <div role="status" className="mr-auto max-w-sm rounded-2xl border border-slate-200 bg-slate-50 px-4 py-3 text-sm text-slate-600 dark:border-slate-700 dark:bg-slate-800/60 dark:text-slate-300">Checking ORAC guidance...</div>}
             <div ref={conversationEnd} />
           </div>
         </div>
@@ -296,7 +295,7 @@ export default function AIAssistantPanel({ user }) {
         <form className="border-t border-slate-200 p-4 dark:border-slate-700" onSubmit={submitQuestion}>
           {error && <p role="alert" className="mb-3 text-sm text-red-700 dark:text-red-300">{error}</p>}
           <div className="flex gap-3">
-            <input ref={inputRef} aria-label="Ask the ORAC guide a question" value={input} onChange={(event) => setInput(event.target.value)} maxLength={500} placeholder={copy.placeholder} className="min-w-0 flex-1 rounded-lg border border-slate-300 px-4 py-3 text-sm outline-none focus:border-orac-blue focus:ring-2 focus:ring-orac-blue/20 dark:border-slate-600" />
+            <input ref={inputRef} aria-label="Ask the ORAC guide a question" value={input} onChange={(event) => setInput(event.target.value)} maxLength={500} placeholder="Ask how to do a task" className="min-w-0 flex-1 rounded-lg border border-slate-300 px-4 py-3 text-sm outline-none focus:border-orac-blue focus:ring-2 focus:ring-orac-blue/20 dark:border-slate-600" />
             <button type="submit" disabled={loading || !input.trim()} className="rounded-lg bg-orac-blue px-5 py-3 text-sm font-semibold text-white disabled:cursor-not-allowed disabled:opacity-50">Send</button>
           </div>
         </form>

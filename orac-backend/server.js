@@ -16,6 +16,7 @@ import { securityHeaders } from "./src/middleware/securityHeaders.js";
 import { createPublicEndpointLimits } from "./src/middleware/rateLimit.js";
 import { createCors } from "./src/middleware/cors.js";
 import { errorHandler } from "./src/middleware/errorHandler.js";
+import { updateFleetLicenceReminders } from "./src/services/fleetLicenceReminders.js";
 import { scanAndGenerateAlerts } from "./src/services/reorderAlertService.js";
 import { evaluateArtisanVault } from "./src/services/expiryWatcherService.js";
 
@@ -102,6 +103,7 @@ async function runDailySystemAudit() {
     const { db, release } = await store.read({ lock: true });
     try {
       scanAndGenerateAlerts({ store, db });
+      updateFleetLicenceReminders(db);
       evaluateArtisanVault(db.artisan_qualifications || [], db.mine_site_inductions || []);
       await store.write(db, release);
       console.log("[SYSTEM] Daily statutory compliance & inventory audit completed.");

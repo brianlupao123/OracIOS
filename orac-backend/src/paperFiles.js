@@ -96,6 +96,11 @@ export function canOpenPaperFile(db, actor, file) {
 
 // A client's amended PO or an issued Pastel invoice: the people who handle that job's money, and that client.
 function canOpenCommercialFile(db, actor, file) {
+  if (file.purpose === "initial_po") {
+    const linked = (db.purchase_orders || []).some(po => po.document_file_id === file.id && po.client_id === file.client_id);
+    return linked && ([roles.ADMIN, roles.FINANCE].includes(actor.role) ||
+      (actor.role === roles.SALES && file.uploaded_by === actor.id));
+  }
   if (actor.role === roles.CLIENT_VIEWER && file.purpose === "pastel_invoice" && (db.invoice_packs || []).some(p => p.invoice_authorisation?.source === "signed_paper" && p.status === "Invoice_Recorded" && (db.invoices || []).some(i => i.id === p.invoice_id && i.invoice_file_id === file.id))) return false;
   if (actor.role === roles.CLIENT_VIEWER) return Boolean(actor.client_id) && file.client_id === actor.client_id
     && (!flag("BATCH_C") || (Boolean(file.dispatch_card_id) && Boolean(activeGrantFor(db, actor.id, file.dispatch_card_id))

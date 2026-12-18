@@ -1,3 +1,4 @@
+import TransportRequestsPanel from "../components/TransportRequestsPanel.jsx";
 import { surveysEnabled } from "../surveyFlags.js";
 import { SurveyAssignmentList } from "../components/SurveyAppointment.jsx";
 import React, { useCallback, useEffect, useState } from "react";
@@ -19,6 +20,14 @@ const EMPTY_LIST = { items: [], loading: true, loaded: false, error: "", forbidd
 // options and each request's allowed_actions; this page renders them and
 // reloads from the server after every successful change.
 export default function InternalRequestsPage({ user }) {
+  const transportOnly = ["Procurement & Stores", "Fleet & Facilities", "HSE & Quality", "Human Resources"].includes(user?.role);
+  if (transportOnly) {
+    return <div className="space-y-6">
+      <PageHeaderBanner eyebrow="Staff coordination" title="Internal Requests" subtitle="Request transport or review requests assigned to you." iconPath={ICONS.clipboard} />
+      <TransportRequestsPanel key={user.id} fleet={user.role === "Fleet & Facilities"} />
+    </div>;
+  }
+
   return <InternalRequestsWorkspace key={JSON.stringify([user?.id, user?.role, user?.client_id])} user={user} />;
 }
 
@@ -131,6 +140,7 @@ function InternalRequestsWorkspace({ user }) {
   return (
     <div className="space-y-6" data-evidence="internal-requests-page">
       <PageHeaderBanner eyebrow="Staff coordination" title="Internal Requests" subtitle="Coordinate with another team and respond to requests sent to you. Every step is recorded." iconPath={ICONS.clipboard} />
+      <TransportRequestsPanel />
       <p data-evidence="coordination-notice" className="rounded-lg border border-sky-200 bg-sky-50 px-4 py-3 text-sm text-sky-900">{COORDINATION_ONLY_NOTICE}</p>
 
       {/* Personal bookings remain available to staff without a team inbox. */}

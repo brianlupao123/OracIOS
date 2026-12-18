@@ -1,3 +1,4 @@
+import { roles } from "../permissions.js";
 import { bookingNoticeVisible } from "../modules/internal-meetings/notices.js";
 import { resolveDestination } from "../notificationDestinations.js";
 
@@ -22,6 +23,7 @@ export function getVisibleNotifications(db, jwtUser, now = Date.now()) {
   if (user.is_active === false) return [];
 
   return db.notifications.filter(notif => {
+    if (notif.type === "fleet_licence_expiry" && (notif.resolved_at || user.role !== roles.FLEET)) return false;
     if (notif.booking_notice) return bookingNoticeVisible(db, user, notif, now);
     const targetRoles = Array.isArray(notif.target_roles) ? notif.target_roles : [];
 

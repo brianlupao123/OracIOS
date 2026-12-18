@@ -1,3 +1,4 @@
+import RecordClientPoForm from "../components/RecordClientPoForm.jsx";
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import { admin, assistant, collections, communications, documents, quotes as quotesApi, rateBooks } from "../api/client.js";
@@ -736,6 +737,7 @@ export default function QuotationsPage({ user }) {
                     </p>
                   )}
 
+                  {["Sales", "Admin"].includes(user.role) && ["Sent", "Approved_Pending_PO"].includes(quote.status) && (!quote.currency || quote.currency === "USD") && <RecordClientPoForm quoteId={quote.id} onSaved={load} />}
                   {(actions.canEdit || actions.canSend || actions.canCancel || showApprove || showDispatch) && (
                     <div className="mt-4 flex flex-wrap gap-2 border-t border-orac-border-default pt-4">
                       {actions.canEdit && (

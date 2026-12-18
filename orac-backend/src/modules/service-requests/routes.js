@@ -22,7 +22,16 @@ import {
   listMaintenanceSchedules, createMaintenanceSchedule, updateMaintenanceSchedule
 } from "../../controllers/contractsController.js";
 
+import { approveTransport, bookTransport, createTransportRequest, getTransportBookingOptions, getTransportOptions, listTransportRequests } from "../../controllers/transportRequestsController.js";
+
 const serviceRequestsRouter = Router();
+
+serviceRequestsRouter.get("/transport-requests/options", getTransportOptions);
+serviceRequestsRouter.get("/transport-requests/booking-options", getTransportBookingOptions);
+serviceRequestsRouter.get("/transport-requests", listTransportRequests);
+serviceRequestsRouter.post("/transport-requests", createTransportRequest);
+serviceRequestsRouter.post("/transport-requests/:id/approve", approveTransport);
+serviceRequestsRouter.post("/transport-requests/:id/book", bookTransport);
 
 // Client Service Requests
 serviceRequestsRouter.post("/service-requests", validate(CreateServiceRequestSchema), createServiceRequest);

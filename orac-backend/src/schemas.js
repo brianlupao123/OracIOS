@@ -552,6 +552,8 @@ export const AdminCompanyProfileSchema = z.object({
 });
 
 export const ClientSubmitPoSchema = z.object({
+  document_content: z.string().max(8_000_000).optional(),
+  filename: z.string().trim().min(1).max(180).optional(),
   po_reference: z.string().trim().min(1, "PO reference is required").max(100),
   po_amount: z.number().positive("PO amount must be greater than zero"),
   currency: z.literal("USD").optional(),

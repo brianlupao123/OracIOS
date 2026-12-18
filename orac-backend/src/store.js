@@ -288,7 +288,7 @@ export const SCHEMA_COLLECTIONS = [
   "invoice_payments", "invoice_credit_notes", "pastel_export_batches",
   "pastel_export_lines", "suppliers", "stock_items", "stock_movements",
   "contracts", "maintenance_schedules", "audit_logs", "notifications",
-  "access_requests", "service_requests", "internal_work_requests",
+  "access_requests", "service_requests", "internal_work_requests", "transport_requests",
   "procurement_requests", "supplier_pos", "goods_received_notes",
   "store_issue_vouchers", "three_way_matches",
   "vehicles", "vehicle_dispatches", "vehicle_fuel_logs",

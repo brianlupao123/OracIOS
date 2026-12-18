@@ -595,7 +595,7 @@ test("audit stores structured outcome data only, never the question or answer te
   assert.equal(audit.newValues.outcome, "answered");
   assert.deepEqual(audit.newValues.article_versions, ["1.0"]);
   assert.ok(Array.isArray(audit.newValues.link_ids));
-  assert.equal(audit.newValues.catalog_version, "1.0.1");
+  assert.equal(audit.newValues.catalog_version, "1.0.2");
 });
 
 // ---------------------------------------------------------------------------
@@ -645,7 +645,7 @@ const ROUTE_CONTRACT = {
   "/quotations": ["Admin", "Sales"],
   "/finance": ["Admin", "Finance"],
   "/internal-requests": ["Admin", "Management", "Sales", "Finance", "Operations", "Supervisor", "Technician"],
-  "/worksheets": ["Admin", "Management", "Operations", "Supervisor", "Technician"],
+  "/worksheets": ["Admin", "Management", "Operations", "Sales", "Supervisor", "Technician"],
   "/kiosk": ["Admin", "Management", "Operations", "Supervisor"],
   "/inventory": ["Admin", "Management", "Operations"],
   "/reports": ["Admin", "Management", "Operations", "Supervisor", "Sales", "Finance"],

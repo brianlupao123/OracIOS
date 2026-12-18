@@ -1,3 +1,5 @@
+import { createHash } from "node:crypto";
+import { readPaperUpload, savePaperFile } from "../paperFiles.js";
 import { requirePermission, roles } from "../permissions.js";
 import { transitionQuote } from "../stateMachine.js";
 import { validateEquipmentTagForClient } from "../services/entityHierarchy.js";
@@ -641,6 +643,13 @@ export const capturePo = (req, res) => {
   }
 
   const existingPo = (req.db.purchase_orders || []).find((item) => item.quotation_id === quoteId && item.status !== "rejected" && item.status !== "cancelled");
+  if (existingPo?.status === "pending" && existingPo.recorded_by_staff_id === actor.id) {
+    return res.status(403).json({ success: false, message: "Ask a different Finance user or Admin to verify the PO you recorded." });
+  }
+  if (existingPo?.document_file_id && (normalizePoReference(existingPo.po_reference) !== normalizedRef ||
+    Math.round(Number(existingPo.po_amount) * 100) !== Math.round(Number(body.po_amount) * 100))) {
+    return res.status(409).json({ success: false, message: "The entered reference and amount must match the attached PO. Reject it for correction if they differ." });
+  }
   const isLegacyPrePo = Boolean(existingPo?.started_before_po || body.started_before_po);
 
   // Validity check
@@ -764,6 +773,14 @@ export const submitClientPo = (req, res) => {
   }
 
   const body = req.body;
+  if (actor.role === roles.SALES && !isQuoteInSalesPortfolio(quote, actor, req.db)) {
+    return res.status(404).json({ success: false, message: "Quote not found." });
+  }
+  if (body.document_content && (actor.role === roles.CLIENT_VIEWER || !body.filename)) {
+    return res.status(400).json({ success: false, message: "Only a staff PO with a named attachment can use this upload." });
+  }
+  const upload = body.document_content ? readPaperUpload(body.document_content) : null;
+  if (upload?.error) return res.status(400).json({ success: false, message: upload.error });
   const normalizedRef = normalizePoReference(body.po_reference);
 
   // Validity check (begins at sent_at)
@@ -800,10 +817,20 @@ export const submitClientPo = (req, res) => {
   // Idempotent retry: if existing pending PO has same reference and amount
   if (activePo && activePo.status === "pending") {
     if (normalizePoReference(activePo.po_reference) === normalizedRef && Math.round(Number(activePo.po_amount) * 100) === amountCheck.poCents) {
-      return res.json({ success: true, data: activePo, idempotent: true });
+      if (!upload) return res.json({ success: true, data: activePo, idempotent: true });
+      const attached = (req.db.paper_files || []).find(file => file.id === activePo.document_file_id);
+      if (attached) {
+        if (attached.sha256 === createHash("sha256").update(upload.buffer).digest("hex")) {
+          return res.json({ success: true, data: activePo, idempotent: true });
+        }
+        return res.status(409).json({ success: false, message: "This PO already has an attachment. Ask Finance to reject it if it needs replacement." });
+      }
     }
   }
 
+  if (activePo?.document_file_id) {
+    return res.status(409).json({ success: false, message: "A PO with an attachment is already awaiting Finance verification." });
+  }
   let po = activePo;
   const before = po ? { ...po } : null;
 
@@ -840,6 +867,13 @@ export const submitClientPo = (req, res) => {
     });
   }
 
+  if (actor.role !== roles.CLIENT_VIEWER) po.recorded_by_staff_id = actor.id;
+  if (upload) {
+    const file = savePaperFile(req.db, req.store, actor, {
+      ...upload, filename: body.filename, clientId: quote.client_id, purpose: "initial_po", dispatchId: null
+    });
+    po.document_file_id = file.id;
+  }
   const action = actor.role === "Client Viewer" ? "PO_SUBMITTED_BY_CLIENT" : "PO_RECORDED_BY_STAFF";
   req.store.audit(req.db, actor, "purchase_order", po.id, action, before, po);
 
