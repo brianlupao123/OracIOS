@@ -67,11 +67,11 @@ export default function AdminPage({ user }) {
   const requestedTab = searchParams.get("tab");
   const focusedRequestId = searchParams.get("focus");
   const [activeTab, setActiveTab] = useState(
-    requestedTab === "access-requests" && user.role === "Admin" ? "access-requests" : initialTab
+    ["access-requests", "offices"].includes(requestedTab) && user.role === "Admin" ? requestedTab : initialTab
   );
   // A second notification click while already on this page must still switch tabs.
   useEffect(() => {
-    if (requestedTab === "access-requests" && user.role === "Admin") setActiveTab("access-requests");
+    if (["access-requests", "offices"].includes(requestedTab) && user.role === "Admin") setActiveTab(requestedTab);
   }, [requestedTab, focusedRequestId, user.role]);
 
   const [saveBusy, setSaveBusy] = useState(false);
