@@ -211,6 +211,28 @@ for (const [name, open, skip] of [["JSON store", jsonStore, false], ["PostgreSQL
       assert.ok(db.audit_logs.some((a) => a.action === "PAPER_FILE_STORED" && a.new_values.sha256 === file.sha256));
     });
 
+    // Agreed rule: the client supervisor's signature on the paper is the client's approval. ORAC's Supervisor still reviews.
+    test("a signed crew sheet records the client's signature as approval and goes straight to the Supervisor", async () => {
+      const app = await ready();
+      const file = (await app.upload("u_sales", picture("signed by the client"))).data;
+      const refusedWithoutPhoto = await app.post("u_sales", "/field_worksheets/paper-sheet", sheet([row("u_anna", 8)], { submit: true, confirm_client_signature: true }));
+      assert.deepEqual([refusedWithoutPhoto.status, refusedWithoutPhoto.json.code], [422, "SIGNED_PAPER_REQUIRED"]);
+      const refusedAsDraft = await app.post("u_sales", "/field_worksheets/paper-sheet", sheet([row("u_anna", 8)], { paper_file_id: file.id, confirm_client_signature: true }));
+      assert.equal(refusedAsDraft.status, 422, "a draft is not an approval");
+      assert.equal((await app.saved()).field_worksheets.length, 0);
+
+      const saved = await app.post("u_sales", "/field_worksheets/paper-sheet", sheet([row("u_anna", 8), row("u_ben", 6)], { paper_file_id: file.id, submit: true, confirm_client_signature: true }));
+      assert.equal(saved.status, 200, saved.json.message);
+      const db = await app.saved();
+      assert.deepEqual(db.field_worksheets.map((w) => [w.status, w.client_acknowledgement.source, w.client_acknowledgement.signer_name]),
+        [["Client_Acknowledged", "signed_paper", "T. Example"], ["Client_Acknowledged", "signed_paper", "T. Example"]]);
+      assert.equal(db.audit_logs.filter((entry) => entry.action === "WORKSHEET_SIGNED_PAPER_RECORDED").length, 2);
+      const clientView = (await app.get("u_client", "/field_worksheets/mine/client")).data;
+      assert.deepEqual(clientView.map((w) => w.status), ["Client_Acknowledged", "Client_Acknowledged"], "the client sees them as approved; nothing waits for a click");
+      const approved = await app.post("u_super", `/field_worksheets/${saved.data.worksheet_ids[0]}/review`, { decision: "approve" });
+      assert.equal(approved.data.status, "Supervisor_Approved", approved.json.message);
+    });
+
     test("drafts saved before the paper is at hand are sent together once the sheet is attached", async () => {
       const app = await ready();
       assert.match((await app.post("u_sales", "/field_worksheets/paper-sheet", sheet([row("u_anna", 8)], { submit: true }))).json.issues[0].message, /sign-off is incomplete/);

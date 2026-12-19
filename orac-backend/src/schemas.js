@@ -60,6 +60,12 @@ export const CreateQuoteSchema = z.object({
   work_packages: z.array(WorkPackageSchema).optional()
 });
 
+// The Pastel quotation number linked to an ORAC quotation, or null to remove a mistaken link.
+export const RecordPastelQuoteReferenceSchema = z.object({
+  pastel_reference: z.string().trim().min(1, "Enter the Pastel quotation number").max(40, "Use at most 40 characters")
+    .regex(/^[A-Za-z0-9][A-Za-z0-9 ./-]*$/, "Use letters, numbers, spaces, dots, slashes and dashes only").nullable()
+}).strict();
+
 export const UpdateQuoteSchema = z.object({
   description: z.string().optional(),
   equipment_tag_id: z.string().nullable().optional(),

@@ -88,6 +88,8 @@ export const PaperSheetSchema = z.object({
   signatory_name_on_paper: z.string().trim().min(1, "Enter who signed the paper for the client").max(120),
   paper_file_id: PaperEntryFields.paper_file_id,
   submit: z.boolean().optional(),
+  // The client supervisor's signature on the paper is the client's approval (agreed rule). Needs the stored sheet.
+  confirm_client_signature: z.boolean().optional(),
   rows: z.array(PaperSheetRow).min(1, "Enter the hours for at least one worker").max(MAX_SHEET_ROWS, `Enter at most ${MAX_SHEET_ROWS} rows at a time`)
 }).strict();
 export const SendPaperDraftsSchema = z.object({

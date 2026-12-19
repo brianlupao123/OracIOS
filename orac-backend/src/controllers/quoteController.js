@@ -502,6 +502,30 @@ export const updateQuote = (req, res) => {
   res.json({ success: true, data: quote });
 };
 
+// POST /quotes/:id/linked-quote-number  Links the official Pastel quotation number (for example QU110703) to this quotation.
+// ORAC's own number stays the record's reference. The same Pastel number cannot be linked to two live quotations.
+export const recordPastelQuoteReference = (req, res) => {
+  const actor = getActor(req);
+  requirePermission(actor, "recordPastelQuoteReference");
+  const quote = req.db.quotes.find((item) => item.id === req.params.id);
+  if (!quote || (actor.role === roles.SALES && !isQuoteInSalesPortfolio(quote, actor, req.db))) {
+    return res.status(404).json({ success: false, message: "Quote not found." });
+  }
+  const next = req.body.pastel_reference === null ? null : req.body.pastel_reference.replace(/\s+/g, " ").toUpperCase();
+  const current = quote.pastel_reference || null;
+  if (next === current) return res.json({ success: true, data: quote, idempotent_replay: true });
+  if (next) {
+    const taken = req.db.quotes.find((item) => item.id !== quote.id && item.status !== "Cancelled" && String(item.pastel_reference || "").toUpperCase() === next);
+    if (taken) return res.status(409).json({ success: false, code: "PASTEL_REFERENCE_IN_USE", message: `${next} is already linked to ${taken.quote_number || taken.id}.` });
+  }
+  const before = { ...quote };
+  quote.pastel_reference = next;
+  quote.pastel_reference_recorded_by = actor.id;
+  quote.pastel_reference_recorded_at = new Date().toISOString();
+  req.store.audit(req.db, actor, "quotation", quote.id, next ? "QUOTE_PASTEL_REFERENCE_RECORDED" : "QUOTE_PASTEL_REFERENCE_REMOVED", before, quote);
+  return res.json({ success: true, data: quote });
+};
+
 export const cancelQuote = (req, res) => {
   const actor = getActor(req);
   requirePermission(actor, "createQuote");

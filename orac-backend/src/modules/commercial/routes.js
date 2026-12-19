@@ -21,7 +21,8 @@ import {
   ClientAcknowledgeWorksheetSchema, ClientReturnWorksheetSchema, ReviseWorksheetSchema,
   BatchConfirmTimesheetsSchema,
   CreateDailyTimesheetSchema, UpdateDailyTimesheetSchema, ReviewDailyTimesheetSchema,
-  CreateContractorLogSchema, UpdateContractorLogSchema, ReviewContractorLogSchema
+  CreateContractorLogSchema, UpdateContractorLogSchema, ReviewContractorLogSchema,
+  RecordPastelQuoteReferenceSchema
 } from "../../schemas.js";
 import { CreateTimesheetSchemaV2, UpdateTimesheetSchemaV2, PaperSheetSchema, SendPaperDraftsSchema, UploadPaperFileSchema, MatchTechnicianIdsSchema } from "../../timesheetSchemasV2.js";
 import { uploadPaperFile, openPaperFile, createPaperSheet, sendPaperDrafts, removePaperDraft } from "../../controllers/paperTimesheetController.js";
@@ -37,7 +38,7 @@ import {
 import { V5ClientSupervisorContactSchema, V5PaperSignatureSchema, V5SupervisorConfirmationSchema } from "../../v5SignatureSchemas.js";
 import { SetDispatchScheduleWindowSchema } from "../../dispatchScheduleSchemas.js";
 
-import { createQuote, createQuoteRevision, recordAmendedPoEvidence, approveV5Amendment, transition, capturePo, submitClientPo, rejectPo, updateQuote, cancelQuote } from "../../controllers/quoteController.js";
+import { createQuote, createQuoteRevision, recordAmendedPoEvidence, approveV5Amendment, transition, capturePo, submitClientPo, rejectPo, updateQuote, cancelQuote, recordPastelQuoteReference } from "../../controllers/quoteController.js";
 import {
   addTimesheet, addMaterialUsage, createWorksheet,
   submitWorksheet, reviewWorksheet, approveAmendment, updateWorksheet,
@@ -103,6 +104,7 @@ commercialRouter.post("/quotes/:id/revisions", validate(CreateQuoteRevisionSchem
 commercialRouter.post("/quotes/:id/amended-po-evidence", validate(RecordAmendedPoEvidenceSchema), recordAmendedPoEvidence);
 commercialRouter.post("/quotes/:id/approve-amendment", validate(ApproveV5AmendmentSchema), approveV5Amendment);
 commercialRouter.post("/quotes/:id/cancel", cancelQuote);
+commercialRouter.post("/quotes/:id/linked-quote-number", validate(RecordPastelQuoteReferenceSchema), recordPastelQuoteReference);
 commercialRouter.post("/quotes/:id/transition", validate(TransitionQuoteSchema), transition);
 commercialRouter.post("/quotes/:id/po", validate(VerifyPoSchema), capturePo);
 commercialRouter.post("/quotes/:id/client-po", validate(ClientSubmitPoSchema), submitClientPo);

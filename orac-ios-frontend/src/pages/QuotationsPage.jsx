@@ -1,4 +1,5 @@
 import RecordClientPoForm from "../components/RecordClientPoForm.jsx";
+import PastelReferenceForm from "../components/PastelReferenceForm.jsx";
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import { admin, assistant, collections, communications, documents, quotes as quotesApi, rateBooks } from "../api/client.js";
@@ -572,7 +573,7 @@ export default function QuotationsPage({ user }) {
     || fields.some((field) => String(field ?? "").toLowerCase().includes(registerQuery));
   const displayedQuotes = quoteList
     .filter((quote) => !showingPendingApproval || (quote.status === "Sent" && requiresManagementApproval(quote)))
-    .filter((quote) => matchesQuery(quote.quote_number, quote.id, clientName(quote.client_id)))
+    .filter((quote) => matchesQuery(quote.quote_number, quote.pastel_reference, quote.id, clientName(quote.client_id)))
     .sort((a, b) => String(b.created_at || "").localeCompare(String(a.created_at || "")));
   // Newest first; a customer's reference, contact name or request text finds the lead.
   const displayedLeads = newestLeadsFirst(openLeads).filter((lead) => matchesQuery(clientName(lead.client_id), ...leadSearchFields(lead)));
@@ -713,6 +714,7 @@ export default function QuotationsPage({ user }) {
                   <div className="flex flex-wrap items-start justify-between gap-3">
                     <div>
                       <h2 className="text-base font-semibold text-orac-slate">{quote.quote_number || quote.id}</h2>
+                      {quote.pastel_reference && <p data-evidence="quote-pastel-reference" className="text-ux-body font-medium text-orac-text-primary">Pastel {quote.pastel_reference}</p>}
                       <p className="text-sm text-orac-text-secondary">{clientName(quote.client_id)} · {lines.length} line{lines.length === 1 ? "" : "s"} · USD {formatAmount(quote.total_amount ?? total)}</p>
                     </div>
                     <div className="flex items-center gap-2">
@@ -729,6 +731,7 @@ export default function QuotationsPage({ user }) {
                   <details className="mt-3 text-ux-body">
                     <summary className="min-h-11 cursor-pointer py-2.5 font-medium text-orac-text-primary">Quotation details and evidence</summary>
                     <QuoteEvidenceSummary quote={quote} clientName={clientName} />
+                    {["Sales", "Admin"].includes(user.role) && quote.status !== "Cancelled" && <PastelReferenceForm quote={quote} onSaved={load} />}
                     {user.role === "Admin" && !(quote.status === "Draft" && quote.survey_id) && <QuotationEmailRecovery quote={quote} />}
                   </details>
                   {quote.status === "Draft" && quote.survey_id && (

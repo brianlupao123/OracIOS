@@ -149,3 +149,13 @@ test("a stored sheet is recognised by its exact link, and a sheet sent on its ow
   assert.equal(validatePaperFile(pdf, { sheet: true }).ok, true);
   assert.equal(validatePaperFile({ ...pdf, size: 6_000_000 }, { sheet: true }).ok, false);
 });
+
+test("a signed crew sheet can record the client supervisor's signature as approval, only when asked and with the photo", async () => {
+  const fs = await import("node:fs");
+  const modal = fs.readFileSync(new URL("../src/components/CrewSheetModal.jsx", import.meta.url), "utf8");
+  assert.match(modal, /const \[clientSigned, setClientSigned\] = useState\(false\);/, "never assumed");
+  assert.match(modal, /const signedApproval = submit && clientSigned;/);
+  assert.match(modal, /\.\.\.\(signedApproval \? \{ confirm_client_signature: true \} : \{\}\)/);
+  assert.match(modal, /\{photo && \(\s*<Field id="crew-client-signed" label="The client supervisor signed this paper to approve the work for invoicing\.">/);
+  assert.match(modal, /setPhoto\(""\); setClientSigned\(false\);/, "a new sheet starts unticked");
+});

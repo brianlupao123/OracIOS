@@ -2,6 +2,11 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { NAV_GROUPS, ROLES, visibleNavigation, visibleNavigationGroups } from "../src/accessPolicy.js";
 import { readFileSync } from "node:fs";
+import { surveysEnabled } from "../src/surveyFlags.js";
+import { feedbackAndQrEnabled } from "../src/feedbackFlags.js";
+import { fleetHseEnabled } from "../src/fleetAndHseFlags.js";
+import { artisanVaultEnabled } from "../src/artisanFlags.js";
+import { iotAndSyncEnabled } from "../src/iotAndSyncFlags.js";
 
 test("grouped navigation preserves the route-level visibility policy", () => {
   for (const role of Object.values(ROLES)) {
@@ -14,8 +19,10 @@ test("grouped navigation preserves the route-level visibility policy", () => {
 test("commercial and field work keep related operational pages together", () => {
   const commercial = NAV_GROUPS.find((group) => group.id === "commercial");
   const fieldWork = NAV_GROUPS.find((group) => group.id === "field-work");
-  assert.deepEqual(commercial.paths, ["/portal", "/service-requests", "/quotations", "/finance", "/internal-requests"]);
-  assert.deepEqual(fieldWork.paths, ["/worksheets", "/monthly-worksheets"]);
+  assert.deepEqual(commercial.paths, ["/portal", "/service-requests", "/quotations", "/finance", "/internal-requests",
+    ...(surveysEnabled() ? ["/surveys"] : []), ...(feedbackAndQrEnabled() ? ["/feedback"] : [])]);
+  assert.deepEqual(fieldWork.paths, ["/worksheets", "/monthly-worksheets", ...(fleetHseEnabled() ? ["/fleet", "/hse"] : []),
+    ...(artisanVaultEnabled() ? ["/artisans"] : []), ...(feedbackAndQrEnabled() ? ["/qr-tools"] : []), ...(iotAndSyncEnabled() ? ["/telemetry"] : [])]);
 });
 
 test("sidebar groups are collapsible, expose state to assistive tech and keep one-item areas as direct links", () => {

@@ -28,6 +28,8 @@ export default function CrewSheetModal({ isOpen, onClose, user, dispatches, star
   const [form, setForm] = useState(EMPTY_CREW_SHEET());
   const [dayId, setDayId] = useState("d1");
   const [photo, setPhoto] = useState("");
+  // The client supervisor signed the paper: that signature is the client's approval (agreed rule). Asked each time, never assumed.
+  const [clientSigned, setClientSigned] = useState(false);
   const [photoBusy, setPhotoBusy] = useState(false);
   const [profiles, setProfiles] = useState(null);
   const [named, setNamed] = useState({ name: "", trade: "" });
@@ -74,7 +76,7 @@ export default function CrewSheetModal({ isOpen, onClose, user, dispatches, star
   }, [problems, step]);
 
   function reset(next, message = "") {
-    setForm(next); setDayId(next.days[0].id); setPhoto(""); setStep("enter"); setProblems([]); setNote(message); setResult(null); setNamed({ name: "", trade: "" });
+    setForm(next); setDayId(next.days[0].id); setPhoto(""); setClientSigned(false); setStep("enter"); setProblems([]); setNote(message); setResult(null); setNamed({ name: "", trade: "" });
   }
   function clearSheet() {
     clearDraft(storage(), user.id, DRAFT, "new");
@@ -109,16 +111,17 @@ export default function CrewSheetModal({ isOpen, onClose, user, dispatches, star
   }
 
   async function save(submit) {
+    const signedApproval = submit && clientSigned;
     setBusy(true); setProblems([]);
     try {
       const file = photo ? await paperFiles.upload(form.dispatch_card_id, photo) : null;
-      const sheet = { ...buildCrewSheet(form, { submit }), ...(file ? { paper_file_id: file.id } : {}) };
+      const sheet = { ...buildCrewSheet(form, { submit }), ...(file ? { paper_file_id: file.id } : {}), ...(signedApproval ? { confirm_client_signature: true } : {}) };
       requestRef.current = requestFor(sheet, requestRef.current, newRequestId);
       saveDraft(storage(), user.id, DRAFT, "new", { form, request: requestRef.current });
       const saved = await paperSheets.save({ ...sheet, client_request_id: requestRef.current.id });
       clearDraft(storage(), user.id, DRAFT, "new");
       requestRef.current = null;
-      setResult({ ...saved, sent: submit });
+      setResult({ ...saved, sent: submit, signed: signedApproval });
       setStep("saved");
       onSaved();
     } catch (err) {
@@ -284,19 +287,24 @@ export default function CrewSheetModal({ isOpen, onClose, user, dispatches, star
               </section>
             ))}
             {!photo && <Notice variant="warning">No photo is attached. You can save the sheet as drafts now, then attach the photo and send it later from the Timesheets page.</Notice>}
+            {photo && (
+              <Field id="crew-client-signed" label="The client supervisor signed this paper to approve the work for invoicing.">
+                <Input id="crew-client-signed" type="checkbox" className="!w-5 !min-h-5 !p-0" checked={clientSigned} onChange={(event) => setClientSigned(event.target.checked)} />
+              </Field>
+            )}
             <div className="flex flex-wrap justify-end gap-2 border-t border-orac-border-default pt-4">
               <Button variant="ghost" disabled={busy} onClick={() => setStep("enter")}>Back to the sheet</Button>
               <Button loading={busy} onClick={() => save(false)}>Save as drafts</Button>
-              <Button variant="primary" loading={busy} disabled={!photo} onClick={() => save(true)}>Save and send to the client</Button>
+              <Button variant="primary" loading={busy} disabled={!photo} onClick={() => save(true)}>{clientSigned && photo ? "Save signed paper for review" : "Save and send to the client"}</Button>
             </div>
           </>
         )}
 
         {step === "saved" && result && (
           <>
-            <Notice variant="success" title={result.sent ? "Saved and sent to the client" : "Saved as drafts"}>
+            <Notice variant="success" title={result.signed ? "Signed paper saved for review" : result.sent ? "Saved and sent to the client" : "Saved as drafts"}>
               {result.count} {result.count === 1 ? "Timesheet" : "Timesheets"}, {result.hours} hours.{" "}
-              {result.sent ? "The client acknowledges them, then the Supervisor approves them." : "Send them from Paper drafts to send, on the Timesheets page."}
+              {result.signed ? "The client's signature on the paper is their approval. The Supervisor reviews them next." : result.sent ? "The client acknowledges them, then the Supervisor approves them." : "Send them from Paper drafts to send, on the Timesheets page."}
             </Notice>
             <div className="flex flex-wrap justify-end gap-2">
               <Button onClick={() => { const kept = photo; reset(nextJobOnSamePaper(form), "Choose the next Job Card on this paper."); setPhoto(kept); }}>Same paper, another Job Card</Button>

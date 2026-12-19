@@ -297,6 +297,10 @@ export const quotes = {
   update(id, payload) {
     return request(`/quotes/${encodeURIComponent(id)}`, { method: "PATCH", body: JSON.stringify(payload) });
   },
+  // The official Pastel quotation number (QU…), linked beside ORAC's own number. null removes a mistaken link.
+  linkQuoteNumber(id, pastelReference) {
+    return request(`/quotes/${encodeURIComponent(id)}/linked-quote-number`, { method: "POST", body: JSON.stringify({ pastel_reference: pastelReference }) });
+  },
   cancel(id) {
     return request(`/quotes/${encodeURIComponent(id)}/cancel`, { method: "POST", body: JSON.stringify({}) });
   },

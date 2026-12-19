@@ -116,6 +116,8 @@ export const permissions = {
   reconcilePayslipDelivery: [roles.FINANCE],
   viewAudit: [roles.ADMIN, roles.MANAGEMENT, roles.FINANCE],
   manageUsers: [roles.ADMIN],
+  // The official Pastel quotation number (QU…) kept beside ORAC's own number until Finance says which one is authoritative.
+  recordPastelQuoteReference: [roles.ADMIN, roles.SALES, roles.FINANCE],
   // Who may open the access-request inbox and be notified of new requests.
   // Pilot decision: Admin only. Deciding (approve/reject/issue a setup link) stays
   // behind manageUsers whatever this list says.

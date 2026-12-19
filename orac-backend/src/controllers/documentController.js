@@ -670,6 +670,7 @@ function controlledQuoteModel(doc) {
     { label: "Prepared", ...(humanizeTimestamp(q.created_at) ? { value: humanizeTimestamp(q.created_at) } : { value: "Not recorded", placeholder: true }) },
     { label: "Client", value: doc.client?.name ? `${doc.client.name}${doc.client.account_code ? ` (${doc.client.account_code})` : ""}` : "Not recorded", placeholder: !doc.client?.name },
     { label: "Revision / Req", value: `Rev ${quoteRevision}${doc.request_reference ? ` · ${doc.request_reference}` : ""}` },
+    ...(q.pastel_reference ? [{ label: "Pastel reference", value: q.pastel_reference }] : []),
     { label: "Valid Until", value: humanizeTimestamp(q.valid_until) || `${validityDays} days from issue` },
     { label: "Currency", value: cur },
     { label: "Tax / Tag", value: `${taxStatusLabel}${doc.equipment?.tag_code ? ` · ${doc.equipment.tag_code}` : ""}` }

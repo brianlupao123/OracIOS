@@ -1,6 +1,19 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { NAV_ITEMS, ROLES, ROUTE_ACCESS, canAccessRoute, internalRequestsWorkspace, visibleNavigation } from "../src/accessPolicy.js";
+import { procurementEnabled } from "../src/procurementFlags.js";
+import { fleetHseEnabled } from "../src/fleetAndHseFlags.js";
+import { artisanVaultEnabled } from "../src/artisanFlags.js";
+import { surveysEnabled } from "../src/surveyFlags.js";
+import { feedbackAndQrEnabled } from "../src/feedbackFlags.js";
+import { iotAndSyncEnabled } from "../src/iotAndSyncFlags.js";
+
+// Pages that exist only when their section is switched on. Each one is still checked role by role in its own tests.
+const OPTIONAL_ROUTES = [
+  ...(procurementEnabled() ? ["/procurement"] : []), ...(fleetHseEnabled() ? ["/fleet", "/hse"] : []),
+  ...(artisanVaultEnabled() ? ["/artisans"] : []), ...(surveysEnabled() ? ["/surveys"] : []),
+  ...(feedbackAndQrEnabled() ? ["/feedback", "/qr-tools"] : []), ...(iotAndSyncEnabled() ? ["/telemetry"] : [])
+];
 
 const ROUTE = "/internal-requests";
 const ALLOWED = [ROLES.ADMIN, ROLES.MANAGEMENT, ROLES.SALES, ROLES.FINANCE, ROLES.OPERATIONS, ROLES.SUPERVISOR, ROLES.TECHNICIAN];
@@ -57,7 +70,7 @@ test("adding the route did not widen or narrow any pre-existing route", () => {
   assert.equal(canAccessRoute(ROLES.SALES, "/finance"), false, "Sales must not reach Finance PO/invoice actions");
   assert.equal(canAccessRoute(ROLES.CLIENT_VIEWER, "/finance"), false);
   assert.equal(canAccessRoute(ROLES.FINANCE, "/quotations"), false, "Finance must not draft/send quotes");
-  assert.deepEqual(Object.keys(ROUTE_ACCESS).sort(), [...Object.keys(expected), "/reports", "/job-cards", "/invoice-readiness", "/operational-data", "/documents", "/quotations", "/finance", "/daily-timesheets", "/contractor-logs", "/monthly-worksheets", "/legacy-history", "/imports", "/attendance", "/internal-meetings", ROUTE].sort());
+  assert.deepEqual(Object.keys(ROUTE_ACCESS).sort(), [...Object.keys(expected), "/reports", "/job-cards", "/invoice-readiness", "/operational-data", "/documents", "/quotations", "/finance", "/daily-timesheets", "/contractor-logs", "/monthly-worksheets", "/legacy-history", "/imports", "/attendance", "/internal-meetings", ROUTE, ...OPTIONAL_ROUTES].sort());
   // Attendance clock actions mirror the backend clockAttendance permission: Technician and Supervisor only.
   assert.deepEqual([...ROUTE_ACCESS["/attendance"]].sort(), ["Supervisor", "Technician"]);
   // Bulk Clients/Catalog import: exactly the backend manageClients/manageCatalog roles, nothing wider.

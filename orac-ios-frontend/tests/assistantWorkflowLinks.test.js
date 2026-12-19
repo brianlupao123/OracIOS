@@ -14,7 +14,9 @@ const ALL_ROLES = Object.values(ROLES);
 // the shared route contract" (tests/aiWorkflowAssistant.test.js). The backend
 // assistant may only link to these paths for these roles. Change both together.
 // Routes that are not assistant destinations (the Guide does not link to them). Needs owner approval.
-const ASSISTANT_EXEMPT_ROUTES = ["/imports", "/attendance", "/internal-meetings"];
+// The optional Surveys, Feedback, QR tools and Telemetry pages are not Guide destinations either (the backend Guide
+// links only to Procurement, Fleet, HSE and the Artisan Vault among the optional pages), so they are exempt when switched on.
+const ASSISTANT_EXEMPT_ROUTES = ["/imports", "/attendance", "/internal-meetings", "/surveys", "/feedback", "/qr-tools", "/telemetry"];
 const ROUTE_CONTRACT = {
   ...Object.fromEntries(Object.entries({
     "/procurement":["Admin","Management","Operations","Finance","Procurement & Stores"],

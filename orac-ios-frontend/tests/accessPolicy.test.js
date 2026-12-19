@@ -12,8 +12,11 @@ test("every protected route has only defined ORAC roles", () => {
 
 test("navigation is derived from the same policy as protected routes", () => {
   for (const role of Object.values(ROLES)) {
+    // One deliberate exception: roles with a request queue open Surveys from that queue, so the link is not repeated.
+    const opensSurveysFromQueue = canAccessRoute(role, "/service-requests") || role === ROLES.CLIENT_VIEWER;
     for (const item of NAV_ITEMS) {
-      assert.equal(visibleNavigation(role).some((visible) => visible.path === item.path), canAccessRoute(role, item.path));
+      const expected = canAccessRoute(role, item.path) && !(item.path === "/surveys" && opensSurveysFromQueue);
+      assert.equal(visibleNavigation(role).some((visible) => visible.path === item.path), expected, `${role} ${item.path}`);
     }
   }
 });

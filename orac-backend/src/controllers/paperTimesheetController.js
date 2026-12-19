@@ -63,10 +63,30 @@ export async function openPaperFile(req, res, next) {
   }
 }
 
+// The client supervisor signed the paper, and that signature is the client's approval (agreed rule, 16 December 2026).
+// The Timesheet goes straight to ORAC's own review instead of waiting for a click in the client portal.
+function signedPaperProblem(db, worksheet, job) {
+  const file = (db.paper_files || []).find((f) => f.id === worksheet.paper_file_id);
+  return !file || file.purpose || file.client_id !== dispatchClientId(db, job) || !worksheet.paper_entry?.signatory_name_on_paper
+    ? "Attach the signed client sheet and enter the client signatory first." : null;
+}
+
+function recordSignedPaperApproval(req, actor, worksheet) {
+  const before = { ...worksheet };
+  const now = new Date().toISOString();
+  worksheet.status = "Client_Acknowledged";
+  worksheet.client_acknowledgement = { id: req.store.id("wsack"), source: "signed_paper", signer_name: worksheet.paper_entry.signatory_name_on_paper, signer_role: "Client supervisor", recorded_by: actor.id, acknowledged_at: now, paper_file_id: worksheet.paper_file_id };
+  worksheet.updated_at = now;
+  req.store.audit(req.db, actor, "field_worksheet", worksheet.id, "WORKSHEET_SIGNED_PAPER_RECORDED", before, worksheet);
+}
+
 // POST /field_worksheets/paper-sheet  Saves every row of one signed sheet, or none.
 export function createPaperSheet(req, res) {
   const actor = paperActor(req);
-  const { rows, client_request_id: requestId, submit = false, paper_file_id: fileId, client_paper_reference, signatory_name_on_paper } = req.body;
+  const { rows, client_request_id: requestId, submit = false, paper_file_id: fileId, client_paper_reference, signatory_name_on_paper, confirm_client_signature: signed = false } = req.body;
+  if (signed && (!submit || !fileId)) {
+    return res.status(422).json({ success: false, code: "SIGNED_PAPER_REQUIRED", message: "Attach the signed sheet and send it to record the client's signature as approval." });
+  }
   const prepared = [];
   const replayed = [];
   const issues = [];
@@ -82,12 +102,21 @@ export function createPaperSheet(req, res) {
     if (result.refusal) issues.push({ row: index + 1, code: result.refusal.code || null, message: result.refusal.message });
     else (result.replayed ? replayed : prepared).push(result.worksheet);
   });
+  if (signed) {
+    prepared.forEach((worksheet, index) => {
+      const problem = signedPaperProblem(req.db, worksheet, req.db.dispatch_cards.find((item) => item.id === worksheet.dispatch_card_id));
+      if (problem) issues.push({ row: index + 1, code: "SIGNED_PAPER_REQUIRED", message: problem });
+    });
+  }
   if (issues.length) return refuseRows(res, issues, rows.length);
   // A repeated request returns the first result. A mix means rows were added after the sheet was saved.
   if (replayed.length && prepared.length) {
     return res.status(409).json({ success: false, code: "PAPER_SHEET_CHANGED", message: "Part of this sheet is already saved. Nothing was added. Open a new crew sheet for the remaining rows." });
   }
-  for (const worksheet of prepared) addPreparedWorksheet(req, actor, worksheet);
+  for (const worksheet of prepared) {
+    addPreparedWorksheet(req, actor, worksheet);
+    if (signed) recordSignedPaperApproval(req, actor, worksheet);
+  }
   const saved = prepared.length ? prepared : replayed;
   return res.json({
     success: true,
@@ -131,19 +160,12 @@ export function sendPaperDrafts(req, res) {
       worksheet.signatures = { ...(worksheet.signatures || {}), ...paperSignoff(worksheet.worker_name, worksheet.work_date) };
     }
     if (req.body.confirm_client_signature) {
-      const file = (req.db.paper_files || []).find(f => f.id === worksheet.paper_file_id);
-      if (!file || file.purpose || file.client_id !== dispatchClientId(req.db, job) || !worksheet.paper_entry?.signatory_name_on_paper) return refuse(who + "Attach the signed client sheet and enter the client signatory first.", "SIGNED_PAPER_REQUIRED");
+      const problem = signedPaperProblem(req.db, worksheet, job);
+      if (problem) return refuse(who + problem, "SIGNED_PAPER_REQUIRED");
     }
     const refusal = submitPreparedWorksheet(req, actor, worksheet);
     if (refusal) return refuse(who + refusal.message, refusal.code);
-    if (req.body.confirm_client_signature) {
-      const before = { ...worksheet };
-      const now = new Date().toISOString();
-      worksheet.status = "Client_Acknowledged";
-      worksheet.client_acknowledgement = { id: req.store.id("wsack"), source: "signed_paper", signer_name: worksheet.paper_entry.signatory_name_on_paper, signer_role: "Client supervisor", recorded_by: actor.id, acknowledged_at: now, paper_file_id: worksheet.paper_file_id };
-      worksheet.updated_at = now;
-      req.store.audit(req.db, actor, "field_worksheet", worksheet.id, "WORKSHEET_SIGNED_PAPER_RECORDED", before, worksheet);
-    }
+    if (req.body.confirm_client_signature) recordSignedPaperApproval(req, actor, worksheet);
     sent.push(worksheet);
   });
   if (issues.length) return refuseRows(res, issues, ids.length);
