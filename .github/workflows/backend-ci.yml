@@ -4,6 +4,8 @@
 name: Backend CI
 
 on:
+  # Manual run, so a release candidate can be tested at its exact commit.
+  workflow_dispatch:
   push:
     paths:
       - 'orac-backend/**'

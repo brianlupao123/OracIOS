@@ -4,10 +4,16 @@
 name: Frontend CI
 
 on:
+  # Manual run, so a release candidate can be tested at its exact commit.
+  workflow_dispatch:
   push:
     paths:
       - 'orac-ios-frontend/**'
       - '.github/workflows/frontend-ci.yml'
+      # tests/serverReadRules.test.js compares the screens' role lists with these server files.
+      - 'orac-backend/src/controllers/coreController.js'
+      - 'orac-backend/src/permissions.js'
+      - 'orac-backend/src/modules/surveys/appointments.js'
     branches: [main, master, develop, batch-7-production-reconciliation-handover, staging]
   pull_request:
     paths:

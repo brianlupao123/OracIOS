@@ -1,3 +1,4 @@
+import Field from "../../components/ui/Field.jsx";
 import Input from "../../components/ui/Input.jsx";
 import Select from "../../components/ui/Select.jsx";
 import Button from "../../components/ui/Button.jsx";
@@ -31,12 +32,13 @@ export default function HrEmploymentPanel({ api }) {
       <p className="rounded-lg border border-orac-border-default bg-orac-surface-muted px-4 py-3 text-ux-body text-orac-text-primary">Employment records are private to HR and Admin. Ending or suspending one removes office access without changing appointment history.</p>
       {msg.text && <p role="status" className={`rounded-lg border px-4 py-3 text-ux-body ${msg.error ? "border-orac-border-default bg-orac-surface-muted text-orac-danger-text" : "border-orac-border-default bg-orac-surface-muted text-orac-text-primary"}`}>{msg.text}</p>}
       <div className="flex flex-wrap items-end gap-3">
-        <Input aria-label="Staff ID" placeholder="Staff ID" value={form.staff_id} onChange={(e) => setForm({ ...form, staff_id: e.target.value })} className={field} />
-        <Input aria-label="Starts on" type="date" value={form.starts_on} onChange={(e) => setForm({ ...form, starts_on: e.target.value })} className={field} />
-        <Input aria-label="Ends on" type="date" value={form.ends_on} onChange={(e) => setForm({ ...form, ends_on: e.target.value })} className={field} />
-        <Select aria-label="Status" value={form.status} onChange={(e) => setForm({ ...form, status: e.target.value })} className={field}>{STATUSES.map((s) => <option key={s} value={s}>{s}</option>)}</Select>
-        <Select aria-label="Employment type" value={form.employment_type} onChange={(e) => setForm({ ...form, employment_type: e.target.value })} className={field}><option value="">Type…</option><option value="permanent">permanent</option><option value="contractor">contractor</option></Select>
-        <Input aria-label="HR note" placeholder="HR note (private)" value={form.hr_note} onChange={(e) => setForm({ ...form, hr_note: e.target.value })} className={field} />
+        {/* Each field has a visible label: two unlabelled date boxes cannot be told apart. */}
+        <Field id="hr-employment-staff-id" label="Staff ID"><Input id="hr-employment-staff-id" value={form.staff_id} onChange={(e) => setForm({ ...form, staff_id: e.target.value })} className={field} /></Field>
+        <Field id="hr-employment-starts-on" label="Start date"><Input id="hr-employment-starts-on" type="date" value={form.starts_on} onChange={(e) => setForm({ ...form, starts_on: e.target.value })} className={field} /></Field>
+        <Field id="hr-employment-ends-on" label="End date (if known)"><Input id="hr-employment-ends-on" type="date" value={form.ends_on} onChange={(e) => setForm({ ...form, ends_on: e.target.value })} className={field} /></Field>
+        <Field id="hr-employment-status" label="Status"><Select id="hr-employment-status" value={form.status} onChange={(e) => setForm({ ...form, status: e.target.value })} className={field}>{STATUSES.map((s) => <option key={s} value={s}>{s}</option>)}</Select></Field>
+        <Field id="hr-employment-type" label="Employment type"><Select id="hr-employment-type" value={form.employment_type} onChange={(e) => setForm({ ...form, employment_type: e.target.value })} className={field}><option value="">Choose…</option><option value="permanent">permanent</option><option value="contractor">contractor</option></Select></Field>
+        <Field id="hr-employment-note" label="HR note (private)"><Input id="hr-employment-note" value={form.hr_note} onChange={(e) => setForm({ ...form, hr_note: e.target.value })} className={field} /></Field>
         <Button type="button" className={btn} disabled={!form.staff_id || !isIsoDate(form.starts_on)} onClick={save}>Add record</Button>
       </div>
       <ul className="space-y-2 text-ux-body">

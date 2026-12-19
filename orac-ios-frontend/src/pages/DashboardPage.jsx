@@ -13,6 +13,7 @@ import { formatMoney } from "../lib/format.js";
 import { ROLE_DASHBOARDS, getDashboardActions, isSubsystemDisabledForRole } from "../features/dashboard/roleDashboardModel.js";
 import { useDashboardRead } from "../features/dashboard/useDashboardRead.js";
 import { useSharedDashboardReads } from "../features/dashboard/portalDashboardReads.js";
+import { canReadCollection } from "../serverReadRules.js";
 
 /**
  * Role-aware operational dashboard.
@@ -164,9 +165,10 @@ function DashboardContent({ user }) {
   const quoteRead = useDashboardRead(QUOTE_DASHBOARD_ROLES.includes(role) ? readQuotes : null);
   const dispatchRead = useDashboardRead(canLoadOperationalData ? readDispatches : null);
   const worksheetRead = useDashboardRead(canLoadOperationalData ? readWorksheets : null);
-  const siteRead = useDashboardRead(canLoadOperationalData ? readSites : null);
-  const equipmentRead = useDashboardRead(canLoadOperationalData ? readEquipment : null);
-  const workerRead = useDashboardRead(canLoadOperationalData ? readWorkers : null);
+  // Names only fill gaps in the tables below, so a role the server refuses never asks.
+  const siteRead = useDashboardRead(canLoadOperationalData && canReadCollection(role, "mine_sites") ? readSites : null);
+  const equipmentRead = useDashboardRead(canLoadOperationalData && canReadCollection(role, "equipment_tags") ? readEquipment : null);
+  const workerRead = useDashboardRead(canLoadOperationalData && canReadCollection(role, "users") ? readWorkers : null);
   const attendanceRead = useDashboardRead(canAccessRoute(role, "/attendance") ? attendance.status : null);
   const [dispatchingId, setDispatchingId] = useState(null);
   const [dispatchNotice, setDispatchNotice] = useState("");

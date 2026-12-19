@@ -2,6 +2,7 @@ import { internalRequestsWorkspace } from "../accessPolicy.js";
 import TransportRequestsPanel from "../components/TransportRequestsPanel.jsx";
 import { surveysEnabled } from "../surveyFlags.js";
 import { SurveyAssignmentList } from "../components/SurveyAppointment.jsx";
+import { INTERNAL_REQUEST_INBOX_ROLES, INTERNAL_REQUEST_OUTBOX_ROLES, INTERNAL_REQUEST_SENDER_ROLES, SURVEY_ASSIGNEE_ROLES } from "../serverReadRules.js";
 import React, { useCallback, useEffect, useState } from "react";
 import { internalWorkRequests } from "../api/client.js";
 import PageHeaderBanner from "../components/PageHeaderBanner.jsx";
@@ -46,7 +47,13 @@ function InternalRequestsWorkspace({ user }) {
   const [openId, setOpenId] = useState("");
   const [detail, setDetail] = useState(null);
 
+  const role = user?.role;
+  // A role the server is known to refuse is shown the refused state without asking. A refusal is still handled below.
+  const mayAsk = useCallback((kind) => (kind === "options" ? INTERNAL_REQUEST_SENDER_ROLES
+    : kind === "inbox" ? INTERNAL_REQUEST_INBOX_ROLES : INTERNAL_REQUEST_OUTBOX_ROLES).includes(role), [role]);
+
   const loadOptions = useCallback(async () => {
+    if (!mayAsk("options")) { setOptionsState({ loading: false, error: "", forbidden: true }); return; }
     setOptionsState({ loading: true, error: "", forbidden: false });
     try {
       setOptions(normaliseOptions(await internalWorkRequests.options()));
@@ -54,10 +61,11 @@ function InternalRequestsWorkspace({ user }) {
     } catch (err) {
       setOptionsState({ loading: false, error: err.message, forbidden: isForbidden(err) });
     }
-  }, []);
+  }, [mayAsk]);
 
   const loadList = useCallback(async (kind, status) => {
     const setList = kind === "inbox" ? setInbox : setOutbox;
+    if (!mayAsk(kind)) { setList({ items: [], loading: false, loaded: true, error: "", forbidden: true }); return; }
     // forbidden is kept while reloading so the Team Inbox tab does not flicker.
     setList((current) => ({ ...current, loading: true, error: "" }));
     try {
@@ -66,7 +74,7 @@ function InternalRequestsWorkspace({ user }) {
     } catch (err) {
       setList({ items: [], loading: false, loaded: true, error: err.message, forbidden: isForbidden(err) });
     }
-  }, []);
+  }, [mayAsk]);
 
   const refreshAll = useCallback(() => Promise.all([loadList("mine", filter), loadList("inbox", filter)]), [loadList, filter]);
 
@@ -145,7 +153,7 @@ function InternalRequestsWorkspace({ user }) {
       <p data-evidence="coordination-notice" className="rounded-lg border border-sky-200 bg-sky-50 px-4 py-3 text-sm text-sky-900">{COORDINATION_ONLY_NOTICE}</p>
 
       {/* Personal bookings remain available to staff without a team inbox. */}
-      {surveysEnabled() && !inbox.loading && <SurveyAssignmentList />}
+      {surveysEnabled() && SURVEY_ASSIGNEE_ROLES.includes(role) && !inbox.loading && <SurveyAssignmentList />}
 
       <div className="grid gap-6 lg:grid-cols-3">
         <section aria-label="Raise a request" className="lg:col-span-1">
@@ -162,7 +170,7 @@ function InternalRequestsWorkspace({ user }) {
               <button type="button" onClick={loadOptions} className="min-h-11 rounded-md border border-gray-300 px-3 py-2 text-sm font-medium text-orac-slate hover:bg-gray-50">Try again</button>
             </div>
           ) : (
-            <InternalRequestForm options={options} requesterRole={user?.role} onCreate={create} />
+            <InternalRequestForm options={options} requesterRole={role} onCreate={create} />
           )}
         </section>
 
