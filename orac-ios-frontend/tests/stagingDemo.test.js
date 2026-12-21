@@ -1,16 +1,18 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { demoAvailable, demoRoles, practiceChoice } from "../src/stagingDemo.js";
+import { isStagingApiBase } from "../vite.demoPolicy.js";
 
 test("practice shortcuts require both exact staging destinations", () => {
   const web = "https://orac-portal-staging.onrender.com";
   const api = "https://orac-operations-api-staging.fly.dev/api";
-  assert.ok(demoAvailable(web, api));
-  assert.ok(demoAvailable(web, api + "/"));
+  assert.ok(demoAvailable(web, isStagingApiBase(api)));
+  assert.ok(demoAvailable(web, isStagingApiBase(api + "/")));
   for (const wrong of [undefined, "/api", api + "/extra", api.replace("-staging","")])
-    assert.equal(demoAvailable(web, wrong), false);
+    assert.equal(demoAvailable(web, isStagingApiBase(wrong)), false);
   for (const wrong of [web + ".example", web.replace("-staging",""), web.replace("https:", "http:")])
-    assert.equal(demoAvailable(wrong, api), false);
+    assert.equal(demoAvailable(wrong, isStagingApiBase(api)), false);
+  assert.equal(demoAvailable(web), false);
 });
 test("each practice role has one distinct address and no built-in password", () => {
   assert.equal(new Set(demoRoles.map(x => x.role)).size, 12);
