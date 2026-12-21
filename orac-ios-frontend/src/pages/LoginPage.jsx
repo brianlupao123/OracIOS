@@ -238,7 +238,7 @@ export default function LoginPage({ onLogin, sessionExpired = false }) {
 
 
                 <div className="text-right text-ux-secondary">
-                  {demoAvailable(window.location.origin, import.meta.env.VITE_API_BASE_URL) && (
+                  {demoAvailable(window.location.origin) && (
                     <DemoRoles busy={busy} select={chooseRole} onError={setError} />
                   )}
                   <Link to="/forgot-password" className="font-semibold text-orac-accent hover:underline transition-colors">

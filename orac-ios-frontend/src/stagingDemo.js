@@ -1,6 +1,5 @@
-export function demoAvailable(origin, api) {
-  return origin === "https://orac-portal-staging.onrender.com" &&
-    (api || "").replace(/\/$/, "") === "https://orac-operations-api-staging.fly.dev/api";
+export function demoAvailable(origin, stagingBuild = typeof __ORAC_STAGING_DEMO_BUILD__ !== "undefined" && __ORAC_STAGING_DEMO_BUILD__) {
+  return stagingBuild === true && origin === "https://orac-portal-staging.onrender.com";
 }
 
 export const demoRoles = [
