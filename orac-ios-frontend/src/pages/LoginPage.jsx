@@ -1,4 +1,4 @@
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import DemoRoles from "../components/DemoRoles.jsx";
 import { demoAvailable, practiceChoice, demoSession } from "../stagingDemo.js";
 import PasswordInput from "../components/ui/PasswordInput.jsx";
@@ -21,6 +21,7 @@ export default function LoginPage({ onLogin, sessionExpired = false }) {
   const [error, setError] = useState("");
   const [problems, setProblems] = useState([]); // Batch 5.3: field problems in a linked summary
   const [busy, setBusy] = useState(false);
+  const [pendingDemo, setPendingDemo] = useState(null);
   const [challenge, setChallenge] = useState(null);
   const [factorValue, setFactorValue] = useState("");
   const [recoveryMode, setRecoveryMode] = useState(false);
@@ -36,14 +37,24 @@ export default function LoginPage({ onLogin, sessionExpired = false }) {
     setError("");
     setProblems([]);
     if (selectedPassword) {
-      handleSubmit(null, account.email, selectedPassword);
+      setPendingDemo({ email: account.email, password: selectedPassword });
     } else {
       document.getElementById("login-password")?.focus();
     }
   }
 
+  // Commit the populated form to the screen before starting demo sign-in.
+  useEffect(() => {
+    if (!pendingDemo) return;
+    const timer = window.setTimeout(() => {
+      setPendingDemo(null);
+      handleSubmit(null, pendingDemo.email, pendingDemo.password);
+    }, 900);
+    return () => window.clearTimeout(timer);
+  }, [pendingDemo]);
+
   async function handleSubmit(e, directEmail = null, directPassword = null) {
-    if (e) e.preventDefault();
+    if (e) { e.preventDefault(); setPendingDemo(null); }
     const targetEmail = directEmail || email;
     const targetPassword = directPassword || password;
     // An empty submit used to do nothing; now it says what is missing. Password is not required here
@@ -67,7 +78,7 @@ export default function LoginPage({ onLogin, sessionExpired = false }) {
       onLogin(user);
       navigate("/", { replace: true });
     } catch (err) {
-      if (directPassword) setPassword("");
+      // Keep the populated fields available for a visible retry.
       setError(err.message);
       setBusy(false);
     }
@@ -197,7 +208,7 @@ export default function LoginPage({ onLogin, sessionExpired = false }) {
                     autoComplete="username"
                     inputMode="email"
                     value={email}
-                    onChange={(e) => { setEmail(e.target.value); setProblems((p) => withoutProblems(p, "email")); }}
+                    onChange={(e) => { setPendingDemo(null); setEmail(e.target.value); setProblems((p) => withoutProblems(p, "email")); }}
                     placeholder="you@company.com"
                     aria-invalid={problemFor(problems, "email") ? true : undefined}
                     aria-describedby={problemFor(problems, "email") ? "login-email-error" : undefined}
@@ -217,7 +228,7 @@ export default function LoginPage({ onLogin, sessionExpired = false }) {
                     key={passwordKey}
                     name="password"
                     value={password}
-                    onChange={(e) => setPassword(e.target.value)}
+                    onChange={(e) => { setPendingDemo(null); setPassword(e.target.value); }}
                     placeholder="Enter your password"
                     showCapsLockHint
                     autoComplete="current-password"
