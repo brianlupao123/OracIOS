@@ -26,6 +26,9 @@ primary_region = "jnb"
 [env]
   NODE_ENV = "production"
   STORE_DRIVER = "postgres"
+  DB_KEEP_ALIVE_ENABLED = "false"
+  ORAC_AUTH_READ_PROJECTION = "true"
+  ORAC_SCOPED_SCREEN_READS = "true"
   JWT_EXPIRES_IN = "8h"
   PORT = "8080"
   # Allow a signed-in attendance rehearsal without opening public PIN enrolment.

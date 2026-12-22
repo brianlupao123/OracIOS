@@ -1,4 +1,5 @@
 import { pool, connectWithRetry } from "./pool.js";
+import { screenReadCollections } from "./screenReadProjection.js";
 import { createStore as createJsonStore, normalizeDb } from "./store.js";
 import { AppError } from "./shared/errors/AppError.js";
 
@@ -63,7 +64,15 @@ export function createStore(_filePath, databasePool = pool, { lockWaitMs = WRITE
       if (!options.lock) {
         const client = await connectWithRetry(databasePool);
         try {
-          const result = await client.query("SELECT data FROM store WHERE id = 'main'");
+          // Limit transfer to the data used by explicitly supported read-only routes.
+          // Never use a projection for writes, which must retain the complete aggregate.
+          const collections = screenReadCollections(options.projection);
+          const sql = collections
+            ? "SELECT COALESCE((SELECT jsonb_object_agg(key, store.data -> key) FROM unnest($1::text[]) AS keys(key) WHERE store.data ? key), '{}'::jsonb) AS data FROM store WHERE id = 'main'"
+            : options.projection === "auth"
+              ? "SELECT jsonb_build_object('users', COALESCE(data->'users', '[]'::jsonb)) AS data FROM store WHERE id = 'main'"
+              : "SELECT data FROM store WHERE id = 'main'";
+          const result = collections ? await client.query(sql, [collections]) : await client.query(sql);
           if (result.rowCount !== 1) {
             throw Object.assign(new Error("Database is not initialized. Run npm run seed:neon first."), { status: 503 });
           }

@@ -109,7 +109,9 @@ test("Client Viewer is refused on summary, QBR deck, triage and the public QR; n
 test("repo guard: only reviewed files touch the feedback register or enumerate every collection", (t) => {
   const srcDir = fileURLToPath(new URL("../src", import.meta.url));
   const walk = (dir) => readdirSync(dir).flatMap((n) => { const p = join(dir, n); return statSync(p).isDirectory() ? walk(p) : p.endsWith(".js") ? [p] : []; });
-  const REGISTER_OK = new Set(["store.js", "controllers/dashboardController.js", "controllers/feedbackController.js", "services/qbrReportService.js",
+  // screenReadProjection only selects the existing dashboard collection for its
+  // unchanged, role-scoped handler. It never returns feedback records to clients.
+  const REGISTER_OK = new Set(["store.js", "controllers/dashboardController.js", "screenReadProjection.js", "controllers/feedbackController.js", "services/qbrReportService.js",
     "services/publicFeedbackPolicy.js", "modules/public/controllers/publicFeedbackController.js"].map((p) => p.split("/").join(sep)));
   const ENUMERATE_OK = new Set(["store.js"]);
   const offenders = [];
