@@ -350,8 +350,8 @@ export default function FleetManagementPage({ user }) {
         )}
       </div>
 
-      {/* MODAL: REGISTER VEHICLE */}
-      <Modal isOpen={vehicleModalOpen} onClose={() => setVehicleModalOpen(false)} title="Register Fleet Vehicle">
+      {/* MODAL: REGISTER VEHICLE (wide enough that two-column labels stay on one line and the fields line up) */}
+      <Modal isOpen={vehicleModalOpen} onClose={() => setVehicleModalOpen(false)} title="Register Fleet Vehicle" size="xl">
         <form noValidate onSubmit={handleCreateVehicle} className="space-y-4">
           <ErrorSummary problems={fleetProblems.vehicle} fieldIds={FLEET_FIELD_IDS.vehicle} serverError={fleetServerError.vehicle} />
           <Field id="fleet-plate-number" label="Plate Number" required summary error={fleetErr('vehicleForm', 'plate_number')}>
@@ -443,7 +443,7 @@ export default function FleetManagementPage({ user }) {
       </Modal>
 
       {/* MODAL: DISPATCH VEHICLE */}
-      <Modal isOpen={dispatchModalOpen} onClose={() => setDispatchModalOpen(false)} title="Dispatch Vehicle for Site Job">
+      <Modal isOpen={dispatchModalOpen} onClose={() => setDispatchModalOpen(false)} title="Dispatch Vehicle for Site Job" size="xl">
         <form noValidate onSubmit={handleDispatchVehicle} className="space-y-4">
           <ErrorSummary problems={fleetProblems.dispatch} fieldIds={FLEET_FIELD_IDS.dispatch} serverError={fleetServerError.dispatch} />
           <Field id="fleet-select-available-vehicle" label="Select Available Vehicle" required summary error={fleetErr('dispatchForm', 'vehicle_id')}>
