@@ -619,7 +619,7 @@ html[data-theme="dark"] [data-record-id]:focus { outline-color: #7CC4F0; }
 .orac-sidebar-user { display: flex; align-items: center; gap: 0.625rem; padding: 0.875rem 1rem; border-top: 1px solid rgba(255,255,255,.12); }
 .orac-sidebar-avatar { display: flex; height: 2.25rem; width: 2.25rem; flex: none; align-items: center; justify-content: center; border-radius: 9999px; background: rgba(255,255,255,.16); font-weight: 700; font-size: 0.875rem; }
 .orac-sidebar-signout { background: transparent; flex: none; min-height: 44px; padding: 0 0.75rem; border: 1px solid rgba(255,255,255,.3); border-radius: 0.5rem; font-size: 0.875rem; font-weight: 600; color: #fff; }
-.orac-sidebar-collapse-all { display: flex; width: 100%; align-items: center; min-height: 44px; margin-bottom: 0.25rem; padding: 0 0.75rem; border-radius: 0.5rem; font-size: 0.875rem; font-weight: 600; color: #a9c4e2; text-align: left; }
+.orac-sidebar-collapse-all { background: transparent; display: flex; width: 100%; align-items: center; min-height: 44px; margin-bottom: 0.25rem; padding: 0 0.75rem; border-radius: 0.5rem; font-size: 0.875rem; font-weight: 600; color: #a9c4e2; text-align: left; }
 .orac-sidebar-collapse-all:hover { background: rgba(255,255,255,.08); color: #fff; }
 .orac-sidebar-rail-group + .orac-sidebar-rail-group { border-top: 1px solid rgba(255,255,255,.16); }
 .orac-sidebar-signout:hover { background: rgba(255,255,255,.12); }
