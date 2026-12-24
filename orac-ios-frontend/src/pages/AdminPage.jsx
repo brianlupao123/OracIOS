@@ -560,20 +560,26 @@ export default function AdminPage({ user }) {
                   { key: "address", label: "Registered Address", help: "Physical headquarters." },
                   { key: "phone", label: "Contact Phone" },
                   { key: "email", label: "Contact Email", type: "email" },
-                ].map((field) => (
-                  <div key={field.key}>
-                    <label htmlFor={`company-${field.key}`} className="mb-1 block text-ux-label font-semibold text-orac-text-primary">{field.label}</label>
-                    <input
-                      id={`company-${field.key}`}
-                      aria-describedby={field.help ? `company-${field.key}-hint` : undefined}
-                      type={field.type || "text"}
-                      value={profile[field.key] || ""}
-                      onChange={(e) => setProfile({ ...profile, [field.key]: e.target.value })}
-                      className="w-full min-h-[44px] rounded-lg border border-orac-border-strong bg-orac-canvas px-3.5 py-2 text-ux-body text-orac-text-primary focus:border-orac-accent focus:outline-none focus:ring-2 focus:ring-orac-focus-ring/30 transition-all"
-                    />
-                    {field.help && <p id={`company-${field.key}-hint`} className="mt-1 text-ux-caption text-orac-text-muted">{field.help}</p>}
-                  </div>
-                ))}
+                  { key: "tax_registration", label: "ORAC Tax Number (TIN or VAT)", help: "Printed as the Supplier Tax ID on client statements, receipts, credit notes and invoice previews.", maxLength: 64 },
+                  { key: "payment_instructions", label: "Payment Instructions", help: "Bank, account name, account number, branch and the reference clients should quote. Printed on client statements and invoice previews.", multiline: true, maxLength: 1000 },
+                ].map((field) => {
+                  const Control = field.multiline ? "textarea" : "input";
+                  return (
+                    <div key={field.key}>
+                      <label htmlFor={`company-${field.key}`} className="mb-1 block text-ux-label font-semibold text-orac-text-primary">{field.label}</label>
+                      <Control
+                        id={`company-${field.key}`}
+                        aria-describedby={field.help ? `company-${field.key}-hint` : undefined}
+                        {...(field.multiline ? { rows: 4 } : { type: field.type || "text" })}
+                        value={profile[field.key] || ""}
+                        maxLength={field.maxLength}
+                        onChange={(e) => setProfile({ ...profile, [field.key]: e.target.value })}
+                        className="w-full min-h-[44px] rounded-lg border border-orac-border-strong bg-orac-canvas px-3.5 py-2 text-ux-body text-orac-text-primary focus:border-orac-accent focus:outline-none focus:ring-2 focus:ring-orac-focus-ring/30 transition-all"
+                      />
+                      {field.help && <p id={`company-${field.key}-hint`} className="mt-1 text-ux-caption text-orac-text-muted">{field.help}</p>}
+                    </div>
+                  );
+                })}
                 <section className="space-y-4 rounded-xl border border-orac-warning-border bg-orac-warning-surface p-4" aria-labelledby="quotation-tax-heading">
                   <div>
                     <h3 id="quotation-tax-heading" className="text-ux-label font-semibold text-orac-text-primary">Controlled quotation tax</h3>

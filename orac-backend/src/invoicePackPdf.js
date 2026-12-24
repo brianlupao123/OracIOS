@@ -35,10 +35,8 @@ export function clientPackPdfModel(pack, status, companyProfile, invoice = null)
         { label: "Date", weight: 1.1 }, { label: "Worker", weight: 1.7 }, { label: "Trade", weight: 1.1 }, { label: "Normal", weight: 0.7, align: "right" },
         { label: "1.5", weight: 0.5, align: "right" }, { label: "2.0", weight: 0.5, align: "right" }, { label: "Total", weight: 0.6, align: "right" }, { label: "Signed paper", weight: 1.5 }, { label: "Signed by", weight: 1.5 }
       ],
-      rows: [
-        ...content.time.map((row) => [...(multipleJobs ? [row.job_card_number || ""] : []), row.work_date, row.worker, row.trade || "", hours(row.normal), hours(row.ot_15), hours(row.ot_20), String(row.total), row.paper_reference || "", row.signed_by || ""]),
-        [...(multipleJobs ? [""] : []), "Total", "", "", String(content.hours.normal), String(content.hours.ot_15), String(content.hours.ot_20), String(content.hours.total), "", ""]
-      ]
+      rows: content.time.map((row) => [...(multipleJobs ? [row.job_card_number || ""] : []), row.work_date, row.worker, row.trade || "", hours(row.normal), hours(row.ot_15), hours(row.ot_20), String(row.total), row.paper_reference || "", row.signed_by || ""]),
+      totalsRow: [...(multipleJobs ? [""] : []), "Total", "", "", String(content.hours.normal), String(content.hours.ot_15), String(content.hours.ot_20), String(content.hours.total), "", ""]
     } : null,
     content.materials.length ? {
       type: "table", heading: "Materials used", columns: [...(multipleJobs ? [{ label: "Job Card", weight: 1.3 }] : []), { label: "Material", weight: 3 }, { label: "Quantity", weight: 1, align: "right" }, { label: "Unit", weight: 1 }, { label: "Recorded on", weight: 1.4 }],
