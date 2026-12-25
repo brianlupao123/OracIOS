@@ -33,7 +33,10 @@ import { StaffCardSettings, StaffCardVerifier } from "../components/StaffCardDia
 import PastelMappingSettings from "../components/PastelMappingSettings.jsx";
 import ClientSalesAccessDialog, { SalesAccessCell } from "../components/ClientSalesAccessDialog.jsx";
 import Notice from "../components/ui/Notice.jsx";
-import { describeSalesAccess, peopleById, salesAccessSearchText } from "../clientSalesAccessModel.js";
+import {
+  activeSalesPeople, describeSalesAccess, peopleById, registerClientPayload, registeredClientMessage,
+  salesAccessSearchText, salesPersonName
+} from "../clientSalesAccessModel.js";
 import { canManageClientSalesAccess } from "../serverReadRules.js";
 
 function SearchField({ label, value, onChange, placeholder }) {
@@ -263,13 +266,15 @@ export default function AdminPage({ user }) {
       if (isEdit) {
         saved = await admin.updateClient(clientModal.data.id, payload);
       } else {
-        saved = await admin.createClient(payload);
+        // The optional main salesperson goes in the same request; "Choose later" sends nothing for it.
+        saved = await admin.createClient(registerClientPayload(payload));
       }
       setClientModal({ open: false, data: null });
-      // A new client has no salesperson yet, so no Sales user can see it. Say so and offer the next step.
       if (!isEdit && canManageSalesAccess && saved?.id) {
-        setSalesAccessMessage(null);
-        setNewClientNotice(saved);
+        // Chosen now: say who can see it. Left for later: no Sales user can see it yet, so offer the next step.
+        const registered = registeredClientMessage(saved, salesPeopleById);
+        setSalesAccessMessage(registered);
+        setNewClientNotice(registered ? null : saved);
       }
       load();
     } catch (err) {
@@ -776,7 +781,7 @@ export default function AdminPage({ user }) {
       <Modal title={clientModal.data ? "Edit Client" : "Register Client"} isOpen={clientModal.open} onClose={() => { setClientModal({ open: false, data: null }); setClientProblems([]); setClientServerError(""); }}>
         <form noValidate onSubmit={handleClientSave} className="space-y-4">
           <ErrorSummary problems={clientProblems} serverError={clientServerError}
-            fieldIds={{ name: "client-name", contact_person: "client-contact_person", email: "client-email" }} />
+            fieldIds={{ name: "client-name", contact_person: "client-contact_person", email: "client-email", primary_sales_owner_id: "client-primary_sales_owner_id" }} />
           <Field id="client-name" label="Client Name" required summary error={clientProblems.find((p) => p.field === "name")?.message}>
             <Input id="client-name" name="name" defaultValue={clientModal.data?.name || ""} onInput={() => setClientProblems((p) => withoutProblems(p, "name"))} />
           </Field>
@@ -791,6 +796,33 @@ export default function AdminPage({ user }) {
               <Input id={`client-${f.name}`} name={f.name} type={f.type || "text"} defaultValue={clientModal.data?.[f.name] || ""} onInput={() => setClientProblems((p) => withoutProblems(p, f.name))} />
             </Field>
           ))}
+          {/* New clients only: an existing client's salesperson is changed with Sales access, which asks for a reason. */}
+          {!clientModal.data && canManageSalesAccess && (
+            activeSalesPeople(salesPeople).length > 0 ? (
+              <Field id="client-primary_sales_owner_id" label="Main salesperson" summary
+                error={clientProblems.find((p) => p.field === "primary_sales_owner_id")?.message}
+                hint="This person can see the client and its work straight away. If you choose later, no Sales user can see the client until you do. Add a sales team afterwards with Sales access.">
+                <Select id="client-primary_sales_owner_id" name="primary_sales_owner_id" defaultValue=""
+                  onChange={() => setClientProblems((p) => withoutProblems(p, "primary_sales_owner_id"))}>
+                  <option value="">Choose later</option>
+                  {activeSalesPeople(salesPeople).map((person) => (
+                    <option key={person.id} value={person.id}>
+                      {salesPersonName(person)}{person.name && person.email ? ` (${person.email})` : ""}
+                    </option>
+                  ))}
+                </Select>
+              </Field>
+            ) : (
+              <div>
+                <p className="mb-1 block text-ux-label font-semibold text-orac-text-primary">Main salesperson</p>
+                <p className="text-ux-caption text-orac-text-muted">
+                  {salesPeopleError
+                    ? "The list of Sales users could not be loaded. Save the client, then choose its salesperson with Sales access."
+                    : "There are no active Sales users yet. Save the client, then choose its salesperson with Sales access once one is added."}
+                </p>
+              </div>
+            )
+          )}
           <div className="pt-4 flex justify-end gap-3">
             <Button variant="secondary" onClick={() => setClientModal({ open: false, data: null })}>Cancel</Button>
             <Button type="submit" variant="primary">Save Client</Button>

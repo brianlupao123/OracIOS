@@ -10,9 +10,10 @@ import { createRequire } from "node:module";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import {
   NO_SALESPERSON_TEXT, REASON_MIN_LENGTH, SALES_ACCESS_FIELD_IDS, activeSalesPeople, buildSalesAccessPayload,
-  describeSalesAccess, initialSalesAccessForm, peopleById, salesAccessSearchText, salesAccessServerProblem,
-  teamWithoutOwner, validateSalesAccessForm
+  describeSalesAccess, initialSalesAccessForm, peopleById, registerClientPayload, registeredClientMessage,
+  salesAccessSearchText, salesAccessServerProblem, teamWithoutOwner, validateSalesAccessForm
 } from "../src/clientSalesAccessModel.js";
+import { fieldForServerMessage } from "../src/adminEntityFormModel.js";
 import { CLIENT_SALES_ACCESS_ROLES, canManageClientSalesAccess } from "../src/serverReadRules.js";
 
 const require_ = createRequire(import.meta.url);
@@ -254,4 +255,47 @@ test("the dialog and list cell render in plain words, offering only active Sales
   assert.match(mod.unassignedCell, /No Sales user can see this client until you choose one\./);
   assert.match(mod.disabledCell, /Former Sales/);
   assert.match(mod.disabledCell, /Account disabled/);
+});
+
+// ── Register Client: choosing the main salesperson in the same step ─────────
+
+test("Register Client sends the chosen main salesperson with the new client, and nothing for \"Choose later\"", () => {
+  assert.deepEqual(registerClientPayload({ name: "Example East Mine", client_type: "permanent", primary_sales_owner_id: "sales-2" }),
+    { name: "Example East Mine", client_type: "permanent", primary_sales_owner_id: "sales-2" });
+  assert.deepEqual(registerClientPayload({ name: "Example East Mine", client_type: "permanent", primary_sales_owner_id: "" }),
+    { name: "Example East Mine", client_type: "permanent" });
+  assert.deepEqual(registerClientPayload({ name: "Example East Mine", client_type: "permanent" }), { name: "Example East Mine", client_type: "permanent" });
+});
+
+test("after registering, the page says who can see the new client, or nothing when it was left for later", () => {
+  assert.deepEqual(registeredClientMessage({ name: "Example East Mine", primary_sales_owner_id: "sales-2", account_team_user_ids: [] }, BY_ID), {
+    title: "Example East Mine is registered",
+    text: "Main salesperson: Sales Two. Sales Two can see this client now. Use Sales access to add a sales team."
+  });
+  assert.equal(registeredClientMessage({ name: "Example Later Ltd" }, BY_ID), null);
+});
+
+test("a refused salesperson is pointed at the Main salesperson field of Register Client", () => {
+  assert.equal(fieldForServerMessage("clients", "The main salesperson must be an active Sales user."), "primary_sales_owner_id");
+  assert.equal(fieldForServerMessage("clients", "Choose the main salesperson from the list."), "primary_sales_owner_id");
+  assert.equal(fieldForServerMessage("clients", "Invalid email"), "email", "the email rule is unchanged");
+  const service = backend("src/services/masterDataService.js");
+  assert.ok(service.includes('"The main salesperson must be an active Sales user."'), "server wording changed");
+  assert.ok(backend("src/schemas.js").includes('"Choose the main salesperson from the list."'), "server wording changed");
+});
+
+test("Register Client offers only active Sales users, defaults to \"Choose later\", and only for a new client and only to Admin and Management", () => {
+  const page = read("src/pages/AdminPage.jsx");
+  const block = page.match(/\{!clientModal\.data && canManageSalesAccess && \(([\s\S]*?)\n          \)\}/);
+  assert.ok(block, "the Main salesperson choice is shown only for a new client and only to Admin and Management");
+  assert.match(block[1], /activeSalesPeople\(salesPeople\)\.length > 0/);
+  assert.match(block[1], /<Select id="client-primary_sales_owner_id" name="primary_sales_owner_id" defaultValue=""/);
+  assert.match(block[1], /<option value="">Choose later<\/option>/);
+  assert.match(block[1], /activeSalesPeople\(salesPeople\)\.map\(/);
+  assert.match(block[1], /If you choose later, no Sales user can see the client until you do\./);
+  assert.match(block[1], /There are no active Sales users yet\./);
+  assert.match(page, /saved = await admin\.createClient\(registerClientPayload\(payload\)\);/);
+  assert.match(page, /saved = await admin\.updateClient\(clientModal\.data\.id, payload\);/, "editing a client is unchanged");
+  assert.match(page, /setNewClientNotice\(registered \? null : saved\);/, "the reminder appears only when the choice was left for later");
+  assert.match(page, /primary_sales_owner_id: "client-primary_sales_owner_id"/, "the error summary links to the field");
 });
