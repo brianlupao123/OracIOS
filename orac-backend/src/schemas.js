@@ -525,6 +525,11 @@ export const AdminCompanyProfileSchema = z.object({
   email: z.string().optional(),
   brand_primary: z.string().optional(),
   brand_slate: z.string().optional(),
+  // Printed on client statements, receipts, credit notes and invoice previews
+  // as "Supplier Tax ID" and "Remittance & Payment Instructions". Without
+  // these fields the validator stripped them, so they could never be saved.
+  tax_registration: z.string().trim().max(64).optional(),
+  payment_instructions: z.string().trim().max(1000).optional(),
   // This is the only production authority for quotation tax.  A Sales quote
   // request must never be able to declare itself taxable or approved.
   quotation_tax_configuration: z.object({

@@ -191,30 +191,66 @@ function estimateTextWidth(text, fontSize) {
   return width;
 }
 
+// Splits one word that is wider than maxWidth into pieces that each fit,
+// preferring to break just after a separator (- / _ .) so references such as
+// "RCPT-2026-0001" break at a natural point. Never drops a character.
+function splitLongWord(word, maxWidth, fontSize) {
+  const pieces = [];
+  let rest = word;
+  while (rest && estimateTextWidth(rest, fontSize) > maxWidth) {
+    let fit = 1;
+    while (fit < rest.length && estimateTextWidth(rest.slice(0, fit + 1), fontSize) <= maxWidth) fit += 1;
+    const prefix = rest.slice(0, fit);
+    const separator = Math.max(prefix.lastIndexOf("-"), prefix.lastIndexOf("/"), prefix.lastIndexOf("_"), prefix.lastIndexOf("."));
+    const cut = separator >= Math.floor(fit / 3) && separator > 0 ? separator + 1 : fit;
+    pieces.push(rest.slice(0, cut));
+    rest = rest.slice(cut);
+  }
+  if (rest) pieces.push(rest);
+  return pieces;
+}
+
 /**
  * Word-wraps text to fit within maxWidth (points) at the given fontSize,
- * using the width heuristic above. Never drops a word: a single word wider
- * than maxWidth on its own is still placed on its own line rather than
- * being split mid-word or discarded. Returns [] for empty/null input.
+ * using the width heuristic above. Never drops a word. By default a single
+ * word wider than maxWidth is placed on its own line unsplit; with
+ * { breakLongWords: true } (used for table cells, labels and header values,
+ * where an unsplit word would run into the next column) it is split into
+ * pieces that fit. Returns [] for empty/null input.
  */
-export function wrapTextToWidth(text, maxWidth, fontSize) {
+export function wrapTextToWidth(text, maxWidth, fontSize, options = {}) {
   const str = text === null || text === undefined ? "" : String(text);
   const words = str.trim().split(/\s+/).filter(Boolean);
   if (!words.length) return [];
+  const canBreak = Boolean(options.breakLongWords) && maxWidth >= fontSize;
   const lines = [];
   let current = "";
   for (const word of words) {
-    const candidate = current ? `${current} ${word}` : word;
-    if (!current || estimateTextWidth(candidate, fontSize) <= maxWidth) {
-      current = candidate;
-    } else {
-      lines.push(current);
-      current = word;
+    const pieces = canBreak && estimateTextWidth(word, fontSize) > maxWidth
+      ? splitLongWord(word, maxWidth, fontSize)
+      : [word];
+    for (const [index, piece] of pieces.entries()) {
+      // A continuation piece of a split word always starts a new line, so a
+      // space is never inserted inside the word.
+      if (index > 0) {
+        lines.push(current);
+        current = piece;
+        continue;
+      }
+      const candidate = current ? `${current} ${piece}` : piece;
+      if (!current || estimateTextWidth(candidate, fontSize) <= maxWidth) {
+        current = candidate;
+      } else {
+        lines.push(current);
+        current = piece;
+      }
     }
   }
   if (current) lines.push(current);
   return lines;
 }
+
+const FIT = { breakLongWords: true };
 
 // ---------------------------------------------------------------------------
 // 2. Layout engine
@@ -375,7 +411,8 @@ function drawHeader(page, model, isFirstPage) {
 
   // Status pill, right-aligned, sitting in its own band above the rule.
   if (model.status) {
-    const pillText = `STATUS: ${String(model.status).toUpperCase()}`;
+    // Stored workflow codes such as "PO_VERIFIED" are shown as words.
+    const pillText = `STATUS: ${String(model.status).replace(/_/g, " ").replace(/\s+/g, " ").trim().toUpperCase()}`;
     const pillTextWidth = estimateTextWidth(pillText, STYLE.statusPill.size);
     const pillW = pillTextWidth + 14;
     const pillX = MARGIN_X + CONTENT_WIDTH - pillW;
@@ -389,24 +426,36 @@ function drawHeader(page, model, isFirstPage) {
 
   rect(page, MARGIN_X, RULE_Y, CONTENT_WIDTH, 1, brand);
 
+  // Meta items sit in three columns. Labels and values wrap inside their own
+  // column, so a long value (for example a full site path) can never run into
+  // the next column or past the right margin; a row is as tall as its tallest item.
   let metaY = META_START_Y;
   const metaItems = model.headerMeta || [];
   const metaColWidth = CONTENT_WIDTH / 3;
-  metaItems.forEach((item, index) => {
-    const col = index % 3;
-    const row = Math.floor(index / 3);
-    const x = MARGIN_X + col * metaColWidth;
-    const y = metaY - row * (STYLE.kvLabel.lineHeight + STYLE.kvValue.lineHeight);
-    text(page, x, y, `${item.label}`, STYLE.kvLabel, COLOR.slate);
-    const valueStyle = item.placeholder ? { ...STYLE.kvValue, font: FONT.italic } : STYLE.kvValue;
-    const valueColor = item.placeholder ? COLOR.slate : COLOR.black;
-    const metaValue = item.placeholder ? item.value : sanitizeForPdfText(item.value);
-    text(page, x, y - STYLE.kvLabel.lineHeight, metaValue, valueStyle, valueColor);
-  });
-  const metaRows = Math.ceil(metaItems.length / 3) || 1;
-  const consumedByMeta = metaRows * (STYLE.kvLabel.lineHeight + STYLE.kvValue.lineHeight);
+  const metaTextWidth = metaColWidth - 8;
+  for (let start = 0; start < metaItems.length; start += 3) {
+    const laid = metaItems.slice(start, start + 3).map((item) => ({
+      item,
+      labelLines: wrapTextToWidth(sanitizeForPdfText(item.label), metaTextWidth, STYLE.kvLabel.size, FIT),
+      valueLines: wrapTextToWidth(item.placeholder ? item.value : sanitizeForPdfText(item.value), metaTextWidth, STYLE.kvValue.size, FIT)
+    }));
+    let rowHeight = 0;
+    laid.forEach(({ item, labelLines, valueLines }, col) => {
+      const x = MARGIN_X + col * metaColWidth;
+      const labels = labelLines.length ? labelLines : [""];
+      labels.forEach((ln, li) => text(page, x, metaY - li * STYLE.kvLabel.lineHeight, ln, STYLE.kvLabel, COLOR.slate));
+      const valueTop = metaY - labels.length * STYLE.kvLabel.lineHeight;
+      const valueStyle = item.placeholder ? { ...STYLE.kvValue, font: FONT.italic } : STYLE.kvValue;
+      const valueColor = item.placeholder ? COLOR.slate : COLOR.black;
+      const values = valueLines.length ? valueLines : [""];
+      values.forEach((ln, li) => text(page, x, valueTop - li * STYLE.kvValue.lineHeight, ln, valueStyle, valueColor));
+      rowHeight = Math.max(rowHeight, labels.length * STYLE.kvLabel.lineHeight + values.length * STYLE.kvValue.lineHeight);
+    });
+    metaY -= rowHeight;
+  }
+  if (!metaItems.length) metaY -= STYLE.kvLabel.lineHeight + STYLE.kvValue.lineHeight;
 
-  return metaY - consumedByMeta - 12;
+  return metaY - 12;
 }
 
 function drawFooter(page, model, pageNumber, pageCount) {
@@ -463,14 +512,21 @@ export function layoutControlledDocument(model) {
     for (let i = 0; i < items.length; i += 2) {
       const rowItems = [items[i], items[i + 1]].filter(Boolean);
       const wrapped = rowItems.map((item) =>
-        wrapTextToWidth(sanitizeForPdfText(item.value), colWidth - valueOffset - 8, STYLE.kvValue.size)
+        wrapTextToWidth(sanitizeForPdfText(item.value), colWidth - valueOffset - 8, STYLE.kvValue.size, FIT)
+      );
+      // A label longer than its slot wraps instead of running into the value.
+      const labelLines = rowItems.map((item) =>
+        wrapTextToWidth(sanitizeForPdfText(item.label), valueOffset - 8, STYLE.kvLabel.size, FIT)
       );
       const rowLines = Math.max(1, ...wrapped.map((w) => w.length || 1));
-      const rowHeight = rowLines * STYLE.kvValue.lineHeight + 6;
+      const labelRows = Math.max(1, ...labelLines.map((l) => l.length || 1));
+      const rowHeight = Math.max(rowLines * STYLE.kvValue.lineHeight, labelRows * STYLE.kvLabel.lineHeight) + 6;
       ensureSpace(rowHeight);
       rowItems.forEach((item, col) => {
         const x = MARGIN_X + col * colWidth;
-        text(page, x, cursorY, `${item.label}`, STYLE.kvLabel, COLOR.slate);
+        labelLines[col].forEach((ln, li) => {
+          text(page, x, cursorY - li * STYLE.kvLabel.lineHeight, ln, STYLE.kvLabel, COLOR.slate);
+        });
         const lines = wrapped[col].length ? wrapped[col] : ["-"];
         const isPlaceholder = Boolean(item.placeholder) || !wrapped[col].length;
         const valueStyle = isPlaceholder ? { ...STYLE.kvValue, font: FONT.italic } : STYLE.kvValue;
@@ -504,29 +560,79 @@ export function layoutControlledDocument(model) {
     cursorY -= 6;
   }
 
-  function columnWidths(columns) {
+  // Widest text a column has to keep on one line, plus the cell padding:
+  // each single word of its heading, cells and totals, and (keepAmounts) each
+  // whole "USD 4,560.00" amount. Capped so one very long token cannot take
+  // over the table; such a token is broken across lines instead.
+  const AMOUNT_PATTERN = /^[(-]?[A-Z]{3} -?[\d,]+(?:\.\d+)?\)?$/;
+  function minimumColumnWidth(col, index, rows, totalsRow, keepAmounts, padding) {
+    const widest = (value, size) => {
+      const textValue = sanitizeForPdfText(value);
+      if (keepAmounts && AMOUNT_PATTERN.test(textValue)) return estimateTextWidth(textValue, size);
+      return textValue.split(/\s+/).reduce((max, word) => Math.max(max, estimateTextWidth(word, size)), 0);
+    };
+    let need = widest(col.label || "", STYLE.tableHeader.size);
+    for (const cells of rows) need = Math.max(need, widest(cells?.[index], STYLE.tableCell.size));
+    if (totalsRow) need = Math.max(need, widest(totalsRow[index], STYLE.tableTotal.size));
+    return Math.min(need + padding, CONTENT_WIDTH * 0.35);
+  }
+
+  // Moves width from columns above their minimum to columns below it, in
+  // proportion. partial: move what is available even if it is not enough.
+  function rebalance(widths, minimums, { partial }) {
+    const shortfall = widths.reduce((sum, w, i) => sum + Math.max(0, minimums[i] - w), 0);
+    const spare = widths.reduce((sum, w, i) => sum + Math.max(0, w - minimums[i]), 0);
+    if (shortfall <= 0 || spare <= 0 || (!partial && spare < shortfall)) return widths;
+    const moved = Math.min(shortfall, spare);
+    return widths.map((w, i) => (w < minimums[i]
+      ? w + ((minimums[i] - w) * moved) / shortfall
+      : w - ((w - minimums[i]) * moved) / spare));
+  }
+
+  // Columns are sized by weight. A column too narrow for its widest word
+  // (a date, a job card number, a one-word heading) borrows width from
+  // columns that have room to spare, so short words are never cut in half.
+  // Then, only if the whole table has room, amount columns are widened so a
+  // currency code stays on the same line as its amount.
+  // When every column already fits, the widths are exactly the weighted ones.
+  function columnWidths(columns, rows = [], totalsRow = null) {
     const totalWeight = columns.reduce((sum, c) => sum + (c.weight || 1), 0);
+    // A right-aligned column followed by a left-aligned one keeps a wider
+    // gap on its right, so an amount does not read into the next column.
+    const padRight = columns.map((col, i) => (col.align === "right" && columns[i + 1] && columns[i + 1].align !== "right" ? 14 : 4));
+    let widths = columns.map((col) => (CONTENT_WIDTH * (col.weight || 1)) / totalWeight);
+    widths = rebalance(widths, columns.map((col, i) => minimumColumnWidth(col, i, rows, totalsRow, false, 4 + padRight[i])), { partial: true });
+    widths = rebalance(widths, columns.map((col, i) => minimumColumnWidth(col, i, rows, totalsRow, true, 4 + padRight[i])), { partial: false });
     let x = MARGIN_X;
-    return columns.map((col) => {
-      const w = (CONTENT_WIDTH * (col.weight || 1)) / totalWeight;
-      const entry = { ...col, x, w };
-      x += w;
+    return columns.map((col, i) => {
+      const entry = { ...col, x, w: widths[i], padRight: padRight[i], textWidth: widths[i] - 4 - padRight[i] };
+      x += widths[i];
       return entry;
     });
+  }
+
+  // Column labels wrap inside their own column; the band grows to the
+  // tallest label and every label sits on the band's bottom line.
+  function tableHeaderLayout(cols) {
+    const labels = cols.map((col) => wrapTextToWidth(sanitizeForPdfText(col.label || ""), col.textWidth, STYLE.tableHeader.size, FIT));
+    const lines = Math.max(1, ...labels.map((l) => l.length || 1));
+    return { labels, height: lines * STYLE.tableHeader.lineHeight + 8 };
   }
 
   function drawTableHeaderRow(cols) {
     // Band spans exactly [cursorY - headerHeight, cursorY] - no bleed above
     // the entry cursorY, so it can never overlap whatever was drawn just
     // above it (a section heading, etc.).
-    const headerHeight = STYLE.tableHeader.lineHeight + 8;
+    const { labels, height: headerHeight } = tableHeaderLayout(cols);
     rect(page, MARGIN_X, cursorY - headerHeight, CONTENT_WIDTH, headerHeight, COLOR.headerFill);
     const baseline = cursorY - headerHeight + 5;
-    cols.forEach((col) => {
-      const label = col.label || "";
-      const labelWidth = estimateTextWidth(label, STYLE.tableHeader.size);
-      const tx = col.align === "right" ? col.x + col.w - labelWidth - 4 : col.x + 4;
-      text(page, tx, baseline, label, STYLE.tableHeader, COLOR.slate);
+    cols.forEach((col, i) => {
+      const colLines = labels[i];
+      colLines.forEach((ln, li) => {
+        const labelWidth = estimateTextWidth(ln, STYLE.tableHeader.size);
+        const tx = col.align === "right" ? col.x + col.w - labelWidth - col.padRight : col.x + 4;
+        text(page, tx, baseline + (colLines.length - 1 - li) * STYLE.tableHeader.lineHeight, ln, STYLE.tableHeader, COLOR.slate);
+      });
     });
     cursorY -= headerHeight;
     line(page, MARGIN_X, cursorY, MARGIN_X + CONTENT_WIDTH, cursorY, COLOR.black, 1);
@@ -538,19 +644,20 @@ export function layoutControlledDocument(model) {
     cursorY -= 10;
   }
 
-  function drawTableRow(cols, cells, style, rule) {
+  // blankEmpty: a totals row leaves its empty cells blank instead of "-".
+  function drawTableRow(cols, cells, style, rule, { blankEmpty = false } = {}) {
     const wrapped = cols.map((col, i) => {
       const raw = sanitizeForPdfText(cells[i]);
-      return wrapTextToWidth(raw, col.w - 8, style.size);
+      return wrapTextToWidth(raw, col.textWidth, style.size, FIT);
     });
     const rowLines = Math.max(1, ...wrapped.map((w) => w.length || 1));
     const rowHeight = rowLines * style.lineHeight + 6;
     ensureSpace(rowHeight + 2);
     cols.forEach((col, i) => {
-      const lines = wrapped[i].length ? wrapped[i] : ["-"];
+      const lines = wrapped[i].length ? wrapped[i] : (blankEmpty ? [] : ["-"]);
       lines.forEach((ln, li) => {
         const lnWidth = estimateTextWidth(ln, style.size);
-        const tx = col.align === "right" ? col.x + col.w - lnWidth - 4 : col.x + 4;
+        const tx = col.align === "right" ? col.x + col.w - lnWidth - col.padRight : col.x + 4;
         // Baseline sits inside the row (top padding + font size), so the rule
         // under the previous row can never cross this row's glyphs.
         text(page, tx, cursorY - style.size - 1 - li * style.lineHeight, ln, style, COLOR.black);
@@ -562,8 +669,8 @@ export function layoutControlledDocument(model) {
 
   function drawTable(section) {
     drawSectionHeading(section.heading);
-    const cols = columnWidths(section.columns || []);
-    ensureSpace(STYLE.tableHeader.lineHeight + 10);
+    const cols = columnWidths(section.columns || [], section.rows || [], section.totalsRow || null);
+    ensureSpace(tableHeaderLayout(cols).height + 2);
     drawTableHeaderRow(cols);
 
     const rows = section.rows || [];
@@ -583,7 +690,7 @@ export function layoutControlledDocument(model) {
         // If a row would land right at a page break, start a new page and
         // repeat the column header so a reader on the continuation page
         // still knows what each cell means, before drawing the row itself.
-        const wrapped = cols.map((col, i) => wrapTextToWidth(sanitizeForPdfText(cells[i]), col.w - 8, STYLE.tableCell.size));
+        const wrapped = cols.map((col, i) => wrapTextToWidth(sanitizeForPdfText(cells[i]), col.textWidth, STYLE.tableCell.size, FIT));
         const rowLines = Math.max(1, ...wrapped.map((w) => w.length || 1));
         const willBreak = cursorY - (rowLines * STYLE.tableCell.lineHeight + 8) < BOTTOM_LIMIT;
         if (willBreak) {
@@ -600,9 +707,11 @@ export function layoutControlledDocument(model) {
       ensureSpace(STYLE.tableTotal.lineHeight + 10);
       line(page, MARGIN_X, cursorY + 4, MARGIN_X + CONTENT_WIDTH, cursorY + 4, COLOR.black, 1.25);
       cursorY -= 4;
-      drawTableRow(cols, section.totalsRow, STYLE.tableTotal, false);
+      drawTableRow(cols, section.totalsRow, STYLE.tableTotal, false, { blankEmpty: true });
     }
-    cursorY -= 8;
+    // Room for the next section heading's capitals above its baseline, so
+    // the heading does not sit on the table's last rule.
+    cursorY -= 14;
   }
 
   function drawNotice(section) {

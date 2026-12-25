@@ -161,6 +161,17 @@ function rateProvenance(line) {
     : {};
 }
 
+// Next new quote number: one above the highest existing root number.
+// Revisions (Q-0001-R1) carry their root's number, so they are not counted;
+// counting every stored quote would skip a number after each revision.
+export function nextQuoteNumber(quotes = []) {
+  const highest = quotes.reduce((max, quote) => {
+    const match = /^Q-(\d+)$/.exec(String(quote?.quote_number || ""));
+    return match ? Math.max(max, Number(match[1])) : max;
+  }, 0);
+  return `Q-${String(highest + 1).padStart(4, "0")}`;
+}
+
 export const createQuote = (req, res) => {
   const actor = getActor(req);
   requirePermission(actor, "createQuote");
@@ -224,7 +235,7 @@ export const createQuote = (req, res) => {
 
   const quote = {
     id: req.store.id("quote"),
-    quote_number: `Q-${String(req.db.quotes.length + 1).padStart(4, "0")}`,
+    quote_number: nextQuoteNumber(req.db.quotes),
     client_id: client.id,
     equipment_tag_id: body.equipment_tag_id || null,
     ...(site ? { mine_site_id: site.id, mine_site_name: site.name } : {}),
