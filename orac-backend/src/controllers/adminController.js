@@ -458,6 +458,27 @@ export const updateCompanyProfile = (req, res) => {
   res.json({ success: true, data: req.db.company_profile });
 };
 
+// Read-only list of Sales staff for the Client Directory's "Sales access" control.
+// Admin and Management may assign ownership (assignCommercialOwnership below), but
+// only Admin may read the full user list (GET /users), so Management had no way to
+// see who the Sales users are. This returns only what that control needs: each Sales
+// user's id, name, email and whether the account is active. Inactive Sales users are
+// listed so a client can still show a former owner's name; the screen offers only
+// active ones, and assignCommercialOwnership refuses anyone else. Nothing is written.
+export function listCommercialOwnershipSalesPeople(req, res) {
+  const actor = (req.db.users || []).find((u) => u.id === req.user?.id);
+  if (!hasPermission(actor, "manageCommercialOwnership")) {
+    return res.status(403).json({ success: false, message: "Only Admin or Management can see which salesperson looks after each client." });
+  }
+  const label = (person) => (person.name || person.email || person.id).toLowerCase();
+  const data = (req.db.users || [])
+    .filter((u) => u.role === roles.SALES)
+    .map((u) => ({ id: u.id, name: u.name || "", email: u.email || "", is_active: u.is_active !== false }))
+    .sort((a, b) => label(a).localeCompare(label(b)));
+  res.set("Cache-Control", "no-store");
+  res.json({ success: true, data });
+}
+
 export function assignCommercialOwnership(req, res) {
   const actor = (req.db.users || []).find((u) => u.id === req.user?.id);
   if (!hasPermission(actor, "manageCommercialOwnership")) {

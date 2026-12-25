@@ -792,6 +792,14 @@ export const admin = {
   updateClient(id, payload) {
     return request(`/admin/clients/${id}`, { method: "PATCH", body: JSON.stringify(payload) });
   },
+  // Client Directory > Sales access: who looks after each client. Admin and Management only;
+  // the server checks every call (manageCommercialOwnership) and writes an audit entry.
+  listSalesPeople() {
+    return request("/admin/commercial-ownership/sales-people");
+  },
+  assignClientSalesAccess(payload) {
+    return request("/admin/commercial-ownership/assign", { method: "POST", body: JSON.stringify(payload) });
+  },
   createMineSite(payload) { return request("/admin/mine_sites", { method: "POST", body: JSON.stringify(payload) }); },
   updateMineSite(id, payload) { return request(`/admin/mine_sites/${id}`, { method: "PATCH", body: JSON.stringify(payload) }); },
   createPlant(payload) { return request("/admin/plants", { method: "POST", body: JSON.stringify(payload) }); },

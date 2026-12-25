@@ -31,6 +31,10 @@ import RecordOfWorkDossier from "../components/RecordOfWorkDossier.jsx";
 import AdminUserFormModal from "../components/AdminUserFormModal.jsx";
 import { StaffCardSettings, StaffCardVerifier } from "../components/StaffCardDialogs.jsx";
 import PastelMappingSettings from "../components/PastelMappingSettings.jsx";
+import ClientSalesAccessDialog, { SalesAccessCell } from "../components/ClientSalesAccessDialog.jsx";
+import Notice from "../components/ui/Notice.jsx";
+import { describeSalesAccess, peopleById, salesAccessSearchText } from "../clientSalesAccessModel.js";
+import { canManageClientSalesAccess } from "../serverReadRules.js";
 
 function SearchField({ label, value, onChange, placeholder }) {
   return (
@@ -97,9 +101,16 @@ export default function AdminPage({ user }) {
   const [staffIdMessage, setStaffIdMessage] = useState({ id: null, text: "", isError: false });
   const [reissueTarget, setReissueTarget] = useState(null);
   const [reissueError, setReissueError] = useState("");
+  // Client Directory > Sales access: which salesperson looks after each client.
+  const [salesPeople, setSalesPeople] = useState([]);
+  const [salesPeopleError, setSalesPeopleError] = useState("");
+  const [salesAccessClient, setSalesAccessClient] = useState(null);
+  const [salesAccessMessage, setSalesAccessMessage] = useState(null);
+  const [newClientNotice, setNewClientNotice] = useState(null);
 
   const canManageUsers = user.role === "Admin";
   const canManageClients = user.role === "Admin" || user.role === "Management";
+  const canManageSalesAccess = canManageClientSalesAccess(user.role);
   const canManageProfile = user.role === "Admin" || user.role === "Management";
   const canManageEntities = user.role === "Admin" || user.role === "Management" || user.role === "Operations";
   const canManageAttendance = user.role === "Admin" || user.role === "Operations";
@@ -152,6 +163,12 @@ export default function AdminPage({ user }) {
       if (canManageClients) {
         tasks.push(collections.list("clients").then(setClients));
       }
+      if (canManageSalesAccess) {
+        // Kept apart from the rest of the load: if only this list fails, the clients still show.
+        tasks.push(admin.listSalesPeople()
+          .then((list) => { setSalesPeople(list || []); setSalesPeopleError(""); })
+          .catch((err) => setSalesPeopleError(err.message)));
+      }
       if (canManageProfile) {
         tasks.push(admin.getCompanyProfile().then(setProfile));
       }
@@ -188,18 +205,25 @@ export default function AdminPage({ user }) {
     [hasTotpColumn]
   );
 
+  const salesPeopleById = useMemo(() => peopleById(salesPeople), [salesPeople]);
+
   const filteredClients = useMemo(() => {
     let list = clients;
     // Recycle bin toggle: show inactive clients when toggled, active otherwise
     list = list.filter((entry) => showInactiveClients ? entry.is_active === false : entry.is_active !== false);
     const query = clientQuery.trim().toLowerCase();
     if (!query) return list;
+    // The salesperson's name is searchable too, so "Sales 2" finds every client Sales 2 looks after.
     return list.filter((entry) =>
-      [entry.name, entry.contact_person, entry.email, entry.client_type]
+      [entry.name, entry.contact_person, entry.email, entry.client_type, canManageSalesAccess ? salesAccessSearchText(entry, salesPeopleById) : ""]
         .filter(Boolean)
         .some((value) => value.toLowerCase().includes(query))
     );
-  }, [clients, clientQuery, showInactiveClients]);
+  }, [clients, clientQuery, showInactiveClients, canManageSalesAccess, salesPeopleById]);
+
+  const clientColumns = canManageSalesAccess
+    ? ["Client Name", "Type", "Contact Person", "Email", "Salesperson", "Status", "Actions"]
+    : ["Client Name", "Type", "Contact Person", "Email", "Status", "Actions"];
 
   async function saveProfile(e) {
     e.preventDefault();
@@ -234,12 +258,19 @@ export default function AdminPage({ user }) {
     if (found.length) return;
 
     try {
-      if (clientModal.data?.id) {
-        await admin.updateClient(clientModal.data.id, payload);
+      const isEdit = Boolean(clientModal.data?.id);
+      let saved;
+      if (isEdit) {
+        saved = await admin.updateClient(clientModal.data.id, payload);
       } else {
-        await admin.createClient(payload);
+        saved = await admin.createClient(payload);
       }
       setClientModal({ open: false, data: null });
+      // A new client has no salesperson yet, so no Sales user can see it. Say so and offer the next step.
+      if (!isEdit && canManageSalesAccess && saved?.id) {
+        setSalesAccessMessage(null);
+        setNewClientNotice(saved);
+      }
       load();
     } catch (err) {
       // The dialog stays open with every typed value; the reason is shown in its summary.
@@ -471,12 +502,36 @@ export default function AdminPage({ user }) {
                 </Button>
               </div>
             </div>
+            {canManageSalesAccess && (
+              <p className="text-ux-caption text-orac-text-muted">
+                Sales users only see the clients they look after. Use Sales access on a client to choose its main salesperson and sales team.
+              </p>
+            )}
+            {canManageSalesAccess && salesPeopleError && (
+              <ErrorBanner message={`The list of Sales users could not be loaded, so salesperson names may be missing. ${salesPeopleError}`} />
+            )}
+            {newClientNotice && (
+              <Notice variant="warning" title={`${newClientNotice.name} is registered`}>
+                <p>No Sales user can see this client until you choose its main salesperson.</p>
+                <div className="mt-2 flex flex-wrap gap-2">
+                  <Button variant="primary" onClick={() => { setSalesAccessClient(newClientNotice); setNewClientNotice(null); }}>
+                    Choose salesperson
+                  </Button>
+                  <Button variant="secondary" onClick={() => setNewClientNotice(null)}>Later</Button>
+                </div>
+              </Notice>
+            )}
+            {salesAccessMessage && (
+              <Notice variant="success" title={salesAccessMessage.title}>
+                <p>{salesAccessMessage.text}</p>
+              </Notice>
+            )}
             {loading ? (
               <PageLoadingSkeleton label="Loading clients" />
             ) : (
               <DataTable
                 title="Client Directory"
-                columns={["Client Name", "Type", "Contact Person", "Email", "Status", "Actions"]}
+                columns={clientColumns}
                 rows={filteredClients}
                 emptyText="No clients found."
                 renderRow={(c) => {
@@ -506,11 +561,24 @@ export default function AdminPage({ user }) {
                       </td>
                       <td className="px-6 py-4 text-ux-body text-orac-text-secondary">{c.contact_person || "—"}</td>
                       <td className="px-6 py-4 text-ux-body text-orac-text-secondary">{c.email || "—"}</td>
+                      {canManageSalesAccess && (
+                        <td className="px-6 py-4"><SalesAccessCell client={c} people={salesPeople} /></td>
+                      )}
                       <td className="px-6 py-4">
                         <StatusBadge status={isActive ? "Active" : "Inactive"} />
                       </td>
                       <td className="px-6 py-4 text-right whitespace-nowrap">
                         <div className="inline-flex items-center gap-2">
+                          {canManageSalesAccess && (
+                            <Button
+                              variant="link"
+                              onClick={() => { setSalesAccessMessage(null); setSalesAccessClient(c); }}
+                              aria-label={`Sales access for ${c.name}`}
+                              className="font-bold text-orac-accent"
+                            >
+                              Sales access
+                            </Button>
+                          )}
                           <Button
                             variant="link"
                             onClick={() => setClientModal({ open: true, data: c })}
@@ -729,6 +797,25 @@ export default function AdminPage({ user }) {
           </div>
         </form>
       </Modal>
+
+      {canManageSalesAccess && (
+        <ClientSalesAccessDialog
+          isOpen={!!salesAccessClient}
+          client={salesAccessClient}
+          people={salesPeople}
+          canAddUsers={canManageUsers}
+          onClose={() => setSalesAccessClient(null)}
+          onSaved={(updated) => {
+            const savedClient = updated || salesAccessClient;
+            setSalesAccessMessage({
+              title: `Sales access saved for ${savedClient?.name || "the client"}`,
+              text: `${describeSalesAccess(savedClient, salesPeopleById).summary}.`
+            });
+            setSalesAccessClient(null);
+            load();
+          }}
+        />
+      )}
 
       {/* Issue Enrollment Ticket Modal (V5 Mock) */}
       {totpEnrollmentUiEnabled() && (
