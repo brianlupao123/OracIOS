@@ -35,7 +35,7 @@ describe("Quotation Direct Email Flow Frontend Integration", () => {
             success: true,
             mode: "live-smtp",
             messageId: "msg_test_123",
-            recipient: "lupaobrian98@gmail.com",
+            recipient: "pilot-admin@example.com",
             quoteNumber: "FX-Q-001",
             pdfFilename: "Quotation-FX-Q-001.pdf",
             pdfSha256: "abc123hash"
@@ -47,7 +47,7 @@ describe("Quotation Direct Email Flow Frontend Integration", () => {
     try {
       const payload = {
         quote_id: "fx_q_001",
-        recipient_email: "lupaobrian98@gmail.com",
+        recipient_email: "pilot-admin@example.com",
         recipient_name: "Brian Lupao",
         subject: "ORAC Quotation FX-Q-001",
         body: "Please find attached quotation."

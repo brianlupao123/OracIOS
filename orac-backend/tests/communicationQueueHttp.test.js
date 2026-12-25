@@ -23,7 +23,7 @@ test("communication queue HTTP routes are Admin-only across every role", async (
       for (const [method, path] of [["GET", ""], ["GET", "/stats"], ["POST", ""], ["POST", "/unknown/dispatch"]]) {
         const response = await fetch(base + path, {
           method, headers: { "x-test-role": role, "content-type": "application/json" },
-          ...(method === "POST" ? { body: JSON.stringify({ subject: "test", body: "test", recipient_email: "lupaob1@gmail.com" }) } : {})
+          ...(method === "POST" ? { body: JSON.stringify({ subject: "test", body: "test", recipient_email: "pilot-client@example.com" }) } : {})
         });
         assert.equal(response.status, 403, `${role} ${method} ${path}`);
       }
@@ -33,7 +33,7 @@ test("communication queue HTTP routes are Admin-only across every role", async (
     const created = await fetch(base, {
       method: "POST",
       headers: { "x-test-role": roles.ADMIN, "content-type": "application/json" },
-      body: JSON.stringify({ subject: "Pilot", body: "Hello", recipient_email: "lupaob1@gmail.com" })
+      body: JSON.stringify({ subject: "Pilot", body: "Hello", recipient_email: "pilot-client@example.com" })
     });
     assert.equal(created.status, 201);
   } finally {
