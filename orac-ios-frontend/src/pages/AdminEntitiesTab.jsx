@@ -285,7 +285,7 @@ export default function AdminEntitiesTab({ user }) {
             <p className="mt-1 text-ux-caption text-orac-text-muted">
               Hierarchy: {HIERARCHY_CHAIN.join(" \u203a ")}.{" "}
               {canManageClients
-                ? "Clients are managed from the Client Directory tab."
+                ? "Clients are managed from the Client Directory tab, including which salesperson looks after each one."
                 : "Clients are managed by Admin or Management."}
             </p>
           </div>

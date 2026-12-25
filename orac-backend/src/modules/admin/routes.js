@@ -15,7 +15,7 @@ import {
   createMineSite, updateMineSite, createPlant, updatePlant,
   createPlantSection, updatePlantSection, createEquipmentTag, updateEquipmentTag,
   createCatalogItem, updateCatalogItem, getCompanyProfile, updateCompanyProfile,
-  assignCommercialOwnership, getStaffIdDuplicates, getStaffIdNumberingPreview
+  assignCommercialOwnership, listCommercialOwnershipSalesPeople, getStaffIdDuplicates, getStaffIdNumberingPreview
 } from "../../controllers/adminController.js";
 import { approveAccessRequest, rejectAccessRequest, issueAccessRequestSetupLink, emailAccessRequestSetupLink } from "../../controllers/accessRequestsController.js";
 import { getStaffIdCard, postIssueStaffIdCard, postReissueStaffIdCard } from "../../controllers/staffIdCardController.js";
@@ -63,6 +63,9 @@ adminRouter.post("/admin/catalog_items", validate(AdminCreateCatalogItemSchema),
 adminRouter.patch("/admin/catalog_items/:id", validate(AdminUpdateCatalogItemSchema), updateCatalogItem);
 adminRouter.get("/admin/company_profile", getCompanyProfile);
 adminRouter.patch("/admin/company_profile", validate(AdminCompanyProfileSchema), updateCompanyProfile);
+// Which salesperson looks after each client (Client Directory > Sales access). Admin and Management only.
+// The list is read-only; the assign route is the only write and keeps its own checks and audit entry.
+adminRouter.get("/admin/commercial-ownership/sales-people", listCommercialOwnershipSalesPeople);
 adminRouter.post("/admin/commercial-ownership/assign", assignCommercialOwnership);
 
 // Access Request Approval
