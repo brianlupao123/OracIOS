@@ -5,7 +5,7 @@
 import { Router } from "express";
 import { validate } from "../../middleware/validate.js";
 import {
-  AdminCreateUserSchema, AdminUpdateUserSchema, AdminCreateClientSchema, AdminUpdateClientSchema,
+  AdminCreateUserSchema, AdminUpdateUserSchema, AdminRegisterClientSchema, AdminUpdateClientSchema,
   AdminCreateMineSiteSchema, AdminUpdateMineSiteSchema, AdminCreatePlantSchema, AdminUpdatePlantSchema,
   AdminCreatePlantSectionSchema, AdminUpdatePlantSectionSchema, AdminCreateEquipmentTagSchema, AdminUpdateEquipmentTagSchema,
   AdminCreateCatalogItemSchema, AdminUpdateCatalogItemSchema, AdminCompanyProfileSchema
@@ -49,7 +49,8 @@ adminRouter.put("/admin/users/:id/staff-id-card/settings", saveStaffCardSettings
 adminRouter.get("/admin/users/:id/staff-id-card", getStaffIdCard);
 adminRouter.post("/admin/users/:id/staff-id-card/issue", idempotencyKeyMiddleware, postIssueStaffIdCard);
 adminRouter.post("/admin/users/:id/staff-id-card/reissue", idempotencyKeyMiddleware, postReissueStaffIdCard);
-adminRouter.post("/admin/clients", validate(AdminCreateClientSchema), createClient);
+// Register Client: AdminRegisterClientSchema adds the optional main salesperson (the import keeps AdminCreateClientSchema).
+adminRouter.post("/admin/clients", validate(AdminRegisterClientSchema), createClient);
 adminRouter.patch("/admin/clients/:id", validate(AdminUpdateClientSchema), updateClient);
 adminRouter.post("/admin/mine_sites", validate(AdminCreateMineSiteSchema), createMineSite);
 adminRouter.patch("/admin/mine_sites/:id", validate(AdminUpdateMineSiteSchema), updateMineSite);

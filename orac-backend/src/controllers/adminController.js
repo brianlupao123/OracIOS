@@ -211,8 +211,19 @@ export const getStaffIdNumberingPreview = (req, res) => {
 // ── Clients (top of the master-data hierarchy; no parent of their own) ──
 export const createClient = (req, res) => {
   const actor = getActor(req);
-  const client = createClientRecord({ db: req.db, store: req.store, actor, input: req.body });
-  res.json({ success: true, data: enrichClient(req.db, client) });
+  try {
+    // The Register Client form may choose the main salesperson in the same step (empty = choose later).
+    const client = createClientRecord({
+      db: req.db, store: req.store, actor, input: req.body,
+      salesOwnerId: req.body.primary_sales_owner_id || ""
+    });
+    res.json({ success: true, data: enrichClient(req.db, client) });
+  } catch (error) {
+    if (error instanceof MasterDataRuleError) {
+      return res.status(400).json({ success: false, message: error.message });
+    }
+    throw error;
+  }
 };
 
 export const updateClient = (req, res) => {

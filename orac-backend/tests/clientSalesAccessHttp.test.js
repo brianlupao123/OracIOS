@@ -8,13 +8,17 @@
 //   - every other role is refused, and nothing changes;
 //   - after assignment Sales 1 and Sales 2 see different clients (and those clients' quotes);
 //   - the read-only Sales people list the screen uses is limited to Admin and Management and
-//     carries only id, name, email and active status.
+//     carries only id, name, email and active status;
+//   - Register Client can choose the main salesperson in the same request (same checks, audited),
+//     while the client import still cannot set Sales access.
 // The portfolio rules themselves (scopeOperationalData) are not changed by this work.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import express from "express";
 import { roles } from "../src/permissions.js";
 import adminRouter from "../src/modules/admin/routes.js";
+import { AdminCreateClientSchema } from "../src/schemas.js";
+import { createClientRecord, CLIENT_REGISTERED_OWNERSHIP_REASON } from "../src/services/masterDataService.js";
 
 function buildDb() {
   return {
@@ -229,4 +233,77 @@ test("the Sales people list is read-only, for Admin and Management only, and car
   } finally {
     await close();
   }
+});
+
+test("Register Client can choose the main salesperson in the same step, so the new client is visible to them at once", async () => {
+  const db = buildDb();
+  const { call, close } = await startServer(db);
+  try {
+    const byAdmin = await call("admin-1", "/admin/clients", { name: "Example East Mine", client_type: "permanent", primary_sales_owner_id: "sales-2" });
+    assert.equal(byAdmin.status, 200, JSON.stringify(byAdmin.body));
+    const eastId = byAdmin.body.data.id;
+    assert.equal(byAdmin.body.data.primary_sales_owner_id, "sales-2");
+    assert.deepEqual(byAdmin.body.data.account_team_user_ids, []);
+    assert.ok(idsOf(await call("sales-2", "/clients")).includes(eastId), "Sales 2 sees the new client straight away");
+    assert.ok(!idsOf(await call("sales-1", "/clients")).includes(eastId), "Sales 1 does not");
+
+    const byManagement = await call("mgmt-1", "/admin/clients", { name: "Example West Quarry", client_type: "walk_in", primary_sales_owner_id: "sales-1" });
+    assert.equal(byManagement.status, 200, JSON.stringify(byManagement.body));
+    assert.deepEqual(idsOf(await call("sales-1", "/clients")), [byManagement.body.data.id]);
+
+    // The choice is audited the same way as a later Sales access change, with the registration as the reason.
+    const ownership = db.audit_logs.filter((entry) => entry.action === "COMMERCIAL_OWNERSHIP_ASSIGNED");
+    assert.deepEqual(ownership.map((a) => [a.actor_id, a.entity_id, a.new_values.primary_sales_owner_id]),
+      [["admin-1", eastId, "sales-2"], ["mgmt-1", byManagement.body.data.id, "sales-1"]]);
+    assert.equal(ownership[0].old_values.primary_sales_owner_id, null);
+    assert.equal(ownership[0].new_values.reason, CLIENT_REGISTERED_OWNERSHIP_REASON);
+    assert.equal(db.audit_logs.filter((entry) => entry.action === "ADMIN_CLIENT_CREATED").length, 2);
+
+    // "Choose later" (empty) registers the client with nobody, exactly as before.
+    const later = await call("admin-1", "/admin/clients", { name: "Example Later Ltd", client_type: "permanent", primary_sales_owner_id: "" });
+    assert.equal(later.status, 200);
+    assert.equal(later.body.data.primary_sales_owner_id, undefined);
+    assert.equal(db.audit_logs.filter((entry) => entry.action === "COMMERCIAL_OWNERSHIP_ASSIGNED").length, 2);
+  } finally {
+    await close();
+  }
+});
+
+test("Register Client refuses a salesperson who is not an active Sales user, and then creates nothing", async () => {
+  const db = buildDb();
+  const { call, close } = await startServer(db);
+  try {
+    const before = db.clients.length;
+    for (const [owner, status, why] of [
+      ["sales-off", 400, "a disabled Sales user"],
+      ["fin-1", 400, "a Finance user"],
+      ["nobody-here", 400, "an unknown person"],
+      ["not a valid id!", 400, "a malformed id"]
+    ]) {
+      const res = await call("admin-1", "/admin/clients", { name: "Example Refused Co", client_type: "permanent", primary_sales_owner_id: owner });
+      assert.equal(res.status, status, why);
+      assert.equal(res.body.success, false, why);
+    }
+    const refused = await call("admin-1", "/admin/clients", { name: "Example Refused Co", client_type: "permanent", primary_sales_owner_id: "sales-off" });
+    assert.equal(refused.body.message, "The main salesperson must be an active Sales user.");
+    // Roles that may not register clients are still refused, salesperson or not.
+    for (const user of ["sales-1", "fin-1", "ops-1", "viewer-1"]) {
+      assert.equal((await call(user, "/admin/clients", { name: "Example Refused Co", client_type: "permanent", primary_sales_owner_id: "sales-1" })).status, 403, user);
+    }
+    assert.equal(db.clients.length, before, "no client was created by a refused request");
+    assert.equal(db.audit_logs.length, 0);
+  } finally {
+    await close();
+  }
+});
+
+test("the client import cannot set Sales access: its schema has no salesperson field and the create step ignores one", () => {
+  assert.equal(Object.hasOwn(AdminCreateClientSchema.shape, "primary_sales_owner_id"), false);
+  const db = buildDb();
+  const store = { id: () => "c_import_1", audit(target, ...rest) { target.audit_logs.push(rest); } };
+  const admin = db.users.find((u) => u.id === "admin-1");
+  const client = createClientRecord({ db, store, actor: admin, input: { name: "Example Sheet Row", client_type: "permanent", primary_sales_owner_id: "sales-1" } });
+  assert.equal(client.primary_sales_owner_id, undefined);
+  assert.equal(client.account_team_user_ids, undefined);
+  assert.equal(db.audit_logs.length, 1, "only the client-created entry");
 });

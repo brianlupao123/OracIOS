@@ -142,6 +142,27 @@ export function buildSalesAccessPayload(clientId, form) {
   };
 }
 
+// Register Client: the optional main salesperson is sent in the same request as the new client
+// (POST /admin/clients). Empty means "choose later", so nothing is sent for it.
+export const REGISTER_OWNER_FIELD = "primary_sales_owner_id";
+
+export function registerClientPayload(values = {}) {
+  const payload = { ...values };
+  if (!payload[REGISTER_OWNER_FIELD]) delete payload[REGISTER_OWNER_FIELD];
+  return payload;
+}
+
+// What the page says once a client is registered: who can see it now, or that nobody can yet.
+export function registeredClientMessage(client, byId = new Map()) {
+  const { main } = describeSalesAccess(client, byId);
+  const name = client?.name || "The client";
+  if (!main) return null;
+  return {
+    title: `${name} is registered`,
+    text: `Main salesperson: ${main.name}. ${main.name} can see this client now. Use Sales access to add a sales team.`
+  };
+}
+
 // The server's refusals, reworded for the people who use this screen. Anything not listed
 // is shown as the server wrote it.
 const SERVER_MESSAGES = [
