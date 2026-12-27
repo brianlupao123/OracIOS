@@ -115,6 +115,7 @@ The public website's own setting `VITE_ORAC_IOS_API_URL` must end in `/api/leads
 | Choose each client's salesperson, by hand or in the client import | on `staging` |
 | Clearer role menu, and clearer HR, staff document and fleet forms | pull request 1 |
 | Document layout, Harare time, ORAC tax number and payment instructions, quote numbering | pull request 2 |
+| Plain-words messages, and pages that open at the top with their own title | pull request 8 |
 | Example addresses in the tests | pull request 4 |
 
 Production still runs the 22 December release, so none of these are live.
