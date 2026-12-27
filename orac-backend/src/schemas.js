@@ -439,9 +439,10 @@ export const AdminCreateClientSchema = z.object({
 });
 
 // Register Client form only (POST /admin/clients): the same fields plus an optional main
-// salesperson, so a new client is visible to its salesperson straight away. Kept apart from
-// AdminCreateClientSchema on purpose: the client import uses that schema and must not be able
-// to set Sales access. Empty means "choose later". Same id format as COMMERCIAL_ID_REGEX below.
+// salesperson id, so a new client is visible to its salesperson straight away. Kept apart from
+// AdminCreateClientSchema on purpose: the client import checks its rows with that schema and has
+// its own main_salesperson column (an email or name, never an id), which it resolves itself before
+// calling createClientRecord. Empty means "choose later". Same id format as COMMERCIAL_ID_REGEX below.
 export const AdminRegisterClientSchema = AdminCreateClientSchema.extend({
   primary_sales_owner_id: z.union([
     z.string().regex(/^[a-zA-Z0-9_-]{1,64}$/, "Choose the main salesperson from the list."),

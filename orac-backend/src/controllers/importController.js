@@ -31,8 +31,9 @@ export const downloadImportTemplate = (entityKey) => (req, res) => {
 
 export const previewMasterDataImport = (entityKey) => (req, res) => respond(res, () => {
   const entity = IMPORT_ENTITIES[entityKey];
-  requirePermission(getActor(req), entity.permission);
-  return res.json({ success: true, data: previewImport(entity, req.body?.csv_content, req.db) });
+  const actor = getActor(req);
+  requirePermission(actor, entity.permission);
+  return res.json({ success: true, data: previewImport(entity, req.body?.csv_content, req.db, actor) });
 });
 
 export const commitMasterDataImport = (entityKey) => (req, res) => respond(res, () => {

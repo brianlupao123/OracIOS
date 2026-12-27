@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import fs from "node:fs";
 import test from "node:test";
 import {
   ENTITY_OPTIONS, MAX_FILE_BYTES, commitBlocker, commitBody, describeJob, fileProblem,
@@ -40,6 +41,30 @@ test("a Possible duplicates card appears only when the server found repeats", ()
   assert.deepEqual([card.label, card.count, card.tone], ["Possible duplicates", 2, "warning"]);
   assert.match(card.meaning, /still imported/);
   assert.equal(items.length, 4);
+});
+
+test("a No salesperson card appears only when ready client rows have an empty main_salesperson cell", () => {
+  assert.equal(summaryItems(preview({ without_salesperson_count: 0, with_salesperson_count: 2 })).some((i) => i.key === "no-salesperson"), false);
+  assert.equal(summaryItems(preview()).some((i) => i.key === "no-salesperson"), false, "catalog previews have no such count");
+  const items = summaryItems(preview({ duplicate_count: 1, without_salesperson_count: 2, with_salesperson_count: 1 }));
+  const card = items.find((i) => i.key === "no-salesperson");
+  assert.deepEqual([card.label, card.count, card.tone], ["No salesperson", 2, "warning"]);
+  assert.match(card.meaning, /still imported, but no Sales user can see them until you choose one with Sales access/);
+  assert.deepEqual(items.map((i) => i.key), ["ready", "fix", "warn", "duplicates", "no-salesperson"]);
+});
+
+test("the clients option lists main_salesperson, explains it, and matches the server's column", () => {
+  const clients = ENTITY_OPTIONS.find((e) => e.key === "clients");
+  assert.equal(clients.columns, "name, client_type, contact_person, email, main_salesperson");
+  assert.match(clients.note, /^main_salesperson is optional: type the email address or full name of an active Sales user\./);
+  assert.match(clients.note, /Leave it empty to choose later with Sales access in the Client directory\./);
+  assert.equal(ENTITY_OPTIONS.find((e) => e.key === "catalog_items").note, undefined);
+  // The server's own column list, read from its source so this test needs no backend packages.
+  const server = fs.readFileSync(new URL("../../orac-backend/src/importers/masterDataImport.js", import.meta.url), "utf8");
+  assert.match(server, /export const SALES_OWNER_COLUMN = "main_salesperson";/);
+  const block = server.match(/clients: Object\.freeze\(\{[\s\S]*?columns: Object\.freeze\(\[([\s\S]*?)\]\)/)[1];
+  const names = [...block.matchAll(/name: (?:"([a-z_]+)"|(SALES_OWNER_COLUMN))/g)].map((m) => m[1] || "main_salesperson");
+  assert.equal(names.join(", "), clients.columns);
 });
 
 test("visibleRows filters to rows with errors or warnings", () => {
