@@ -9,9 +9,9 @@ import path from "node:path";
 import { createRequire } from "node:module";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import {
-  NO_SALESPERSON_TEXT, REASON_MIN_LENGTH, SALES_ACCESS_FIELD_IDS, activeSalesPeople, buildSalesAccessPayload,
+  NO_SALESPERSON_CHOICE, NO_SALESPERSON_TEXT, REASON_MIN_LENGTH, SALES_ACCESS_FIELD_IDS, activeSalesPeople, buildSalesAccessPayload,
   describeSalesAccess, initialSalesAccessForm, peopleById, registerClientPayload, registeredClientMessage,
-  salesAccessSearchText, salesAccessServerProblem, teamWithoutOwner, validateSalesAccessForm
+  salesAccessSearchText, salesAccessServerProblem, savedSalesAccessMessage, teamWithoutOwner, validateSalesAccessForm
 } from "../src/clientSalesAccessModel.js";
 import { fieldForServerMessage } from "../src/adminEntityFormModel.js";
 import { CLIENT_SALES_ACCESS_ROLES, canManageClientSalesAccess } from "../src/serverReadRules.js";
@@ -137,6 +137,38 @@ test("the server's refusals are reworded in plain language and tied to the right
   assert.ok(schema.includes("A valid business reason (at least 10 characters) is required for ownership assignment."));
 });
 
+// ── Setting a client back to no salesperson ─────────────────────────────────
+
+test("\"No salesperson\" needs only a reason, and is sent as null with an empty team", () => {
+  const form = { ownerId: NO_SALESPERSON_CHOICE, teamIds: ["sales-2", "sales-off"], reason: " North is dormant now " };
+  assert.deepEqual(validateSalesAccessForm(form, PEOPLE), []);
+  assert.deepEqual(buildSalesAccessPayload("client-north", form), {
+    target_entity: "client", target_id: "client-north", owner_id: null, account_team_user_ids: [], reason: "North is dormant now"
+  });
+  assert.deepEqual(validateSalesAccessForm({ ...form, reason: "" }, PEOPLE).map((p) => p.message), ["Write a short reason for this change."]);
+  // Nothing chosen is still a mistake, never a clear.
+  assert.deepEqual(validateSalesAccessForm({ ...form, ownerId: "", teamIds: [] }, PEOPLE).map((p) => p.message), ["Choose the main salesperson."]);
+  assert.equal(buildSalesAccessPayload("client-north", { ...form, ownerId: "" }).owner_id, "");
+});
+
+test("the server accepts null on purpose only, and its refusal is reworded", () => {
+  const schema = backend("src/schemas.js");
+  assert.match(schema, /owner_id: z\.string\(\)\.regex\(COMMERCIAL_ID_REGEX, "Invalid owner_id format"\)\.nullable\(\),/);
+  assert.ok(schema.includes("A client without a main salesperson cannot keep a sales team."));
+  assert.deepEqual(salesAccessServerProblem("A client without a main salesperson cannot keep a sales team."),
+    { field: "owner", message: "A client with no salesperson can't keep a sales team. Choose a main salesperson, or take everyone off." });
+});
+
+test("after saving, the page says who looks after the client, or that nobody does", () => {
+  assert.deepEqual(savedSalesAccessMessage({ name: "Example North Mining", primary_sales_owner_id: "sales-1", account_team_user_ids: ["sales-2"] }, BY_ID), {
+    title: "Sales access saved for Example North Mining", text: "Main salesperson: Sales One. Team: Sales Two."
+  });
+  assert.deepEqual(savedSalesAccessMessage({ name: "Example North Mining", primary_sales_owner_id: null, account_team_user_ids: [] }, BY_ID), {
+    title: "Sales access saved for Example North Mining", text: "It has no salesperson now. No Sales user can see this client until you choose one."
+  });
+  assert.match(read("src/pages/AdminPage.jsx"), /setSalesAccessMessage\(savedSalesAccessMessage\(updated \|\| salesAccessClient, salesPeopleById\)\);/);
+});
+
 // ── Who is offered the control ───────────────────────────────────────────────
 
 test("only Admin and Management are offered Sales access, matching the server's permission", () => {
@@ -217,6 +249,7 @@ test("the dialog and list cell render in plain words, offering only active Sales
     const consoleError = console.error;
     console.error = (...args) => { if (!String(args[0]).includes("useLayoutEffect does nothing on the server")) consoleError(...args); };
     export const dialog = renderToStaticMarkup(<ClientSalesAccessDialog isOpen client={client} people={people} onClose={noop} onSaved={noop} save={noop} />);
+    export const unassignedDialog = renderToStaticMarkup(<ClientSalesAccessDialog isOpen client={{ id: "c2", name: "Example East Mine" }} people={people} onClose={noop} onSaved={noop} save={noop} />);
     export const empty = renderToStaticMarkup(<ClientSalesAccessDialog isOpen client={client} people={[people[2]]} onClose={noop} onSaved={noop} save={noop} />);
     export const emptyAdmin = renderToStaticMarkup(<ClientSalesAccessDialog isOpen client={client} people={[]} canAddUsers onClose={noop} onSaved={noop} save={noop} />);
     export const closed = renderToStaticMarkup(<ClientSalesAccessDialog isOpen={false} client={client} people={people} onClose={noop} onSaved={noop} save={noop} />);
@@ -242,6 +275,11 @@ test("the dialog and list cell render in plain words, offering only active Sales
   assert.match(mod.dialog, /Kept in the audit log\. At least 10 characters/);
   assert.match(mod.dialog, /Save sales access/);
   assert.doesNotMatch(mod.dialog, /owner_id|account_team|commercial ownership|primary_sales/i, "no technical words on screen");
+
+  // "No salesperson" is offered only when there is someone to take off.
+  assert.match(mod.dialog, new RegExp(`<option value="${NO_SALESPERSON_CHOICE}">No salesperson</option>`));
+  assert.doesNotMatch(mod.unassignedDialog, new RegExp(NO_SALESPERSON_CHOICE));
+  assert.match(mod.unassignedDialog, /Choose a salesperson…/);
 
   assert.match(mod.empty, /There are no active Sales users/);
   assert.match(mod.empty, /Ask an Admin to add a user with the role Sales first/);

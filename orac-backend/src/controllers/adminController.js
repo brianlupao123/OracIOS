@@ -503,10 +503,13 @@ export function assignCommercialOwnership(req, res) {
 
   const { target_entity, target_id, owner_id, account_team_user_ids, reason } = parsed.data;
 
-  // Validate primary owner is an active Sales user
-  const primaryOwner = (req.db.users || []).find((u) => u.id === owner_id);
-  if (!primaryOwner || primaryOwner.role !== roles.SALES || primaryOwner.is_active === false) {
-    return res.status(400).json({ success: false, message: "Target owner must be an active Sales user." });
+  // Validate primary owner is an active Sales user. null means "no salesperson": the schema allows
+  // it for a client only, and only with an empty team, so afterwards no Sales user has the client.
+  if (owner_id !== null) {
+    const primaryOwner = (req.db.users || []).find((u) => u.id === owner_id);
+    if (!primaryOwner || primaryOwner.role !== roles.SALES || primaryOwner.is_active === false) {
+      return res.status(400).json({ success: false, message: "Target owner must be an active Sales user." });
+    }
   }
 
   // Validate every account-team member is an active Sales user

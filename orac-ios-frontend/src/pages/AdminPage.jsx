@@ -34,8 +34,8 @@ import PastelMappingSettings from "../components/PastelMappingSettings.jsx";
 import ClientSalesAccessDialog, { SalesAccessCell } from "../components/ClientSalesAccessDialog.jsx";
 import Notice from "../components/ui/Notice.jsx";
 import {
-  activeSalesPeople, describeSalesAccess, peopleById, registerClientPayload, registeredClientMessage,
-  salesAccessSearchText, salesPersonName
+  activeSalesPeople, peopleById, registerClientPayload, registeredClientMessage,
+  salesAccessSearchText, salesPersonName, savedSalesAccessMessage
 } from "../clientSalesAccessModel.js";
 import { canManageClientSalesAccess } from "../serverReadRules.js";
 
@@ -838,11 +838,7 @@ export default function AdminPage({ user }) {
           canAddUsers={canManageUsers}
           onClose={() => setSalesAccessClient(null)}
           onSaved={(updated) => {
-            const savedClient = updated || salesAccessClient;
-            setSalesAccessMessage({
-              title: `Sales access saved for ${savedClient?.name || "the client"}`,
-              text: `${describeSalesAccess(savedClient, salesPeopleById).summary}.`
-            });
+            setSalesAccessMessage(savedSalesAccessMessage(updated || salesAccessClient, salesPeopleById));
             setSalesAccessClient(null);
             load();
           }}

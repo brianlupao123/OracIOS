@@ -10,8 +10,8 @@ import Textarea from "./ui/Textarea.jsx";
 import Notice from "./ui/Notice.jsx";
 import ErrorSummary from "./ui/ErrorSummary.jsx";
 import {
-  NO_SALESPERSON_EFFECT, NO_SALESPERSON_TEXT, REASON_MIN_LENGTH, SALES_ACCESS_FIELDS, SALES_ACCESS_FIELD_IDS,
-  activeSalesPeople, buildSalesAccessPayload, describeSalesAccess, initialSalesAccessForm, peopleById,
+  NO_SALESPERSON_CHOICE, NO_SALESPERSON_EFFECT, NO_SALESPERSON_TEXT, REASON_MIN_LENGTH, SALES_ACCESS_FIELDS, SALES_ACCESS_FIELD_IDS,
+  activeSalesPeople, buildSalesAccessPayload, clearsSalesperson, describeSalesAccess, initialSalesAccessForm, peopleById,
   salesAccessServerProblem, salesPersonName, teamWithoutOwner, validateSalesAccessForm
 } from "../clientSalesAccessModel.js";
 
@@ -71,6 +71,7 @@ export default function ClientSalesAccessDialog({ isOpen, client, people = [], c
   const ids = SALES_ACCESS_FIELD_IDS;
   const problemFor = (field) => problems.find((p) => p.field === field)?.message;
   const clientName = client?.name || "this client";
+  const clearing = clearsSalesperson(form);
 
   function chooseOwner(ownerId) {
     setForm((prev) => ({ ...prev, ownerId, teamIds: teamWithoutOwner(prev.teamIds, ownerId) }));
@@ -142,9 +143,19 @@ export default function ClientSalesAccessDialog({ isOpen, client, people = [], c
                     {salesPersonName(person)}{person.name && person.email ? ` (${person.email})` : ""}
                   </option>
                 ))}
+                {/* Only when there is someone to take off: a client with nobody is already in this state. */}
+                {current.assigned && <option value={NO_SALESPERSON_CHOICE}>No salesperson</option>}
               </Select>
             </Field>
 
+            {clearing ? (
+              <Notice variant="warning" title={`No Sales user will see ${clientName}`}>
+                <p>
+                  Saving takes off the main salesperson and everyone in the sales team. You can choose someone again at any time.
+                  Sales users keep seeing quotes that are in their own name, with the orders, invoices and job cards that belong to them.
+                </p>
+              </Notice>
+            ) : (
             <fieldset id={ids.team} tabIndex={-1} aria-describedby={`${ids.team}-hint`} className="space-y-2 focus:outline-none">
               <legend data-ux="label" className="block text-ux-label text-orac-text-primary">
                 Sales team <span className="ml-1 font-medium text-orac-text-muted">(optional)</span>
@@ -173,6 +184,7 @@ export default function ClientSalesAccessDialog({ isOpen, client, people = [], c
                 <p className="text-ux-secondary font-semibold text-orac-danger-text">{problemFor(SALES_ACCESS_FIELDS.team)}</p>
               )}
             </fieldset>
+            )}
 
             <Field id={ids.reason} label="Reason for this change" required summary error={problemFor(SALES_ACCESS_FIELDS.reason)}
               hint={`Kept in the audit log. At least ${REASON_MIN_LENGTH} characters, for example "Sales 2 takes over this client from January."`}>

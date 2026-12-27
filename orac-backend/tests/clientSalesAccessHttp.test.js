@@ -210,6 +210,69 @@ test("the existing rules still hold: active Sales users only, main salesperson n
   }
 });
 
+test("Admin and Management can set a client back to no salesperson: the client is then hidden from every Sales user", async () => {
+  const db = buildDb();
+  // A quote in Sales 1's own name stays theirs whoever looks after the client (the portfolio rules are unchanged).
+  db.quotes.push({ id: "q-north-own", client_id: "client-north", status: "Draft", sales_owner_id: "sales-1" });
+  const { call, close } = await startServer(db);
+  try {
+    assert.equal((await call("admin-1", "/admin/commercial-ownership/assign", assign("client-north", "sales-1", ["sales-2"]))).status, 200);
+    assert.equal((await call("admin-1", "/admin/commercial-ownership/assign", assign("client-south", "sales-2"))).status, 200);
+    assert.deepEqual(idsOf(await call("sales-2", "/clients")), ["client-north", "client-south"]);
+
+    const cleared = await call("mgmt-1", "/admin/commercial-ownership/assign", assign("client-north", null, [], "North is dormant, nobody looks after it"));
+    assert.equal(cleared.status, 200, JSON.stringify(cleared.body));
+    assert.equal(cleared.body.data.primary_sales_owner_id, null);
+    assert.deepEqual(cleared.body.data.account_team_user_ids, []);
+
+    assert.deepEqual(idsOf(await call("sales-1", "/clients")), [], "the former main salesperson no longer sees the client");
+    assert.deepEqual(idsOf(await call("sales-2", "/clients")), ["client-south"], "nor does the former team; other clients are untouched");
+    assert.deepEqual(idsOf(await call("sales-1", "/quotes")), ["q-north-own"], "only the quote in their own name stays visible");
+    assert.deepEqual(idsOf(await call("sales-2", "/quotes")), ["q-south"]);
+    assert.deepEqual(idsOf(await call("admin-1", "/clients")), ["client-north", "client-south"], "Admin still sees every client");
+
+    const entry = db.audit_logs.at(-1);
+    assert.deepEqual([entry.action, entry.actor_id, entry.entity_id], ["COMMERCIAL_OWNERSHIP_ASSIGNED", "mgmt-1", "client-north"]);
+    assert.deepEqual(entry.old_values, { primary_sales_owner_id: "sales-1", account_team_user_ids: ["sales-2"] });
+    assert.deepEqual(entry.new_values, { primary_sales_owner_id: null, account_team_user_ids: [], reason: "North is dormant, nobody looks after it" });
+
+    // It can be given to someone again afterwards.
+    assert.equal((await call("admin-1", "/admin/commercial-ownership/assign", assign("client-north", "sales-2"))).status, 200);
+    assert.deepEqual(idsOf(await call("sales-2", "/clients")), ["client-north", "client-south"]);
+  } finally {
+    await close();
+  }
+});
+
+test("a client is never cleared by accident, by the wrong role, or half way; a quote cannot be left without an owner", async () => {
+  const db = buildDb();
+  Object.assign(db.clients[0], { primary_sales_owner_id: "sales-1", account_team_user_ids: ["sales-2"] });
+  Object.assign(db.quotes[0], { sales_owner_id: "sales-1" });
+  const before = structuredClone({ clients: db.clients, quotes: db.quotes });
+  const { call, close } = await startServer(db);
+  try {
+    const { owner_id: _dropped, ...noOwner } = assign("client-north", null);
+    const cases = [
+      { user: "admin-1", body: noOwner, status: 400, why: "a missing owner is a mistake, not a clear" },
+      { user: "admin-1", body: assign("client-north", ""), status: 400, why: "an empty owner is a mistake, not a clear" },
+      { user: "admin-1", body: assign("client-north", null, ["sales-2"]), status: 400, why: "a team without a main salesperson", message: "A client without a main salesperson cannot keep a sales team." },
+      { user: "admin-1", body: assign("client-north", null, [], "short"), status: 400, why: "a reason is still required" },
+      { user: "admin-1", body: { ...assign("q-north", null), target_entity: "quote" }, status: 400, why: "a quote", message: "Only a client can be left without a sales owner." },
+      { user: "admin-1", body: assign("client-missing", null), status: 404, why: "a client that does not exist" },
+      ...["sales-1", "fin-1", "ops-1", "sup-1", "tech-1", "viewer-1", "admin-off"].map((user) => ({ user, body: assign("client-north", null), status: 403, why: user }))
+    ];
+    for (const { user, body, status, why, message } of cases) {
+      const res = await call(user, "/admin/commercial-ownership/assign", body);
+      assert.equal(res.status, status, why);
+      if (message) assert.equal(res.body.message, message, why);
+    }
+    assert.deepEqual({ clients: db.clients, quotes: db.quotes }, before, "nothing changed");
+    assert.equal(db.audit_logs.length, 0);
+  } finally {
+    await close();
+  }
+});
+
 test("the Sales people list is read-only, for Admin and Management only, and carries no more than the screen needs", async () => {
   const db = buildDb();
   const { call, close } = await startServer(db);

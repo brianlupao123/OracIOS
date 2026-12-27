@@ -871,16 +871,24 @@ export const CreateInvoiceCreditNoteSchema = z.object({
 
 const COMMERCIAL_ID_REGEX = /^[a-zA-Z0-9_-]{1,64}$/;
 
+// owner_id null sets a client back to "no salesperson". It has to be sent as null on purpose: a
+// missing or empty owner_id is still refused, so a half-filled request can never clear a client.
 export const AssignCommercialOwnershipSchema = z.object({
   target_entity: z.enum(["client", "quote"]),
   target_id: z.string().regex(COMMERCIAL_ID_REGEX, "Invalid target_id format"),
-  owner_id: z.string().regex(COMMERCIAL_ID_REGEX, "Invalid owner_id format"),
+  owner_id: z.string().regex(COMMERCIAL_ID_REGEX, "Invalid owner_id format").nullable(),
   account_team_user_ids: z.array(z.string().regex(COMMERCIAL_ID_REGEX, "Invalid account_team_user_id format"))
     .default([])
     .transform((ids) => [...new Set(ids)]),
   reason: z.string().trim().min(10, "A valid business reason (at least 10 characters) is required for ownership assignment.")
 }).refine((data) => !data.account_team_user_ids.includes(data.owner_id), {
   message: "Primary owner cannot also appear in account_team_user_ids",
+  path: ["account_team_user_ids"]
+}).refine((data) => data.owner_id !== null || data.target_entity === "client", {
+  message: "Only a client can be left without a sales owner.",
+  path: ["owner_id"]
+}).refine((data) => data.owner_id !== null || data.account_team_user_ids.length === 0, {
+  message: "A client without a main salesperson cannot keep a sales team.",
   path: ["account_team_user_ids"]
 });
 

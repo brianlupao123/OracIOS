@@ -21,6 +21,11 @@ export const SALES_ACCESS_FIELD_IDS = Object.freeze({
 export const NO_SALESPERSON_TEXT = "No salesperson yet";
 export const NO_SALESPERSON_EFFECT = "No Sales user can see this client until you choose one.";
 
+// The form's value for "No salesperson", which sets a client back to nobody. It is not "" (nothing
+// chosen yet, still a mistake to point out) and never reaches the server, which is sent null.
+export const NO_SALESPERSON_CHOICE = "__no_salesperson__";
+export const clearsSalesperson = (form) => form?.ownerId === NO_SALESPERSON_CHOICE;
+
 export function salesPersonName(person) {
   if (!person) return "Unknown person";
   return person.name || person.email || "Unknown person";
@@ -105,12 +110,14 @@ export function validateSalesAccessForm(form, people = []) {
   const byId = peopleById(people);
   const ownerId = form?.ownerId || "";
   const owner = byId.get(ownerId);
+  const clearing = clearsSalesperson(form);
   if (!ownerId) {
     problems.push({ field: SALES_ACCESS_FIELDS.owner, message: "Choose the main salesperson." });
-  } else if (!isActiveSalesPerson(owner)) {
+  } else if (!clearing && !isActiveSalesPerson(owner)) {
     problems.push({ field: SALES_ACCESS_FIELDS.owner, message: `${salesPersonName(owner)} is not an active Sales user. Choose someone else.` });
   }
-  const teamIds = [...new Set(form?.teamIds || [])];
+  // "No salesperson" takes the whole team off, so who was ticked no longer matters.
+  const teamIds = clearing ? [] : [...new Set(form?.teamIds || [])];
   if (ownerId && teamIds.includes(ownerId)) {
     problems.push({ field: SALES_ACCESS_FIELDS.team, message: "The main salesperson can't also be in the team." });
   }
@@ -131,14 +138,25 @@ export function validateSalesAccessForm(form, people = []) {
 }
 
 // The body for POST /admin/commercial-ownership/assign (AssignCommercialOwnershipSchema).
+// "No salesperson" is sent as owner_id null with an empty team.
 export function buildSalesAccessPayload(clientId, form) {
   const ownerId = form?.ownerId || "";
+  const clearing = clearsSalesperson(form);
   return {
     target_entity: "client",
     target_id: clientId,
-    owner_id: ownerId,
-    account_team_user_ids: teamWithoutOwner(form?.teamIds || [], ownerId),
+    owner_id: clearing ? null : ownerId,
+    account_team_user_ids: clearing ? [] : teamWithoutOwner(form?.teamIds || [], ownerId),
     reason: String(form?.reason || "").trim()
+  };
+}
+
+// What the page says once Sales access is saved.
+export function savedSalesAccessMessage(client, byId = new Map()) {
+  const { assigned, summary } = describeSalesAccess(client, byId);
+  return {
+    title: `Sales access saved for ${client?.name || "the client"}`,
+    text: assigned ? `${summary}.` : `It has no salesperson now. ${NO_SALESPERSON_EFFECT}`
   };
 }
 
@@ -170,6 +188,7 @@ const SERVER_MESSAGES = [
   { match: /^Account team member .* must be an active Sales user\.?$/i, field: SALES_ACCESS_FIELDS.team, message: "Everyone in the sales team must be an active Sales user." },
   { match: /Primary owner cannot also appear in account_team_user_ids/i, field: SALES_ACCESS_FIELDS.team, message: "The main salesperson can't also be in the team." },
   { match: /business reason \(at least 10 characters\)/i, field: SALES_ACCESS_FIELDS.reason, message: `Write a reason of at least ${REASON_MIN_LENGTH} characters.` },
+  { match: /without a main salesperson cannot keep a sales team/i, field: SALES_ACCESS_FIELDS.owner, message: "A client with no salesperson can't keep a sales team. Choose a main salesperson, or take everyone off." },
   { match: /Only Admin or Management can assign commercial ownership/i, field: null, message: "Only Admin or Management can change who looks after a client." },
   { match: /^Client not found\.?$/i, field: null, message: "This client could not be found. Refresh the page and try again." }
 ];
