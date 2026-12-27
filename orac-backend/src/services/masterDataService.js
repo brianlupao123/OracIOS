@@ -14,15 +14,17 @@ export class MasterDataRuleError extends Error {
   }
 }
 
-// The ownership audit entry written when the Register Client form chooses a main salesperson.
-// assignCommercialOwnership asks the user for a reason; here the reason is the registration itself.
+// The reason in the ownership audit entry when a main salesperson is set while the client is
+// created. assignCommercialOwnership asks the user for a reason; here it is the way it was created.
 export const CLIENT_REGISTERED_OWNERSHIP_REASON = "Main salesperson chosen when the client was registered.";
+export const CLIENT_IMPORTED_OWNERSHIP_REASON = "Main salesperson set from the client import file.";
 
-// salesOwnerId is passed only by the Register Client form (adminController.createClient). It is
-// never read from `input`, so the client import, which calls this with parsed sheet rows, cannot
-// set Sales access. The checks match assignCommercialOwnership: Admin or Management only, and the
+// salesOwnerId is an explicit option, never read from `input`. Two callers pass it: the Register
+// Client form (adminController.createClient) and the client import, which resolves its own
+// main_salesperson column (an email or name) to a user id first. This function stays the authority
+// either way, with the same checks as assignCommercialOwnership: Admin or Management only, and the
 // main salesperson must be an active Sales user.
-export function createClientRecord({ db, store, actor, input, salesOwnerId = "" }) {
+export function createClientRecord({ db, store, actor, input, salesOwnerId = "", salesOwnerReason = CLIENT_REGISTERED_OWNERSHIP_REASON }) {
   requirePermission(actor, "manageClients");
   if (salesOwnerId) {
     requirePermission(actor, "manageCommercialOwnership");
@@ -48,7 +50,7 @@ export function createClientRecord({ db, store, actor, input, salesOwnerId = "" 
   if (salesOwnerId) {
     store.audit(db, actor, "client", client.id, "COMMERCIAL_OWNERSHIP_ASSIGNED",
       { primary_sales_owner_id: null, account_team_user_ids: [] },
-      { primary_sales_owner_id: salesOwnerId, account_team_user_ids: [], reason: CLIENT_REGISTERED_OWNERSHIP_REASON });
+      { primary_sales_owner_id: salesOwnerId, account_team_user_ids: [], reason: salesOwnerReason });
   }
   return client;
 }

@@ -37,6 +37,9 @@ test("the Data Import page renders its steps, the phrase fields only after a pre
   assert.match(html, /<label for="import-file"/);
   assert.match(html, /accept="\.csv,text\/csv"/);
   assert.match(html, /Download template \(CSV\)/);
+  // Clients is chosen first, so its main_salesperson explanation shows under the column list.
+  assert.match(html, /Columns: name, client_type, contact_person, email, main_salesperson\./);
+  assert.match(html, /main_salesperson is optional: type the email address or full name of an active Sales user\./);
   assert.match(html, /Importing a file needs a larger screen/);
   assert.match(html, /Past imports/);
   assert.match(html, /No imports yet\./);

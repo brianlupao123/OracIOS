@@ -9,8 +9,8 @@
 //   - after assignment Sales 1 and Sales 2 see different clients (and those clients' quotes);
 //   - the read-only Sales people list the screen uses is limited to Admin and Management and
 //     carries only id, name, email and active status;
-//   - Register Client can choose the main salesperson in the same request (same checks, audited),
-//     while the client import still cannot set Sales access.
+//   - Register Client can choose the main salesperson in the same request (same checks, audited).
+//     The client import's own main_salesperson column is tested in importerSalesOwner.test.js.
 // The portfolio rules themselves (scopeOperationalData) are not changed by this work.
 import { test } from "node:test";
 import assert from "node:assert/strict";
@@ -297,7 +297,9 @@ test("Register Client refuses a salesperson who is not an active Sales user, and
   }
 });
 
-test("the client import cannot set Sales access: its schema has no salesperson field and the create step ignores one", () => {
+// The import can set a main salesperson only through its own main_salesperson column, which it matches
+// to a Sales user and passes as the explicit option (importerSalesOwner.test.js). An id in the row itself is ignored.
+test("a salesperson id inside the create input is ignored: only the explicit option sets Sales access", () => {
   assert.equal(Object.hasOwn(AdminCreateClientSchema.shape, "primary_sales_owner_id"), false);
   const db = buildDb();
   const store = { id: () => "c_import_1", audit(target, ...rest) { target.audit_logs.push(rest); } };

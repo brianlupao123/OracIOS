@@ -5,7 +5,11 @@ export const MAX_FILE_BYTES = 512 * 1024;
 export const MAX_ROWS = 1000;
 
 export const ENTITY_OPTIONS = Object.freeze([
-  { key: "clients", label: "Clients", phrase: "IMPORT_CLIENTS", columns: "name, client_type, contact_person, email" },
+  {
+    key: "clients", label: "Clients", phrase: "IMPORT_CLIENTS", columns: "name, client_type, contact_person, email, main_salesperson",
+    // The server matches main_salesperson to a Sales user (masterDataImport.resolveSalesOwner).
+    note: "main_salesperson is optional: type the email address or full name of an active Sales user. That person can see the client straight away. Leave it empty to choose later with Sales access in the Client directory."
+  },
   { key: "catalog_items", label: "Catalog items", phrase: "IMPORT_CATALOG_ITEMS", columns: "item_code, item_name, unit_price, category, unit_of_measure, material_grade, dimensions" }
 ]);
 
@@ -36,6 +40,11 @@ export function summaryItems(preview) {
   // Only shown when there is something to check. Repeats never block the import, so the card says so.
   if (duplicates > 0) {
     items.push({ key: "duplicates", label: "Possible duplicates", meaning: "Names or item codes repeated in this file or already in the system. They are still imported, so check them first.", count: duplicates, tone: "warning" });
+  }
+  // Clients only (the server sends this count for clients). Like duplicates, these are still imported.
+  const noSalesperson = preview?.without_salesperson_count || 0;
+  if (noSalesperson > 0) {
+    items.push({ key: "no-salesperson", label: "No salesperson", meaning: "Clients with an empty main_salesperson cell. They are still imported, but no Sales user can see them until you choose one with Sales access.", count: noSalesperson, tone: "warning" });
   }
   return items.map((item) => ({ ...item, rows: rows.length }));
 }

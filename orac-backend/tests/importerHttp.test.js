@@ -73,7 +73,7 @@ test("template downloads give the header row as JSON, for Admin and Management o
   await withApp(async ({ url, tokenFor }) => {
     const clients = await call(url, "GET", "/imports/clients/template", tokenFor("u_admin"));
     assert.equal(clients.status, 200);
-    assert.deepEqual(clients.json, { success: true, data: { filename: "clients-import-template.csv", csv_content: "name,client_type,contact_person,email\r\n" } });
+    assert.deepEqual(clients.json, { success: true, data: { filename: "clients-import-template.csv", csv_content: "name,client_type,contact_person,email,main_salesperson\r\n" } });
     const catalog = await call(url, "GET", "/imports/catalog_items/template", tokenFor("u_management"));
     assert.equal(catalog.json.data.csv_content, "item_code,item_name,unit_price,category,unit_of_measure,material_grade,dimensions\r\n");
     assert.equal(catalog.json.data.filename, "catalog_items-import-template.csv");
