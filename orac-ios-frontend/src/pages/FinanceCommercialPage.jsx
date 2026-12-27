@@ -1,4 +1,5 @@
 import { paperFiles as poFiles } from "../api/client.js";
+import { clientLabel } from "../clientNames.js";
 import PaymentAllocationPreview from "../components/PaymentAllocationPreview.jsx";
 import React, { useCallback, useEffect, useMemo, useState } from "react";
 import { Link } from "react-router-dom";
@@ -121,7 +122,7 @@ export default function FinanceCommercialPage({ user }) {
   useEffect(() => { load(); }, [load]);
 
   const quoteFor = useCallback((quoteId) => quoteList.find((q) => q.id === quoteId), [quoteList]);
-  const clientName = useCallback((clientId) => clients.find((c) => c.id === clientId)?.name || clientId || "\u2014", [clients]);
+  const clientName = useCallback((clientId) => clientLabel(clients, clientId), [clients]);
   const quoteLabel = (quoteId) => quoteFor(quoteId)?.quote_number || quoteId;
 
   const pending = useMemo(() => pos.filter((po) => po.status === "pending"), [pos]);

@@ -4,7 +4,7 @@ import { isValidPin, isWeakAttendancePin, sanitizePinInput } from "../attendance
 import { formatDateTime } from "../lib/format.js";
 import Button from "./ui/Button.jsx";
 import Field from "./ui/Field.jsx";
-import Input from "./ui/Input.jsx";
+import PasswordInput from "./ui/PasswordInput.jsx";
 import Notice from "./ui/Notice.jsx";
 import Panel from "./ui/Panel.jsx";
 import SectionTitle from "./ui/SectionTitle.jsx";
@@ -94,9 +94,9 @@ export default function AttendancePinPanel({ pinLength = 6 }) {
           <div className="space-y-4 border-t border-orac-border-default pt-4">
             {pinState.has_pin && (
               <Field id="pin-current" label="Current PIN" required>
-                <Input
+                <PasswordInput
                   id="pin-current"
-                  type="password"
+                  fieldName="current PIN"
                   inputMode="numeric"
                   pattern="[0-9]*"
                   autoComplete="off"
@@ -108,9 +108,9 @@ export default function AttendancePinPanel({ pinLength = 6 }) {
               </Field>
             )}
             <Field id="pin-new" label={`New ${pinLength}-digit PIN`} required hint={weakPin ? "Choose a less predictable PIN (avoid repeated digits or simple sequences)." : "Numeric digits only; kept private on your account."}>
-              <Input
+              <PasswordInput
                 id="pin-new"
-                type="password"
+                fieldName="new PIN"
                 inputMode="numeric"
                 pattern="[0-9]*"
                 autoComplete="off"
@@ -121,9 +121,9 @@ export default function AttendancePinPanel({ pinLength = 6 }) {
               />
             </Field>
             <Field id="pin-confirm" label="Confirm new PIN" required hint={confirmPin && confirmPin !== newPin ? "PIN entries do not match." : undefined}>
-              <Input
+              <PasswordInput
                 id="pin-confirm"
-                type="password"
+                fieldName="confirmed PIN"
                 inputMode="numeric"
                 pattern="[0-9]*"
                 autoComplete="off"

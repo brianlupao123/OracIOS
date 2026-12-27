@@ -16,6 +16,7 @@ import RequestAccess from "./pages/RequestAccess.jsx";
 import EnrollmentPage from "./pages/EnrollmentPage.jsx";
 import PortalLayout from "./layouts/PortalLayout.jsx";
 import AccessDeniedPage from "./pages/AccessDeniedPage.jsx";
+import StartupScreen from "./components/StartupScreen.jsx";
 
 import { PageLoadingSkeleton } from "./components/PageStates.jsx";
 
@@ -59,7 +60,7 @@ const InvoiceReadinessPage = lazy(() => import("./pages/InvoiceReadinessPage.jsx
 const StaffIdCardPrintPage = lazy(() => import("./pages/StaffIdCardPrintPage.jsx"));
 
 function GuardedRoute({ user, path, children }) {
-  if (!canAccessRoute(user.role, path)) return <AccessDeniedPage />;
+  if (!canAccessRoute(user.role, path)) return <AccessDeniedPage reason="no-access" />;
   return <Suspense fallback={<PageLoadingSkeleton label="Loading page" />}>{children}</Suspense>;
 }
 
@@ -95,7 +96,7 @@ export default function App() {
   }, [checking]);
 
   if (checking) {
-    return <div className="p-8 text-orac-slate">Loading Orac-IOS...</div>;
+    return <StartupScreen />;
   }
 
   if (!user) {
