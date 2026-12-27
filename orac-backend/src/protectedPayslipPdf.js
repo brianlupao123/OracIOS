@@ -1,6 +1,7 @@
 import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
 import { fileURLToPath } from "node:url";
+import { formatBusinessDate } from "./businessTimezone.js";
 import { generateControlledPdf } from "./pdfGenerator.js";
 
 const script = fileURLToPath(new URL("../scripts/encrypt-payslip-pdf.py", import.meta.url));
@@ -34,7 +35,7 @@ function buildPayslip(batch, row, company) {
       { label: "Period end", value: batch.period_end },
       { label: "Currency", value: batch.currency },
       { label: "Payroll revision", value: String(batch.source_revision) },
-      { label: "Approved on", value: batch.approved_at.slice(0, 10) }
+      { label: "Approved on", value: formatBusinessDate(batch.approved_at) || batch.approved_at }
     ],
     sections: [{
       type: "table",

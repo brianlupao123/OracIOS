@@ -1,5 +1,6 @@
 import { CONTROLLED_NOTE, companyBlockFromProfile, publicUserSummary } from "./wave2Documents.js";
 import { formatMoneyCurrency, humanizeTimestamp } from "./pdfGenerator.js";
+import { formatBusinessDate } from "./businessTimezone.js";
 import { scanFleetCompliance } from "./modules/fleet/services/fleetComplianceService.js";
 import { DOCUMENT_TYPES, checkComplianceStatus, getDocumentsForArtisan } from "./services/artisanDocumentService.js";
 import { calculateExpiryCategory } from "./services/expiryWatcherService.js";
@@ -768,7 +769,7 @@ export function buildFleetComplianceReportPdfModel(data) {
     company: data.company,
     documentType: "FLEET COMPLIANCE REPORT",
     documentTitle: "Fleet Statutory & Compliance Register",
-    documentNumber: `FLEET-COMP-${data.generated_at.slice(0, 10)}`,
+    documentNumber: `FLEET-COMP-${formatBusinessDate(data.generated_at)}`,
     issueTimestamp: data.generated_at,
     statusLabel: data.totals.expired > 0 ? "EXPIRED DOCS PRESENT" : "COMPLIANT",
     watermark: null,

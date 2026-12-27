@@ -1,5 +1,6 @@
 // The client invoice pack as one document. It is evidence for the invoice, never the invoice itself.
 import { formatMoneyCurrency, humanizeTimestamp } from "./pdfGenerator.js";
+import { formatBusinessDate } from "./businessTimezone.js";
 import { poName } from "./invoicePacks.js";
 import { CONTROLLED_NOTE, companyBlockFromProfile } from "./wave2Documents.js";
 
@@ -18,7 +19,7 @@ export function clientPackPdfModel(pack, status, companyProfile, invoice = null)
         { label: "PO reference", ...or(po?.reference) },
         { label: "PO amount", value: po ? formatMoneyCurrency(po.amount, po.currency) : "Not recorded", placeholder: !po },
         ...(po?.amendments || []).map((item) => ({
-          label: `Amended ${String(item.approved_at).slice(0, 10)}`,
+          label: `Amended ${formatBusinessDate(item.approved_at) || String(item.approved_at)}`,
           value: `${formatMoneyCurrency(item.previous_amount, po.currency)} to ${formatMoneyCurrency(item.new_amount, po.currency)}${item.previous_reference && item.previous_reference !== item.reference ? ` (was ${poName(item.previous_reference)})` : ""}`
         }))
       ]

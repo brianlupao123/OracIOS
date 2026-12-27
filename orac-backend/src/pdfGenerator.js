@@ -1,5 +1,6 @@
 import { protectPdf } from "./pdfEncryption.js";
 import { officialLogo } from "./pdfLogo.js";
+import { DEFAULT_BUSINESS_TIMEZONE, getBusinessTimezone } from "./businessTimezone.js";
 
 // Controlled-document PDF rendering.
 //
@@ -123,14 +124,24 @@ export function sanitizeForPdfText(value) {
 const DATE_ONLY_PATTERN = /^\d{4}-\d{2}-\d{2}$/;
 const ISO_TIMESTAMP_PATTERN = /^(\d{4}-\d{2}-\d{2})T(\d{2}):(\d{2}):(\d{2})(?:\.\d+)?Z$/;
 
+const documentClock = new Map();
+function documentClockFor(timeZone) {
+  if (!documentClock.has(timeZone)) {
+    documentClock.set(timeZone, new Intl.DateTimeFormat("sv-SE", {
+      timeZone, year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit"
+    }));
+  }
+  return documentClock.get(timeZone);
+}
+
 /**
- * Turns a stored date/timestamp into a human-readable form without ever
- * reparsing through a Date object (which can shift the calendar date under
- * a viewer's local timezone). A date-only value ("2026-09-20") is already
- * readable and is returned unchanged. A full ISO timestamp becomes
- * "YYYY-MM-DD, HH:MM UTC" - the calendar date is preserved exactly as
- * stored, and the "UTC" suffix is explicit rather than implied, since this
- * renderer has no per-user timezone to convert into.
+ * Turns a stored date/timestamp into a human-readable form for a document.
+ * A date-only value ("2026-09-20") is already readable and is returned
+ * unchanged, so it can never move to another day. A full UTC timestamp is
+ * printed in the business timezone (Africa/Harare unless configured) as
+ * "YYYY-MM-DD, HH:MM CAT". Zimbabwe has no daylight saving, so CAT is always
+ * UTC+2. The conversion names its timezone explicitly, so the result does not
+ * depend on where the server runs.
  * Returns null (not a string) for a missing value, so callers can render an
  * explicit "Not recorded"-style placeholder instead of an empty string.
  * An unparseable value is shown verbatim rather than hidden, since hiding a
@@ -140,12 +151,12 @@ export function humanizeTimestamp(value) {
   if (value === null || value === undefined || value === "") return null;
   const str = String(value);
   if (DATE_ONLY_PATTERN.test(str)) return str;
-  const match = str.match(ISO_TIMESTAMP_PATTERN);
-  if (match) {
-    const [, datePart, hh, mm] = match;
-    return `${datePart}, ${hh}:${mm} UTC`;
-  }
-  return str;
+  if (!ISO_TIMESTAMP_PATTERN.test(str)) return str;
+  const instant = new Date(str);
+  if (Number.isNaN(instant.getTime())) return str;
+  const timeZone = getBusinessTimezone();
+  const zoneLabel = timeZone === DEFAULT_BUSINESS_TIMEZONE ? "CAT" : timeZone;
+  return `${documentClockFor(timeZone).format(instant).replace(" ", ", ")} ${zoneLabel}`;
 }
 
 /**
