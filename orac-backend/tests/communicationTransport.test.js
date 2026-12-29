@@ -15,7 +15,7 @@ describe("Communication Transport Service (Batch 3 - Controlled Pilot)", () => {
   beforeEach(() => {
     process.env = { ...origEnv };
     process.env.COMMUNICATIONS_DRY_RUN = "true";
-    process.env.CONTROLLED_RECIPIENT_ALLOWLIST = "pilot-admin@orac.test, pilot-client@orac.test, lupaob1@gmail.com, Lupaobrian98@gmail.com";
+    process.env.CONTROLLED_RECIPIENT_ALLOWLIST = "pilot-admin@orac.test, pilot-client@orac.test, pilot-client@example.com, pilot-admin@example.com";
   });
 
   afterEach(() => {
@@ -51,7 +51,7 @@ describe("Communication Transport Service (Batch 3 - Controlled Pilot)", () => {
     const allowed = getAllowedRecipients();
     assert.deepEqual(allowed, ["custom1@orac.test", "custom2@orac.test"]);
     assert.equal(isRecipientPermitted("custom1@orac.test"), true);
-    assert.equal(isRecipientPermitted("lupaob1@gmail.com"), false);
+    assert.equal(isRecipientPermitted("pilot-client@example.com"), false);
   });
 
   it("rejects a wildcard allowlist rather than opening delivery to everyone", () => {
@@ -63,7 +63,7 @@ describe("Communication Transport Service (Batch 3 - Controlled Pilot)", () => {
   it("buildMimeMessage creates valid RFC 5322 formatted message", () => {
     const { messageId, payload } = buildMimeMessage({
       from: "notifications@orac-systems.com",
-      to: "lupaob1@gmail.com",
+      to: "pilot-client@example.com",
       toName: "Pilot Client",
       subject: "Quotation QT-PILOT-01",
       body: "Hello,\nPlease find quote attached."
@@ -71,30 +71,30 @@ describe("Communication Transport Service (Batch 3 - Controlled Pilot)", () => {
 
     assert.ok(messageId.startsWith("<") && messageId.endsWith("@orac.system>"));
     assert.ok(payload.includes("From: <notifications@orac-systems.com>"));
-    assert.ok(payload.includes('To: "Pilot Client" <lupaob1@gmail.com>'));
+    assert.ok(payload.includes('To: "Pilot Client" <pilot-client@example.com>'));
     assert.ok(payload.includes("Subject: Quotation QT-PILOT-01"));
     assert.ok(payload.includes("Please find quote attached."));
   });
 
   it("rejects header injection and dot-stuffs body lines", () => {
     assert.throws(() => buildMimeMessage({
-      from: "pilot@orac.test", to: "lupaob1@gmail.com", toName: "Client",
+      from: "pilot@orac.test", to: "pilot-client@example.com", toName: "Client",
       subject: "Quote\r\nBcc: attacker@example.com", body: "Hello"
     }), { status: 400 });
     const { payload } = buildMimeMessage({
-      from: "pilot@orac.test", to: "lupaob1@gmail.com", toName: "Client",
+      from: "pilot@orac.test", to: "pilot-client@example.com", toName: "Client",
       subject: "Quote", body: "Hello\n.\nNext line"
     });
     assert.ok(payload.includes("Hello\r\n..\r\nNext line"));
     assert.throws(() => buildMimeMessage({
-      from: "ORAC <pilot@orac.test>", to: "lupaob1@gmail.com", toName: "Client",
+      from: "ORAC <pilot@orac.test>", to: "pilot-client@example.com", toName: "Client",
       subject: "Quote", body: "Hello"
     }), { status: 400 });
   });
 
   it("refuses attachments instead of claiming an email was sent without them", async () => {
     await assert.rejects(sendEmail({
-      to: "lupaob1@gmail.com", subject: "Quote", body: "Attached quote",
+      to: "pilot-client@example.com", subject: "Quote", body: "Attached quote",
       attachments: [{ filename: "quote.pdf", content: "placeholder" }]
     }), { status: 422, code: "EMAIL_ATTACHMENTS_UNSUPPORTED" });
   });
@@ -103,7 +103,7 @@ describe("Communication Transport Service (Batch 3 - Controlled Pilot)", () => {
     const pdfBuffer = Buffer.from("%PDF-1.4\n1 0 obj<</Type/Catalog>>endobj\ntrailer<</Root 1 0 R>>\n%%EOF");
     const { messageId, payload } = buildMimeMessage({
       from: "pilot@orac.test",
-      to: "lupaob1@gmail.com",
+      to: "pilot-client@example.com",
       toName: "Client",
       subject: "Quotation Q-001",
       body: "Please find quotation attached.",
@@ -124,7 +124,7 @@ describe("Communication Transport Service (Batch 3 - Controlled Pilot)", () => {
     process.env.COMMUNICATIONS_DRY_RUN = "true";
     const pdfBuffer = Buffer.from("%PDF-1.4\n1 0 obj<</Type/Catalog>>endobj\ntrailer<</Root 1 0 R>>\n%%EOF");
     const result = await sendEmail({
-      to: "lupaob1@gmail.com",
+      to: "pilot-client@example.com",
       subject: "Quotation Q-001",
       body: "Attached quotation",
       attachments: [{
@@ -159,7 +159,7 @@ describe("Communication Transport Service (Batch 3 - Controlled Pilot)", () => {
   it("sendEmail in dry-run mode returns safe dry-run descriptor", async () => {
     process.env.COMMUNICATIONS_DRY_RUN = "true";
     const result = await sendEmail({
-      to: "lupaob1@gmail.com",
+      to: "pilot-client@example.com",
       subject: "Pilot Quote",
       body: "Quote details here"
     });
@@ -167,7 +167,7 @@ describe("Communication Transport Service (Batch 3 - Controlled Pilot)", () => {
     assert.equal(result.success, true);
     assert.equal(result.mode, "dry-run");
     assert.ok(result.messageId.startsWith("dry_"));
-    assert.equal(result.recipient, "lupaob1@gmail.com");
+    assert.equal(result.recipient, "pilot-client@example.com");
   });
 
   it("protected payslip opt-in bypasses only shared dry-run and only when its own flag is enabled", async () => {
@@ -181,18 +181,18 @@ describe("Communication Transport Service (Batch 3 - Controlled Pilot)", () => {
     process.env.SMTP_FROM = "pilot@orac.test";
 
     const ordinary = await sendEmail({
-      to: "lupaob1@gmail.com", subject: "Ordinary message", body: "Must stay dry-run"
+      to: "pilot-client@example.com", subject: "Ordinary message", body: "Must stay dry-run"
     });
     assert.equal(ordinary.mode, "dry-run");
 
     await assert.rejects(sendEmail({
-      to: "lupaob1@gmail.com", subject: "Payslip test", body: "Protected payslip",
+      to: "pilot-client@example.com", subject: "Payslip test", body: "Protected payslip",
       purpose: "protected-payslip"
     }), /ECONNREFUSED|connect/i, "payslip path must reach SMTP instead of silently returning dry-run");
 
     process.env.ORAC_PAYSLIP_EMAIL_ENABLED = "false";
     const disabled = await sendEmail({
-      to: "lupaob1@gmail.com", subject: "Payslip test", body: "Protected payslip",
+      to: "pilot-client@example.com", subject: "Payslip test", body: "Protected payslip",
       purpose: "protected-payslip"
     });
     assert.equal(disabled.mode, "dry-run");
@@ -227,7 +227,7 @@ describe("Communication Transport Service (Batch 3 - Controlled Pilot)", () => {
     await assert.rejects(
       async () => {
         await sendEmail({
-          to: "lupaob1@gmail.com",
+          to: "pilot-client@example.com",
           subject: "Pilot Quote",
           body: "Quote details here"
         });
@@ -298,7 +298,7 @@ describe("Communication Transport Service (Batch 3 - Controlled Pilot)", () => {
       process.env.SMTP_FROM = "pilot@orac-systems.com";
 
       await assert.rejects(sendEmail({
-        to: "Lupaobrian98@gmail.com", subject: "Pilot Verification Email", body: "Hello"
+        to: "pilot-admin@example.com", subject: "Pilot Verification Email", body: "Hello"
       }), /did not offer STARTTLS/);
       assert.ok(serverTranscript.some((l) => l.startsWith("EHLO")));
       assert.equal(serverTranscript.includes("AUTH LOGIN"), false);
