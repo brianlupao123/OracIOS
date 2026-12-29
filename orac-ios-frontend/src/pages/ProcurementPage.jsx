@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from "react";
 import { procurement, inventory, documents } from "../api/client.js";
 import RegisterTable from "../components/RegisterTable.jsx";
+import { itemsText } from "../listDownload.js";
 import Modal from "../components/Modal.jsx";
 import PageHeaderBanner from "../components/PageHeaderBanner.jsx";
 import TabNav from "../components/TabNav.jsx";
@@ -373,7 +374,7 @@ export default function ProcurementPage({ user }) {
               <Button onClick={() => setPrModalOpen(true)}>+ Raise New PR</Button>
             </div>
 
-            <RegisterTable renderFromRow
+            <RegisterTable renderFromRow download="purchase-requests" downloadExtra={[{ title: "Items", value: (row) => itemsText(row.items) }]}
               data={prs}
               keyField="id"
               columns={[
@@ -412,7 +413,7 @@ export default function ProcurementPage({ user }) {
               <Button onClick={() => setPoModalOpen(true)}>+ Create Supplier PO</Button>
             </div>
 
-            <RegisterTable renderFromRow
+            <RegisterTable renderFromRow download="supplier-orders" downloadExtra={[{ title: "Items", value: (row) => itemsText(row.items) }]}
               data={pos}
               keyField="id"
               columns={[
@@ -441,7 +442,7 @@ export default function ProcurementPage({ user }) {
         {activeTab === "grns" && (
           <div className="space-y-4">
             <SectionTitle title="Goods Received Notes (GRN)" />
-            <RegisterTable renderFromRow
+            <RegisterTable renderFromRow download="goods-received" downloadExtra={[{ title: "Items", value: (row) => itemsText(row.items) }]}
               data={grns}
               keyField="id"
               columns={[
@@ -468,7 +469,7 @@ export default function ProcurementPage({ user }) {
               <Button onClick={() => setSivModalOpen(true)}>+ Issue Store Voucher</Button>
             </div>
 
-            <RegisterTable renderFromRow
+            <RegisterTable renderFromRow download="store-issues"
               data={sivs}
               keyField="id"
               columns={[

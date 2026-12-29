@@ -7,6 +7,7 @@ import {
   referenceLinkTarget, reconciliationText
 } from "../inventoryModel.js";
 import DataTable from "../components/DataTable.jsx";
+import DownloadListButton from "../components/DownloadListButton.jsx";
 import AttentionBand from "../components/AttentionBand.jsx";
 import Modal from "../components/Modal.jsx";
 import PageHeaderBanner from "../components/PageHeaderBanner.jsx";
@@ -34,6 +35,17 @@ const REFERENCE_LABELS = {
 function movementLabel(m) {
   return REFERENCE_LABELS[m.reference_type] || MOVEMENT_LABELS[m.movement_type] || "Movement";
 }
+
+// The same details as the tables. Unit costs are left out of the file.
+const of = (key) => (row) => row[key];
+const STOCK_COLUMNS = [
+  { title: "Item code", value: of("item_code") }, { title: "Item", value: of("item_name") }, { title: "On hand", value: of("quantity_on_hand") },
+  { title: "Unit", value: of("unit_of_measure") }, { title: "Reorder level", value: of("reorder_level") }, { title: "Location", value: of("location") },
+  { title: "Status", value: (row) => (row.quantity_on_hand <= row.reorder_level ? "Reorder now" : "OK") }
+];
+const SUPPLIER_COLUMNS = [
+  { title: "Supplier", value: of("name") }, { title: "Contact", value: of("contact_person") }, { title: "Email", value: of("email") }, { title: "Lead time (days)", value: of("lead_time_days") }
+];
 
 export default function InventoryPage({ user }) {
   const [items, setItems] = useState([]);
@@ -403,6 +415,8 @@ export default function InventoryPage({ user }) {
                   No items currently need reorder attention.
                 </div>
               ) : (
+                <>
+                <DownloadListButton name="stock" rows={visibleItems} columns={STOCK_COLUMNS} />
                 <DataTable
                   title="Current stock levels"
                   columns={["Item", "On hand", "Reorder level", "Status", ...(seesLedger ? ["Actions"] : [])]}
@@ -475,6 +489,7 @@ export default function InventoryPage({ user }) {
                     );
                   }}
                 />
+                </>
               )}
             </div>
           </div>
@@ -534,6 +549,7 @@ export default function InventoryPage({ user }) {
                 </Button>
               )}
             </div>
+            {!loading && <DownloadListButton name="suppliers" rows={suppliers} columns={SUPPLIER_COLUMNS} />}
             {loading ? (
               <div className="py-12 text-center text-ux-body text-orac-text-muted">Loading suppliers...</div>
             ) : (

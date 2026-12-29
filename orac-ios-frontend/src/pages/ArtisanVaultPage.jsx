@@ -270,7 +270,7 @@ export default function ArtisanVaultPage({ user }) {
             </Button>
           </div>
 
-          <RegisterTable
+          <RegisterTable download="qualifications"
             data={quals}
             keyField="id"
             columns={[
@@ -312,7 +312,7 @@ export default function ArtisanVaultPage({ user }) {
             </Button>
           </div>
 
-          <RegisterTable
+          <RegisterTable download="mine-inductions"
             data={inductions}
             keyField="id"
             columns={[

@@ -2,11 +2,15 @@ import Field from "../../components/ui/Field.jsx";
 import Input from "../../components/ui/Input.jsx";
 import Select from "../../components/ui/Select.jsx";
 import Button from "../../components/ui/Button.jsx";
+import DownloadListButton from "../../components/DownloadListButton.jsx";
 import React, { useCallback, useEffect, useState } from "react";
 import { asList, isIsoDate } from "./model.js";
 
 const field = "min-h-11 rounded-lg border border-orac-border-default bg-orac-surface px-3 py-2 text-ux-body";
 const STATUSES = ["active", "on_leave", "suspended", "ended"];
+// The same details as the list below. Private HR notes stay out of the file.
+const STAFF_COLUMNS = [["Staff ID", "staff_id"], ["Name", "name"], ["Start date", "starts_on"], ["End date", "ends_on"], ["Status", "status"], ["Employment type", "employment_type"]]
+  .map(([title, key]) => ({ title, value: (row) => row[key] }));
 
 // Scoped HR employment records. Rendered only for HR/Admin (the server enforces it); personal values never appear in open lists.
 export default function HrEmploymentPanel({ api }) {
@@ -56,6 +60,7 @@ export default function HrEmploymentPanel({ api }) {
           {!canAdd && <p id="hr-employment-add-hint" className="text-ux-secondary text-orac-text-muted">Enter a Staff ID and a start date to add the record.</p>}
         </div>
       </div>
+      <DownloadListButton name="staff" rows={rows} columns={STAFF_COLUMNS} />
       <ul className="space-y-2 text-ux-body">
         {rows.map((r) => (
           <li key={r.id} className="flex flex-wrap items-center gap-3 rounded-lg border border-orac-border-default bg-orac-surface p-3">

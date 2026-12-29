@@ -289,7 +289,7 @@ export default function FleetManagementPage({ user }) {
               </div>
             </div>
 
-            <RegisterTable renderFromRow
+            <RegisterTable renderFromRow download="vehicles"
               data={vehicles}
               keyField="id"
               columns={[
@@ -311,7 +311,7 @@ export default function FleetManagementPage({ user }) {
                   );
                 }},
                 { key: "insurance_expiry_date", title: "Insurance Expiry" },
-                { key: "licence_expiry_date", title: "Vehicle Licence Expiry", render: vehicle =>
+                { key: "licence_expiry_date", title: "Vehicle Licence Expiry", download: vehicle => vehicle.licence_expiry_date || "Missing", render: vehicle =>
                   ["Admin", "Fleet & Facilities"].includes(user?.role)
                     ? <form onSubmit={event => saveVehicleLicence(event, vehicle.id)} className="flex flex-wrap items-center gap-2">
                         <input aria-label="Vehicle licence expiry" name="licence" type="date" defaultValue={vehicle.licence_expiry_date || ""} required />
