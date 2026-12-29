@@ -22,7 +22,7 @@ import { recordAnalysisVisible } from "../recordAnalysisFlags.js";
 import { formatDateTime } from "../lib/format.js";
 import { leadReference, leadSearchFields, leadTypeLabel, newestLeadsFirst } from "../lib/leadInbox.js";
 import {
-  EMPTY_QUOTE_LINE, formatAmount, formatUSD, buildCreateQuotePayload, buildUpdateQuotePayload, canApproveQuote, canCreateQuote, canDispatchQuote, canSendQuote,
+  EMPTY_QUOTE_LINE, formatAmount, formatUSD, buildCreateQuotePayload, buildRevisionPayload, buildUpdateQuotePayload, canApproveQuote, canCreateQuote, canDispatchQuote, canSendQuote,
   applyQuoteItem, chooseOtherItem, clientNamed, matchRequestedItems, priceSourceLabel, unitDiffers,
   lineTotal, prefillFromLead, quoteActionsFor, quoteTotal, validateQuoteForm,
   CANONICAL_UNITS_OF_MEASURE, COST_TYPES, ITEM_TYPES, TAX_STATUSES, PROVISIONAL_VAT_NOTICE, calculateQuoteBreakdown
@@ -98,14 +98,11 @@ export default function QuotationsPage({ user }) {
   const [notice, setNotice] = useState("");
   const [busyId, setBusyId] = useState("");
 
-  const [modalMode, setModalMode] = useState(""); // "" | "create" | "edit"
+  const [modalMode, setModalMode] = useState(""); // "" | "create" | "edit" | "revise"
   const [editingId, setEditingId] = useState("");
   const [form, setForm] = useState(emptyForm());
   const [formError, setFormError] = useState("");
   const [saving, setSaving] = useState(false);
-  const [revisionQuote, setRevisionQuote] = useState(null);
-  const [revisionReason, setRevisionReason] = useState("");
-  const [revisionError, setRevisionError] = useState("");
   const [acceptanceQuote, setAcceptanceQuote] = useState(null);
   const [acceptance, setAcceptance] = useState({ evidence_reference: "", evidence_channel: "amended_po", accepted_on: "", notes: "" });
   const [acceptanceError, setAcceptanceError] = useState("");
@@ -253,8 +250,9 @@ export default function QuotationsPage({ user }) {
     openCreate(lead);
   }, [searchParams, setSearchParams, loading, error, leadLoadError, modalMode, userCanCreateQuote, analysisVisible, quotesByLead, openLeads, openCreate]);
 
-  function openEdit(quote) {
-    setModalMode("edit");
+  // Edit changes a draft. Revise opens the same form on a quotation already sent, and saves a new version of it.
+  function openEdit(quote, mode = "edit") {
+    setModalMode(mode);
     setEditingId(quote.id);
     const existingLines = linesFor(quote.id);
     setForm({
@@ -283,8 +281,12 @@ export default function QuotationsPage({ user }) {
         cost_type: line.cost_type || "material",
         resource_role: line.resource_role || "",
         work_package_id: line.work_package_id || "wp_01",
-        item_type: line.item_type || "standard"
-      })) : [{ ...EMPTY_QUOTE_LINE }]
+        item_type: line.item_type || "standard",
+        pricing_basis: line.pricing_basis || "",
+        planned_hours: line.planned_hours ?? null
+      })) : [{ ...EMPTY_QUOTE_LINE }],
+      revision_reason: "",
+      revising: mode === "revise" ? quote.quote_number || quote.id : ""
     });
     setFormError("");
   }
@@ -293,32 +295,6 @@ export default function QuotationsPage({ user }) {
     setModalMode("");
     setEditingId("");
     setFormError("");
-  }
-
-  function openRevision(quote) {
-    setRevisionQuote(quote);
-    setRevisionReason("");
-    setRevisionError("");
-  }
-
-  async function createRevision(event) {
-    event.preventDefault();
-    if (revisionReason.trim().length < 3) { setRevisionError("Give a short reason for the revision."); return; }
-    setSaving(true); setRevisionError("");
-    try {
-      const lines = linesFor(revisionQuote.id).map((line) => ({
-        description: line.description,
-        quantity: Number(line.quantity),
-        unit_price: Number(line.unit_price),
-        pricing_basis: line.pricing_basis || "hourly",
-        planned_hours: line.planned_hours ?? null,
-        materials_included: Boolean(line.materials_included)
-      }));
-      await quotesApi.createRevision(revisionQuote.id, { reason: revisionReason.trim(), lines });
-      setNotice("Quotation revision created as a new draft.");
-      setRevisionQuote(null);
-      await load();
-    } catch (err) { setRevisionError(err.message); } finally { setSaving(false); }
   }
 
   async function recordAcceptance(event) {
@@ -379,7 +355,8 @@ export default function QuotationsPage({ user }) {
   async function submitForm(event) {
     event.preventDefault();
     if (saving) return;
-    const message = validateQuoteForm(form);
+    const message = validateQuoteForm(form)
+      || (modalMode === "revise" && String(form.revision_reason || "").trim().length < 3 ? "Say why the quotation is being revised." : "");
     if (message) { setFormError(message); return; }
     setSaving(true);
     setFormError("");
@@ -393,6 +370,9 @@ export default function QuotationsPage({ user }) {
         } else {
           setNotice(payload.source_lead_id ? "Linked draft quotation created." : "Draft quotation created.");
         }
+      } else if (modalMode === "revise") {
+        const saved = await quotesApi.createRevision(editingId, buildRevisionPayload(form));
+        setNotice(`Revision ${saved?.quote_number || ""} was saved as a new draft. ${form.revising} is unchanged.`);
       } else {
         await quotesApi.update(editingId, buildUpdateQuotePayload(form));
         setNotice("Draft quotation updated.");
@@ -775,7 +755,7 @@ export default function QuotationsPage({ user }) {
                         <button type="button" disabled={busy} onClick={() => requestApproval(quote)} className={`${buttonClass} border-emerald-300 text-emerald-800 hover:bg-emerald-50`}>{busy ? "Working..." : "Approve"}</button>
                       )}
                       {v5Visible && quote.status !== "Cancelled" && (
-                        <button type="button" disabled={busy} onClick={() => openRevision(quote)} className={`${buttonClass} border-orac-blue text-orac-blue hover:bg-sky-50`}>Revise quotation</button>
+                        <button type="button" disabled={busy} onClick={() => openEdit(quote, "revise")} className={`${buttonClass} border-orac-blue text-orac-blue hover:bg-sky-50`}>Revise quotation</button>
                       )}
                       {v5Visible && quote.revision_of_quote_id && (
                         <button type="button" disabled={busy} onClick={() => { setAcceptanceQuote(quote); setAcceptance({ evidence_reference: "", evidence_channel: "amended_po", accepted_on: "", notes: "" }); setAcceptanceError(""); }} className={`${buttonClass} border-amber-300 text-amber-900 hover:bg-amber-50`}>Record client acceptance</button>
@@ -798,9 +778,15 @@ export default function QuotationsPage({ user }) {
         </ul>
       )}
 
-      <Modal title={modalMode === "create" ? "New quotation" : "Edit draft quotation"} isOpen={Boolean(modalMode)} onClose={closeModal} size="xl">
+      <Modal title={modalMode === "create" ? "New quotation" : modalMode === "revise" ? `Revise ${form.revising}` : "Edit draft quotation"} isOpen={Boolean(modalMode)} onClose={closeModal} size="xl">
         <form onSubmit={submitForm} className="space-y-4">
           <div ref={formErrorRef}>{formError && <ErrorBanner message={formError} />}</div>
+
+          {modalMode === "revise" && (
+            <Field id="quote-revision-reason" label="Why is it being revised?" required hint={`This saves a new version. ${form.revising} stays exactly as it is.`}>
+              <Input id="quote-revision-reason" value={form.revision_reason || ""} maxLength={1000} onChange={(event) => setForm((current) => ({ ...current, revision_reason: event.target.value }))} />
+            </Field>
+          )}
 
           {form.request && (
             <section aria-label="What the client asked for" className="rounded-md border border-orac-border-default bg-orac-surface-muted p-3 text-ux-body text-orac-text-primary">
@@ -816,7 +802,7 @@ export default function QuotationsPage({ user }) {
             <select
               id="quote-client"
               value={form.client_id}
-              disabled={modalMode === "edit" || Boolean(form.source_lead_id)}
+              disabled={modalMode !== "create" || Boolean(form.source_lead_id)}
               onChange={(event) => {
                 const clientId = event.target.value;
                 setForm((current) => ({
@@ -832,7 +818,7 @@ export default function QuotationsPage({ user }) {
               <option value="">Select a client…</option>
               {clients.map((client) => <option key={client.id} value={client.id}>{client.name}</option>)}
             </select>
-            {modalMode === "edit" && <p className="mt-1 text-xs text-gray-500">The client cannot be changed once a quotation is created.</p>}
+            {modalMode !== "create" && <p className="mt-1 text-xs text-gray-500">The client cannot be changed once a quotation is created.</p>}
             {form.source_lead_id && <p className="mt-1 text-ux-secondary text-orac-text-secondary">This quotation uses the client from the selected lead.</p>}
             {form.client_matched && <p className="mt-1 text-ux-secondary text-orac-text-secondary">Chosen because the company name is the same. Check that it is the right client.</p>}
             {form.unlinked_lead_id && !form.client_id && <p className="mt-1 text-ux-secondary text-orac-text-secondary">If {form.request?.company_name || "this company"} is not in the list, it is new or belongs to another salesperson. Ask Admin or Management to register it or give you access. The enquiry stays in Ready to quote until you save a draft.</p>}
@@ -1119,7 +1105,7 @@ export default function QuotationsPage({ user }) {
 
           <div className="flex justify-end gap-2 border-t border-gray-100 pt-4">
             <button type="button" onClick={closeModal} className={`${buttonClass} border-gray-300 text-orac-slate hover:bg-gray-50`}>Cancel</button>
-            <button type="submit" disabled={saving} className={`${buttonClass} border-orac-blue bg-orac-blue text-white hover:brightness-105`}>{saving ? "Saving..." : modalMode === "create" ? "Create draft" : "Save changes"}</button>
+            <button type="submit" disabled={saving} className={`${buttonClass} border-orac-blue bg-orac-blue text-white hover:brightness-105`}>{saving ? "Saving..." : modalMode === "create" ? "Create draft" : modalMode === "revise" ? "Save as a new revision" : "Save changes"}</button>
           </div>
         </form>
       </Modal>
@@ -1136,18 +1122,6 @@ export default function QuotationsPage({ user }) {
             <button type="button" onClick={() => setApprovalExceptionQuote(null)} className={`${buttonClass} border-gray-300 text-orac-slate hover:bg-gray-50`}>Cancel</button>
             <button type="submit" className={`${buttonClass} border-emerald-300 bg-emerald-500 text-white hover:brightness-105`}>Approve with recorded fallback</button>
           </div>
-        </form>
-      </Modal>
-
-      <Modal title="Revise quotation" isOpen={Boolean(revisionQuote)} onClose={() => setRevisionQuote(null)}>
-        <form onSubmit={createRevision} className="space-y-4">
-          {revisionError && <ErrorBanner message={revisionError} />}
-          <p className="text-sm text-gray-600">A revision keeps the original quotation unchanged and creates a new commercial draft using its current line items.</p>
-          <label className="block text-sm font-semibold text-gray-700">Reason for revision
-            <textarea value={revisionReason} onChange={(event) => setRevisionReason(event.target.value)} className="mt-1 min-h-24 w-full rounded-md border border-gray-300 px-3 py-2 text-sm" />
-          </label>
-          <div className="rounded-md border border-gray-200 bg-gray-50 p-3 text-sm text-gray-700">{revisionQuote && `${linesFor(revisionQuote.id).length} existing line item(s) will be copied. Pricing basis defaults to hourly until the quotation editor is extended.`}</div>
-          <div className="flex justify-end gap-2"><button type="button" onClick={() => setRevisionQuote(null)} className={`${buttonClass} border-gray-300 text-orac-slate hover:bg-gray-50`}>Cancel</button><button type="submit" disabled={saving} className={`${buttonClass} border-orac-blue bg-orac-blue text-white hover:brightness-105`}>{saving ? "Creating..." : "Create revision"}</button></div>
         </form>
       </Modal>
 

@@ -44,6 +44,7 @@ export function buildV5InvoicePreview(db, dispatchId) {
   if (quote.currency !== "USD" || quote.tax_status !== "unconfigured") {
     addBlocker(blockers, "V5_QUOTE_SNAPSHOT_INVALID", "The V5 quotation must retain its USD, unconfigured-tax snapshot.");
   }
+  if (Number(quote?.discount_percent) > 0) addBlocker(blockers, "V5_DISCOUNT_NOT_BILLABLE", "This quotation has a discount, and this invoice step bills the line prices without it. Make a revision with the discounted price on each line and no discount, then invoice that.");
   if (quote.commercial_acceptance_status !== "po_verified" || !quote.commercial_acceptance_po_id) {
     addBlocker(blockers, "V5_QUOTE_NOT_ACCEPTED", "The V5 quotation is not accepted by a verified purchase order.");
   }

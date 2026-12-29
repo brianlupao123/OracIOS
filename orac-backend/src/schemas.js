@@ -86,11 +86,22 @@ export const UpdateQuoteSchema = z.object({
 });
 
 const V5QuoteLineSchema = z.object({
+  // The same line details a new quotation has, so a revision never loses a unit, a price source or an optional line.
+  item_source_type: QuoteLineSchema.shape.item_source_type,
+  item_source_id: QuoteLineSchema.shape.item_source_id,
+  rate_item_key: QuoteLineSchema.shape.rate_item_key,
+  rate_source_line_id: QuoteLineSchema.shape.rate_source_line_id,
+  work_package_id: QuoteLineSchema.shape.work_package_id,
+  cost_type: QuoteLineSchema.shape.cost_type,
+  resource_role: QuoteLineSchema.shape.resource_role,
+  unit_of_measure: QuoteLineSchema.shape.unit_of_measure,
+  item_type: QuoteLineSchema.shape.item_type,
+  completion_rule: z.literal("supervisor_confirmed_timesheet").optional(),
   catalog_item_id: z.string().nullable().optional(),
   description: z.string().min(1, "Description is required"),
   quantity: z.number().positive("Quantity must be positive"),
   unit_price: z.number().min(0, "Unit price cannot be negative"),
-  pricing_basis: z.enum(["hourly", "minimum_hours", "fixed"]),
+  pricing_basis: z.enum(["hourly", "minimum_hours", "fixed", "material"]),
   planned_hours: z.number().positive("Planned hours must be positive").max(24 * 366).nullable().optional(),
   materials_included: z.boolean().optional()
 });
@@ -98,6 +109,12 @@ const V5QuoteLineSchema = z.object({
 export const CreateQuoteRevisionSchema = z.object({
   reason: z.string().trim().min(3, "A revision reason is required").max(1000),
   lines: z.array(V5QuoteLineSchema).min(1, "At least one quote line is required"),
+  // Anything left out is kept from the quotation being revised.
+  discount_percent: UpdateQuoteSchema.shape.discount_percent,
+  validity_days: UpdateQuoteSchema.shape.validity_days,
+  scope_summary: UpdateQuoteSchema.shape.scope_summary,
+  assumptions: UpdateQuoteSchema.shape.assumptions,
+  work_packages: UpdateQuoteSchema.shape.work_packages,
   tax_rate: z.number().min(0).max(100).nullable().optional(),
   client_po_reference: z.string().trim().min(1).max(120).nullable().optional(),
   client_po_date: z.string().date().nullable().optional()

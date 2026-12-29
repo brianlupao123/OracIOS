@@ -4,7 +4,7 @@ import { requirePermission, roles } from "../permissions.js";
 import { transitionQuote } from "../stateMachine.js";
 import { validateEquipmentTagForClient } from "../services/entityHierarchy.js";
 import { v5Enabled, getV5Policy } from "../v5CommercialWorkflow.js";
-import { calculateV5QuoteLines, quoteTotal } from "../v5QuoteRules.js";
+import { calculateV5QuoteLines } from "../v5QuoteRules.js";
 import { calculateQuoteFinancials } from "../quoteCalculation.js";
 import { validateLeadLink } from "../recordTrail.js";
 import { linkedQuoteSite, resolveOwnedReferences } from "../serviceRequestRules.js";
@@ -298,6 +298,33 @@ function requireV5CommercialWorkflow(res) {
   return false;
 }
 
+// Prices a revision's lines by the same rules as a new quotation, and keeps the billing details the V5 invoice steps
+// need. An approved price already agreed on the original line is kept, even after the price list changes.
+function revisedLines(db, original, requested, discountPercent) {
+  const originalLines = db.quote_lines.filter((line) => line.quotation_id === original.id);
+  const priced = pricedQuoteLines(db, original.client_id, requested, originalLines);
+  const billing = calculateV5QuoteLines(priced);
+  const financials = calculateQuoteFinancials({
+    lines: priced.map((line, index) => ({ ...line, ...billing[index] })), discountPercent, taxStatus: "unconfigured"
+  });
+  const lines = financials.lines.map((line, index) => {
+    if (["hourly", "minimum_hours"].includes(line.pricing_basis) && requested[index].unit_of_measure && line.unit_of_measure !== "hours") {
+      throw new Error(`"${line.description}" is per ${line.unit_of_measure}, so it cannot be billed by the hour. An hourly line must be priced per hour.`);
+    }
+    return {
+      ...rateProvenance(priced[index]),
+      ...lineSource(db, requested[index], originalLines),
+      ...billing[index],
+      unit_of_measure: line.unit_of_measure,
+      cost_type: line.cost_type,
+      resource_role: line.resource_role || null,
+      work_package_id: line.work_package_id,
+      item_type: line.item_type
+    };
+  });
+  return { lines, financials };
+}
+
 // A revision is a new immutable quotation. The original quote and its lines are
 // deliberately not changed; this protects the accepted commercial record.
 export const createQuoteRevision = (req, res) => {
@@ -315,8 +342,14 @@ export const createQuoteRevision = (req, res) => {
   if (req.body.tax_rate !== undefined && req.body.tax_rate !== null) {
     return res.status(409).json({ success: false, code: "V5_TAX_UNCONFIGURED", message: "V5 tax calculation is not configured." });
   }
-  const lines = calculateV5QuoteLines(req.body.lines);
-  const preTaxTotalCents = lines.reduce((total, line) => total + line.line_total_cents, 0);
+  const kept = (field, fallback) => (req.body[field] !== undefined ? req.body[field] : original[field] ?? fallback);
+  let lines;
+  let financials;
+  try {
+    ({ lines, financials } = revisedLines(req.db, original, req.body.lines, kept("discount_percent", 0)));
+  } catch (error) {
+    return res.status(400).json({ success: false, message: error.message });
+  }
   const rootId = original.root_quote_id || original.id;
   const rootQuote = req.db.quotes.find((quote) => quote.id === rootId) || original;
   const revisionNumber = req.db.quotes.filter((quote) => (quote.root_quote_id || quote.id) === rootId).length;
@@ -335,13 +368,20 @@ export const createQuoteRevision = (req, res) => {
     ...(original.mine_site_id ? { mine_site_id: original.mine_site_id, mine_site_name: original.mine_site_name } : {}),
     ...(original.source_lead_id ? { source_lead_id: original.source_lead_id } : {}),
     status: "Draft",
-    total_amount: quoteTotal(lines),
+    total_amount: financials.total_amount,
     currency: policy.currency,
     tax_rate: null,
     tax_status: "unconfigured",
-    pre_tax_total_cents: preTaxTotalCents,
+    pre_tax_total_cents: financials.pre_tax_total_cents,
+    discount_percent: financials.discount_percent,
+    discount_cents: financials.discount_cents,
+    net_subtotal_cents: financials.net_subtotal_cents,
     tax_total_cents: 0,
-    grand_total_cents: preTaxTotalCents,
+    grand_total_cents: financials.grand_total_cents,
+    validity_days: kept("validity_days", 30),
+    scope_summary: kept("scope_summary", null),
+    assumptions: kept("assumptions", null),
+    work_packages: kept("work_packages", [{ id: "wp_01", code: "WP-01", title: "General Scope", sequence: 1 }]),
     commercial_acceptance_status: "pending",
     root_quote_id: rootId,
     revision_of_quote_id: original.id,

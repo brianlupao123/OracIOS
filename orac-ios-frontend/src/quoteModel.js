@@ -61,7 +61,8 @@ export const quoteStatusLabel = (status) => STATUS_LABELS[status] || String(stat
 export function quoteActionsFor(quote) {
   const isDraft = quote?.status === "Draft";
   return {
-    canEdit: isDraft,
+    // A saved revision is never edited: a further change is another revision.
+    canEdit: isDraft && !quote?.v5_commercial_workflow,
     canCancel: isDraft,
     canSend: isDraft
   };
@@ -186,10 +187,11 @@ export function buildUpdateQuotePayload(form = {}) {
   if (equipmentTagId) payload.equipment_tag_id = equipmentTagId;
   if (form.tax_status) payload.tax_status = form.tax_status;
   if (form.applied_tax_rate !== undefined && form.applied_tax_rate !== null) payload.applied_tax_rate = Number(form.applied_tax_rate);
-  if (form.discount_percent !== undefined && Number(form.discount_percent) > 0) payload.discount_percent = Number(form.discount_percent);
-  if (form.validity_days !== undefined && form.validity_days !== 30) payload.validity_days = Number(form.validity_days);
-  if (form.scope_summary) payload.scope_summary = String(form.scope_summary).trim();
-  if (form.assumptions) payload.assumptions = String(form.assumptions).trim();
+  // Always sent, zero included: the server keeps the old discount when it is left out.
+  if (form.discount_percent !== undefined) payload.discount_percent = Number(form.discount_percent) || 0;
+  if (form.validity_days !== undefined) payload.validity_days = Number(form.validity_days) || 30;
+  if (form.scope_summary !== undefined) payload.scope_summary = String(form.scope_summary || "").trim() || null;
+  if (form.assumptions !== undefined) payload.assumptions = String(form.assumptions || "").trim() || null;
   if (form.work_packages && form.work_packages.length > 0) {
     payload.work_packages = form.work_packages.map((wp, idx) => ({
       id: wp.id || `wp_${String(idx + 1).padStart(2, "0")}`,
@@ -200,6 +202,31 @@ export function buildUpdateQuotePayload(form = {}) {
     }));
   }
   return payload;
+}
+
+// How the invoice steps will bill a revised line: hours by approved hours, materials by what was used, and anything
+// else (a day, a trip, a lot) once, when the Supervisor confirms the work.
+function lineBilling(line) {
+  if (line.unit_of_measure === "hours") {
+    return line.pricing_basis === "minimum_hours"
+      ? { pricing_basis: "minimum_hours", planned_hours: line.planned_hours ?? null }
+      : { pricing_basis: "hourly" };
+  }
+  return line.cost_type === "material"
+    ? { pricing_basis: "material" }
+    : { pricing_basis: "fixed", completion_rule: "supervisor_confirmed_timesheet" };
+}
+
+// A revision sends the whole quotation again with the changes made and the reason. The client, site and equipment
+// stay those of the original.
+export function buildRevisionPayload(form = {}) {
+  const { discount_percent, validity_days, scope_summary, assumptions, work_packages, lines } = buildUpdateQuotePayload(form);
+  return {
+    reason: String(form.revision_reason || "").trim(),
+    lines: lines.map((line, index) => ({ ...line, ...lineBilling({ ...form.lines[index], ...line }) })),
+    discount_percent, validity_days, scope_summary, assumptions,
+    ...(work_packages ? { work_packages } : {})
+  };
 }
 
 // Whitelists exactly the fields QuoteLineSchema accepts. catalog_item_id is
