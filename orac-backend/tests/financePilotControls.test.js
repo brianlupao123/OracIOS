@@ -198,7 +198,7 @@ test("invoice PDF shows invoice date and job reference for workflow-created invo
   // The controlled PDF uses labelled table cells, so labels and values are
   // separate PDF text blocks. Assert the required evidence, not old layout.
   assert.match(text, /Invoice Date/);
-  assert.match(text, /\d{4}-\d{2}-\d{2}, \d{2}:\d{2} UTC/);
+  assert.match(text, /\d{4}-\d{2}-\d{2}, \d{2}:\d{2} CAT/);
   assert.match(text, /Job Reference/);
   assert.match(text, /JOB-0001/);
 });

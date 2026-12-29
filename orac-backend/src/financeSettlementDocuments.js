@@ -188,7 +188,8 @@ export function buildClientStatementData(db, clientId) {
         id: note.id,
         date: note.issued_at || note.prepared_at || null,
         entry_type: "Credit Note",
-        reference: note.id,
+        // The client knows the credit note by its number, not the record id.
+        reference: note.credit_note_number || note.id,
         invoice_number: invNumber,
         po_reference: poRef,
         currency: cur,

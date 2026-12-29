@@ -52,8 +52,40 @@ test("humanizeTimestamp passes date-only values through unchanged", () => {
   assert.equal(humanizeTimestamp("2026-09-20"), "2026-09-20");
 });
 
-test("humanizeTimestamp reformats a full ISO timestamp, keeping the calendar date exact", () => {
-  assert.equal(humanizeTimestamp("2026-08-27T07:53:10.477Z"), "2026-08-27, 07:53 UTC");
+test("humanizeTimestamp prints a full ISO timestamp in Harare time", () => {
+  assert.equal(humanizeTimestamp("2026-08-27T07:53:10.477Z"), "2026-08-27, 09:53 CAT");
+});
+
+test("humanizeTimestamp gives late-evening UTC events the Harare calendar day, month and year", () => {
+  assert.equal(humanizeTimestamp("2026-08-27T21:59:59Z"), "2026-08-27, 23:59 CAT");
+  assert.equal(humanizeTimestamp("2026-08-27T22:00:00Z"), "2026-08-28, 00:00 CAT");
+  assert.equal(humanizeTimestamp("2026-12-31T22:30:00.000Z"), "2027-01-01, 00:30 CAT");
+});
+
+test("humanizeTimestamp does not depend on the server's own timezone", () => {
+  const original = process.env.TZ;
+  try {
+    for (const tz of ["America/Los_Angeles", "Asia/Tokyo", "UTC"]) {
+      process.env.TZ = tz;
+      assert.equal(humanizeTimestamp("2026-08-27T22:15:00Z"), "2026-08-28, 00:15 CAT", tz);
+    }
+  } finally {
+    if (original === undefined) delete process.env.TZ; else process.env.TZ = original;
+  }
+});
+
+test("humanizeTimestamp names the timezone in full when a different one is configured", () => {
+  const original = process.env.ORAC_BUSINESS_TIMEZONE;
+  process.env.ORAC_BUSINESS_TIMEZONE = "Europe/London";
+  try {
+    assert.equal(humanizeTimestamp("2026-08-27T07:53:10Z"), "2026-08-27, 08:53 Europe/London");
+  } finally {
+    if (original === undefined) delete process.env.ORAC_BUSINESS_TIMEZONE; else process.env.ORAC_BUSINESS_TIMEZONE = original;
+  }
+});
+
+test("humanizeTimestamp shows an impossible timestamp verbatim", () => {
+  assert.equal(humanizeTimestamp("2026-13-45T07:53:10Z"), "2026-13-45T07:53:10Z");
 });
 
 test("humanizeTimestamp returns null for missing values so callers can show an explicit placeholder", () => {
