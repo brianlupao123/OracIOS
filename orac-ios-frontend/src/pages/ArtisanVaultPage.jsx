@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from "react";
+import SelectOrOther from "../components/ui/SelectOrOther.jsx";
 import { artisans, technicianProfiles, documents } from "../api/client.js";
 import TechnicianChooser from "../components/TechnicianChooser.jsx";
 import { chooserStateFromResult } from "../lib/technicianChooserModel.js";
@@ -17,6 +18,11 @@ const TABS = [
   { id: "inductions", label: "Mine Site Inductions" },
   { id: "gate_audit", label: "Sensitive Gate S-10 Verification" }
 ];
+
+const named = (codes) => codes.map((code) => ({ value: code, label: code.replace(/_/g, " ") }));
+const TRADE_DISCIPLINES = named(["RUBBER_LINING", "CONVEYOR_SPLICING", "SLURRY_PUMP_FITTER", "RIGGER", "BOILERMAKER", "INSTRUMENTATION_FITTER"]);
+const QUALIFICATION_TYPES = named(["RED_SEAL", "JOURNEYMAN_CLASS_1", "SAFETY_PASSPORT", "WORKING_AT_HEIGHTS", "CONFINED_SPACE", "FIRST_AID", "GAS_TESTING"]);
+const MINE_SITES = named(["ZIMPLATS_NGEZI", "ZIMPLATS_SMC", "UNKI_CONCENTRATOR", "MIMOSA_FLOTATION", "FREDA_REBECCA"]);
 
 export default function ArtisanVaultPage({ user }) {
   const [activeTab, setActiveTab] = useState("overview");
@@ -373,17 +379,8 @@ export default function ArtisanVaultPage({ user }) {
                 </div>
                 <div>
                   <label htmlFor="artisan-target-mining-site" className="block text-sm font-medium text-gray-700 dark:text-gray-300">Target Mining Site</label>
-                  <select id="artisan-target-mining-site"
-                    value={gateTest.mine_site}
-                    onChange={(e) => setGateTest({ ...gateTest, mine_site: e.target.value })}
-                    className="mt-1 block w-full rounded-md border border-gray-300 dark:border-gray-700 bg-white dark:bg-gray-800 px-3 py-2 text-sm text-gray-900 dark:text-white"
-                  >
-                    <option value="ZIMPLATS_NGEZI">ZIMPLATS_NGEZI</option>
-                    <option value="ZIMPLATS_SMC">ZIMPLATS_SMC</option>
-                    <option value="UNKI_CONCENTRATOR">UNKI_CONCENTRATOR</option>
-                    <option value="MIMOSA_FLOTATION">MIMOSA_FLOTATION</option>
-                    <option value="FREDA_REBECCA">FREDA_REBECCA</option>
-                  </select>
+                  <SelectOrOther id="artisan-target-mining-site" ariaLabel="Mine site" value={gateTest.mine_site} options={MINE_SITES} maxLength={60} required
+                  onChange={(value) => setGateTest({ ...gateTest, mine_site: value })} />
                 </div>
               </div>
 
@@ -428,34 +425,13 @@ export default function ArtisanVaultPage({ user }) {
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
               <div>
                 <label htmlFor="artisan-trade-discipline" className="block text-sm font-medium text-gray-700 dark:text-gray-300">Trade Discipline</label>
-                <select id="artisan-trade-discipline"
-                  value={qualForm.trade_discipline}
-                  onChange={(e) => setQualForm({ ...qualForm, trade_discipline: e.target.value })}
-                  className="mt-1 block w-full rounded-md border border-gray-300 dark:border-gray-700 bg-white dark:bg-gray-800 px-3 py-2 text-sm text-gray-900 dark:text-white"
-                >
-                  <option value="RUBBER_LINING">RUBBER_LINING</option>
-                  <option value="CONVEYOR_SPLICING">CONVEYOR_SPLICING</option>
-                  <option value="SLURRY_PUMP_FITTER">SLURRY_PUMP_FITTER</option>
-                  <option value="RIGGER">RIGGER</option>
-                  <option value="BOILERMAKER">BOILERMAKER</option>
-                  <option value="INSTRUMENTATION_FITTER">INSTRUMENTATION_FITTER</option>
-                </select>
+                <SelectOrOther id="artisan-trade-discipline" ariaLabel="Trade discipline" value={qualForm.trade_discipline} options={TRADE_DISCIPLINES} maxLength={60} required
+                  onChange={(value) => setQualForm({ ...qualForm, trade_discipline: value })} />
               </div>
               <div>
                 <label htmlFor="artisan-qualification-type" className="block text-sm font-medium text-gray-700 dark:text-gray-300">Qualification Type</label>
-                <select id="artisan-qualification-type"
-                  value={qualForm.qualification_type}
-                  onChange={(e) => setQualForm({ ...qualForm, qualification_type: e.target.value })}
-                  className="mt-1 block w-full rounded-md border border-gray-300 dark:border-gray-700 bg-white dark:bg-gray-800 px-3 py-2 text-sm text-gray-900 dark:text-white"
-                >
-                  <option value="RED_SEAL">RED_SEAL</option>
-                  <option value="JOURNEYMAN_CLASS_1">JOURNEYMAN_CLASS_1</option>
-                  <option value="SAFETY_PASSPORT">SAFETY_PASSPORT</option>
-                  <option value="WORKING_AT_HEIGHTS">WORKING_AT_HEIGHTS</option>
-                  <option value="CONFINED_SPACE">CONFINED_SPACE</option>
-                  <option value="FIRST_AID">FIRST_AID</option>
-                  <option value="GAS_TESTING">GAS_TESTING</option>
-                </select>
+                <SelectOrOther id="artisan-qualification-type" ariaLabel="Qualification type" value={qualForm.qualification_type} options={QUALIFICATION_TYPES} maxLength={60} required
+                  onChange={(value) => setQualForm({ ...qualForm, qualification_type: value })} />
               </div>
             </div>
 
@@ -532,17 +508,8 @@ export default function ArtisanVaultPage({ user }) {
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
               <div>
                 <label htmlFor="artisan-mining-site" className="block text-sm font-medium text-gray-700 dark:text-gray-300">Mining Site</label>
-                <select id="artisan-mining-site"
-                  value={indForm.mine_site}
-                  onChange={(e) => setIndForm({ ...indForm, mine_site: e.target.value })}
-                  className="mt-1 block w-full rounded-md border border-gray-300 dark:border-gray-700 bg-white dark:bg-gray-800 px-3 py-2 text-sm text-gray-900 dark:text-white"
-                >
-                  <option value="ZIMPLATS_NGEZI">ZIMPLATS_NGEZI</option>
-                  <option value="ZIMPLATS_SMC">ZIMPLATS_SMC</option>
-                  <option value="UNKI_CONCENTRATOR">UNKI_CONCENTRATOR</option>
-                  <option value="MIMOSA_FLOTATION">MIMOSA_FLOTATION</option>
-                  <option value="FREDA_REBECCA">FREDA_REBECCA</option>
-                </select>
+                <SelectOrOther id="artisan-mining-site" ariaLabel="Mine site" value={indForm.mine_site} options={MINE_SITES} maxLength={60} required
+                  onChange={(value) => setIndForm({ ...indForm, mine_site: value })} />
               </div>
               <div>
                 <label htmlFor="artisan-induction-card-number" className="block text-sm font-medium text-gray-700 dark:text-gray-300">Induction Card Number</label>

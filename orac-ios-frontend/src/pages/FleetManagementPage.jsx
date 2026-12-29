@@ -4,6 +4,7 @@ import React, { useEffect, useState } from "react";
 import Field from "../components/ui/Field.jsx";
 import Input from "../components/ui/Input.jsx";
 import Select from "../components/ui/Select.jsx";
+import SelectOrOther from "../components/ui/SelectOrOther.jsx";
 import ErrorSummary from "../components/ui/ErrorSummary.jsx";
 import { FLEET_FIELD_IDS, validateDispatchFields, validateFuelFields, validateVehicleFields, withoutProblems } from "../fleetFormModel.js";
 import { fleet, documents } from "../api/client.js";
@@ -385,16 +386,17 @@ export default function FleetManagementPage({ user }) {
 
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
             <Field id="fleet-vehicle-type" label="Vehicle Type" summary error={fleetErr('vehicleForm', 'vehicle_type')}>
-              <Select id="fleet-vehicle-type"
-                onInput={() => clearFleet('vehicleForm', 'vehicle_type')}
+              <SelectOrOther id="fleet-vehicle-type" ariaLabel="Vehicle type"
                 value={vehicleForm.vehicle_type}
-                onChange={(e) => setVehicleForm({ ...vehicleForm, vehicle_type: e.target.value })}
-              >
-                <option value="4X4_FIELD_BAKKIE">4x4 Field Bakkie</option>
-                <option value="HEAVY_HAULAGE_15T">Heavy Haulage 15T</option>
-                <option value="MOBILE_CRANE">Mobile Splicing Crane</option>
-                <option value="LIGHT_VEHICLE">Light Vehicle</option>
-              </Select>
+                onChange={(value) => { clearFleet('vehicleForm', 'vehicle_type'); setVehicleForm({ ...vehicleForm, vehicle_type: value }); }}
+                options={[
+                  { value: "4X4_FIELD_BAKKIE", label: "4x4 Field Bakkie" },
+                  { value: "HEAVY_HAULAGE_15T", label: "Heavy Haulage 15T" },
+                  { value: "MOBILE_CRANE", label: "Mobile Splicing Crane" },
+                  { value: "LIGHT_VEHICLE", label: "Light Vehicle" }
+                ]}
+                otherPlaceholder="e.g. Tipper truck" maxLength={60}
+              />
             </Field>
             <Field id="fleet-current-odometer-km" label="Current Odometer (km)" required summary error={fleetErr('vehicleForm', 'current_odometer_km')}>
               <Input id="fleet-current-odometer-km"

@@ -8,7 +8,8 @@ import {
   INTERNAL_WORK_REQUEST_LIMITS, INTERNAL_WORK_REQUEST_PRIORITIES, INTERNAL_WORK_REQUEST_TRANSITION_ACTIONS,
   INTERNAL_WORK_REQUEST_TYPE_CODES, NEW_TECHNICIAN_REGISTRATION, RELATED_ENTITY_TYPE_CODES
 } from "./internalWorkRequestRules.js";
-import { TECHNICIAN_TRADES } from "./trades.js";
+import { tradeName } from "./trades.js";
+import { listedOrOther } from "./listedOrOther.js";
 import {
   APPROVED_UNITS_OF_MEASURE,
   COST_TYPES,
@@ -392,6 +393,12 @@ export const LoginSchema = z.object({
   password: z.string().min(1).max(72).optional()
 });
 
+const TradeSchema = z.string().transform((value, ctx) => {
+  const trade = tradeName(value);
+  if (!trade) ctx.addIssue({ code: "custom", message: "Enter the trade in 2 to 40 letters" });
+  return trade ?? z.NEVER;
+});
+
 export const AdminCreateUserSchema = z.object({
   name: z.string().min(1, "Name is required"),
   email: z.string().email("Valid email required"),
@@ -399,7 +406,7 @@ export const AdminCreateUserSchema = z.object({
   role: z.enum(Object.values(roles), { errorMap: () => ({ message: "Invalid role" }) }),
   is_active: z.boolean().optional(),
   client_id: z.string().optional(),
-  trade: z.enum(TECHNICIAN_TRADES).nullable().optional(),
+  trade: TradeSchema.nullable().optional(),
   national_id: z.string().trim().max(32).nullable().optional(),
   payment_method: z.enum(["ecocash", "bank"]).nullable().optional(),
   ecocash_number: z.string().trim().max(20).regex(/^[0-9+ ]*$/, "EcoCash number may contain digits, spaces and +").nullable().optional(),
@@ -420,7 +427,7 @@ export const AdminUpdateUserSchema = z.object({
   role: z.enum(Object.values(roles)).optional(),
   is_active: z.boolean().optional(),
   client_id: z.string().optional(),
-  trade: z.enum(TECHNICIAN_TRADES).nullable().optional(),
+  trade: TradeSchema.nullable().optional(),
   national_id: z.string().trim().max(32).nullable().optional(),
   payment_method: z.enum(["ecocash", "bank"]).nullable().optional(),
   ecocash_number: z.string().trim().max(20).regex(/^[0-9+ ]*$/, "EcoCash number may contain digits, spaces and +").nullable().optional(),
@@ -977,7 +984,7 @@ export const CreateVehicleSchema = z.object({
   make: z.string().trim().min(1, "Make is required"),
   model: z.string().trim().min(1, "Model is required"),
   year: z.number().int().min(1990).default(2023),
-  vehicle_type: z.enum(["4X4_FIELD_BAKKIE", "HEAVY_HAULAGE_15T", "MOBILE_CRANE", "LIGHT_VEHICLE"]).default("4X4_FIELD_BAKKIE"),
+  vehicle_type: listedOrOther("Vehicle type").default("4X4_FIELD_BAKKIE"),
   current_odometer_km: z.number().nonnegative().default(0),
   vid_certificate_number: z.string().trim().min(1, "VID certificate number is required"),
   vid_expiry_date: z.string().trim().min(1, "VID expiry date is required"),
@@ -1068,23 +1075,8 @@ export const RecordCorrectiveActionProgressSchema = z.object({
 export const CreateArtisanQualificationSchema = z.object({
   technician_id: z.string().min(1, "Technician ID is required"),
   technician_name: z.string().min(1, "Technician name is required"),
-  trade_discipline: z.enum([
-    "RUBBER_LINING",
-    "CONVEYOR_SPLICING",
-    "SLURRY_PUMP_FITTER",
-    "RIGGER",
-    "BOILERMAKER",
-    "INSTRUMENTATION_FITTER"
-  ]),
-  qualification_type: z.enum([
-    "RED_SEAL",
-    "JOURNEYMAN_CLASS_1",
-    "SAFETY_PASSPORT",
-    "WORKING_AT_HEIGHTS",
-    "CONFINED_SPACE",
-    "FIRST_AID",
-    "GAS_TESTING"
-  ]),
+  trade_discipline: listedOrOther("Trade"),
+  qualification_type: listedOrOther("Qualification"),
   certificate_number: z.string().min(1, "Certificate number is required"),
   issuing_authority: z.string().min(1, "Issuing authority is required"),
   issue_date: z.string().min(1, "Issue date is required"),
@@ -1095,14 +1087,8 @@ export const CreateArtisanQualificationSchema = z.object({
 export const RecordMineInductionSchema = z.object({
   technician_id: z.string().min(1, "Technician ID is required"),
   technician_name: z.string().min(1, "Technician name is required"),
-  mine_site: z.enum([
-    "ZIMPLATS_NGEZI",
-    "ZIMPLATS_SMC",
-    "UNKI_CONCENTRATOR",
-    "MIMOSA_FLOTATION",
-    "FREDA_REBECCA",
-    "OTHER_MINING_SITE"
-  ]),
+  // Written the same way as in VerifyArtisanDispatchGateSchema, so the site check compares like with like.
+  mine_site: listedOrOther("Mine site"),
   induction_card_number: z.string().min(1, "Induction card number is required"),
   induction_date: z.string().min(1, "Induction date is required"),
   expiry_date: z.string().min(1, "Expiry date is required"),
@@ -1112,7 +1098,7 @@ export const RecordMineInductionSchema = z.object({
 export const VerifyArtisanDispatchGateSchema = z.object({
   dispatch_card_id: z.string().min(1, "Dispatch card ID is required"),
   technician_id: z.string().min(1, "Technician ID is required"),
-  mine_site: z.string().min(1, "Mine site is required"),
+  mine_site: listedOrOther("Mine site"),
   dispatch_date: z.string().optional()
 });
 

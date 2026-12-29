@@ -7,7 +7,7 @@
 // dispatch card, invoice or timesheet.
 
 import { hasPermission, roles } from "./permissions.js";
-import { TECHNICIAN_TRADES } from "./trades.js";
+import { tradeName } from "./trades.js";
 
 const deepFreeze = (value) => {
   if (value && typeof value === "object" && !Object.isFrozen(value)) {
@@ -212,7 +212,7 @@ export const NEW_TECHNICIAN_REGISTRATION = "NEW_TECHNICIAN_REGISTRATION";
 export const TECHNICIAN_APPROVAL_ACTION = "approve_registration";
 export const WORKER_TYPES = Object.freeze(["permanent", "contractor"]);
 export const TECHNICIAN_PAYLOAD_KEYS = Object.freeze(["first_name", "last_name", "national_id", "trade", "worker_type", "phone_number"]);
-export const TECHNICIAN_REGISTRATION_LIMITS = Object.freeze({ name: 50, nationalId: 20, phone: 20 });
+export const TECHNICIAN_REGISTRATION_LIMITS = Object.freeze({ name: 50, nationalId: 20, phone: 20, trade: 40 });
 
 // The one approval path. Distinct from the generic lifecycle table above: it
 // may start from any open status and always ends Completed.
@@ -255,8 +255,9 @@ export function parseTechnicianPayload(input) {
   if (national_id.length < 6 || national_id.length > idMax || !NATIONAL_ID_PATTERN.test(national_id)) {
     return { ok: false, message: `National ID must be 6 to ${idMax} letters, digits, spaces or dashes.` };
   }
-  if (!TECHNICIAN_TRADES.includes(body.trade)) {
-    return { ok: false, message: `Trade must be one of: ${TECHNICIAN_TRADES.join(", ")}.` };
+  const trade = tradeName(body.trade);
+  if (!trade) {
+    return { ok: false, message: "Choose the trade, or type it in 2 to 40 letters." };
   }
   if (!WORKER_TYPES.includes(body.worker_type)) {
     return { ok: false, message: `Worker type must be one of: ${WORKER_TYPES.join(", ")}.` };
@@ -266,7 +267,7 @@ export function parseTechnicianPayload(input) {
   if (phone_number.length > phoneMax || digits.length < 7 || !PHONE_PATTERN.test(phone_number)) {
     return { ok: false, message: `Phone number must have 7 or more digits (up to ${phoneMax} characters).` };
   }
-  return { ok: true, value: { first_name, last_name, national_id, trade: body.trade, worker_type: body.worker_type, phone_number } };
+  return { ok: true, value: { first_name, last_name, national_id, trade, worker_type: body.worker_type, phone_number } };
 }
 
 // Generated text. The national ID is deliberately never part of it: subject and
