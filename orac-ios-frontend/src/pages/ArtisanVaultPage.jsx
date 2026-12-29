@@ -1,5 +1,4 @@
 import React, { useEffect, useState } from "react";
-import SelectOrOther from "../components/ui/SelectOrOther.jsx";
 import { artisans, technicianProfiles, documents } from "../api/client.js";
 import TechnicianChooser from "../components/TechnicianChooser.jsx";
 import { chooserStateFromResult } from "../lib/technicianChooserModel.js";
@@ -11,6 +10,9 @@ import { ErrorBanner, PageLoadingSkeleton } from "../components/PageStates.jsx";
 import Button from "../components/ui/Button.jsx";
 import Badge from "../components/ui/Badge.jsx";
 import SectionTitle from "../components/ui/SectionTitle.jsx";
+import Field from "../components/ui/Field.jsx";
+import Input from "../components/ui/Input.jsx";
+import SelectOrOther from "../components/ui/SelectOrOther.jsx";
 
 const TABS = [
   { id: "overview", label: "Overview & Expiry Alerts" },
@@ -379,8 +381,8 @@ export default function ArtisanVaultPage({ user }) {
                 </div>
                 <div>
                   <label htmlFor="artisan-target-mining-site" className="block text-sm font-medium text-gray-700 dark:text-gray-300">Target Mining Site</label>
-                  <SelectOrOther id="artisan-target-mining-site" ariaLabel="Mine site" value={gateTest.mine_site} options={MINE_SITES} maxLength={60} required
-                  onChange={(value) => setGateTest({ ...gateTest, mine_site: value })} />
+                  <SelectOrOther id="artisan-target-mining-site" ariaLabel="Mine site" value={gateTest.mine_site} options={MINE_SITES} maxLength={60}
+                  onChange={(next) => setGateTest({ ...gateTest, mine_site: next })} />
                 </div>
               </div>
 
@@ -410,78 +412,59 @@ export default function ArtisanVaultPage({ user }) {
         </div>
       )}
 
-      {/* Register Qualification Modal */}
+      {/* Register Qualification Modal. Layout only: shared Field/Input/Select controls in a dialog wide enough
+          for two columns. Ids, values, option lists, required attributes and the request are unchanged. */}
       {qualModalOpen && (
-        <Modal isOpen={qualModalOpen} title="Register Artisan Qualification in Vault" onClose={() => setQualModalOpen(false)}>
-          <form onSubmit={handleCreateQual} className="space-y-4">
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-              <div className="md:col-span-2">
-                <TechnicianChooser idField="artisan-technician-id-2" nameField="artisan-technician-name" chooser={chooser} onRetry={loadTechnicians}
-                  value={{ technician_id: qualForm.technician_id, technician_name: qualForm.technician_name }}
-                  onChange={(picked) => setQualForm({ ...qualForm, ...picked })} />
-              </div>
-            </div>
+        <Modal isOpen={qualModalOpen} title="Register Artisan Qualification in Vault" onClose={() => setQualModalOpen(false)} size="xl">
+          <form onSubmit={handleCreateQual} className="space-y-5">
+            <TechnicianChooser idField="artisan-technician-id-2" nameField="artisan-technician-name" chooser={chooser} onRetry={loadTechnicians}
+              value={{ technician_id: qualForm.technician_id, technician_name: qualForm.technician_name }}
+              onChange={(picked) => setQualForm({ ...qualForm, ...picked })} />
 
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-              <div>
-                <label htmlFor="artisan-trade-discipline" className="block text-sm font-medium text-gray-700 dark:text-gray-300">Trade Discipline</label>
-                <SelectOrOther id="artisan-trade-discipline" ariaLabel="Trade discipline" value={qualForm.trade_discipline} options={TRADE_DISCIPLINES} maxLength={60} required
-                  onChange={(value) => setQualForm({ ...qualForm, trade_discipline: value })} />
-              </div>
-              <div>
-                <label htmlFor="artisan-qualification-type" className="block text-sm font-medium text-gray-700 dark:text-gray-300">Qualification Type</label>
-                <SelectOrOther id="artisan-qualification-type" ariaLabel="Qualification type" value={qualForm.qualification_type} options={QUALIFICATION_TYPES} maxLength={60} required
-                  onChange={(value) => setQualForm({ ...qualForm, qualification_type: value })} />
-              </div>
-            </div>
-
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-              <div>
-                <label htmlFor="artisan-certificate-number" className="block text-sm font-medium text-gray-700 dark:text-gray-300">Certificate Number</label>
-                <input id="artisan-certificate-number"
+            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+              <Field id="artisan-trade-discipline" label="Trade Discipline">
+                <SelectOrOther id="artisan-trade-discipline" ariaLabel="Trade discipline" value={qualForm.trade_discipline} options={TRADE_DISCIPLINES} maxLength={60}
+                  onChange={(next) => setQualForm({ ...qualForm, trade_discipline: next })} />
+              </Field>
+              <Field id="artisan-qualification-type" label="Qualification Type">
+                <SelectOrOther id="artisan-qualification-type" ariaLabel="Qualification type" value={qualForm.qualification_type} options={QUALIFICATION_TYPES} maxLength={60}
+                  onChange={(next) => setQualForm({ ...qualForm, qualification_type: next })} />
+              </Field>
+              <Field id="artisan-certificate-number" label="Certificate Number" required>
+                <Input id="artisan-certificate-number"
                   type="text"
                   required
                   value={qualForm.certificate_number}
                   onChange={(e) => setQualForm({ ...qualForm, certificate_number: e.target.value })}
-                  className="mt-1 block w-full rounded-md border border-gray-300 dark:border-gray-700 bg-white dark:bg-gray-800 px-3 py-2 text-sm text-gray-900 dark:text-white"
                 />
-              </div>
-              <div>
-                <label htmlFor="artisan-issuing-authority" className="block text-sm font-medium text-gray-700 dark:text-gray-300">Issuing Authority</label>
-                <input id="artisan-issuing-authority"
+              </Field>
+              <Field id="artisan-issuing-authority" label="Issuing Authority" required>
+                <Input id="artisan-issuing-authority"
                   type="text"
                   required
                   value={qualForm.issuing_authority}
                   onChange={(e) => setQualForm({ ...qualForm, issuing_authority: e.target.value })}
-                  className="mt-1 block w-full rounded-md border border-gray-300 dark:border-gray-700 bg-white dark:bg-gray-800 px-3 py-2 text-sm text-gray-900 dark:text-white"
                 />
-              </div>
-            </div>
-
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-              <div>
-                <label htmlFor="artisan-issue-date" className="block text-sm font-medium text-gray-700 dark:text-gray-300">Issue Date</label>
-                <input id="artisan-issue-date"
+              </Field>
+              <Field id="artisan-issue-date" label="Issue Date" required>
+                <Input id="artisan-issue-date"
                   type="date"
                   required
                   value={qualForm.issue_date}
                   onChange={(e) => setQualForm({ ...qualForm, issue_date: e.target.value })}
-                  className="mt-1 block w-full rounded-md border border-gray-300 dark:border-gray-700 bg-white dark:bg-gray-800 px-3 py-2 text-sm text-gray-900 dark:text-white"
                 />
-              </div>
-              <div>
-                <label htmlFor="artisan-expiry-date" className="block text-sm font-medium text-gray-700 dark:text-gray-300">Expiry Date</label>
-                <input id="artisan-expiry-date"
+              </Field>
+              <Field id="artisan-expiry-date" label="Expiry Date" required>
+                <Input id="artisan-expiry-date"
                   type="date"
                   required
                   value={qualForm.expiry_date}
                   onChange={(e) => setQualForm({ ...qualForm, expiry_date: e.target.value })}
-                  className="mt-1 block w-full rounded-md border border-gray-300 dark:border-gray-700 bg-white dark:bg-gray-800 px-3 py-2 text-sm text-gray-900 dark:text-white"
                 />
-              </div>
+              </Field>
             </div>
 
-            <div className="flex justify-end space-x-3 pt-4 border-t border-gray-200 dark:border-gray-700">
+            <div className="flex flex-wrap justify-end gap-3 border-t border-orac-border-default pt-4">
               <Button variant="secondary" onClick={() => setQualModalOpen(false)}>
                 Cancel
               </Button>
@@ -493,72 +476,57 @@ export default function ArtisanVaultPage({ user }) {
         </Modal>
       )}
 
-      {/* Record Mine Induction Modal */}
+      {/* Record Mine Induction Modal (same layout-only treatment). */}
       {indModalOpen && (
-        <Modal isOpen={indModalOpen} title="Record Mine Site Induction" onClose={() => setIndModalOpen(false)}>
-          <form onSubmit={handleRecordInd} className="space-y-4">
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-              <div className="md:col-span-2">
-                <TechnicianChooser idField="artisan-technician-id-3" nameField="artisan-technician-name-2" chooser={chooser} onRetry={loadTechnicians}
-                  value={{ technician_id: indForm.technician_id, technician_name: indForm.technician_name }}
-                  onChange={(picked) => setIndForm({ ...indForm, ...picked })} />
-              </div>
-            </div>
+        <Modal isOpen={indModalOpen} title="Record Mine Site Induction" onClose={() => setIndModalOpen(false)} size="xl">
+          <form onSubmit={handleRecordInd} className="space-y-5">
+            <TechnicianChooser idField="artisan-technician-id-3" nameField="artisan-technician-name-2" chooser={chooser} onRetry={loadTechnicians}
+              value={{ technician_id: indForm.technician_id, technician_name: indForm.technician_name }}
+              onChange={(picked) => setIndForm({ ...indForm, ...picked })} />
 
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-              <div>
-                <label htmlFor="artisan-mining-site" className="block text-sm font-medium text-gray-700 dark:text-gray-300">Mining Site</label>
-                <SelectOrOther id="artisan-mining-site" ariaLabel="Mine site" value={indForm.mine_site} options={MINE_SITES} maxLength={60} required
-                  onChange={(value) => setIndForm({ ...indForm, mine_site: value })} />
-              </div>
-              <div>
-                <label htmlFor="artisan-induction-card-number" className="block text-sm font-medium text-gray-700 dark:text-gray-300">Induction Card Number</label>
-                <input id="artisan-induction-card-number"
+            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+              <Field id="artisan-mining-site" label="Mining Site">
+                <SelectOrOther id="artisan-mining-site" ariaLabel="Mine site" value={indForm.mine_site} options={MINE_SITES} maxLength={60}
+                  onChange={(next) => setIndForm({ ...indForm, mine_site: next })} />
+              </Field>
+              <Field id="artisan-induction-card-number" label="Induction Card Number" required>
+                <Input id="artisan-induction-card-number"
                   type="text"
                   required
                   value={indForm.induction_card_number}
                   onChange={(e) => setIndForm({ ...indForm, induction_card_number: e.target.value })}
-                  className="mt-1 block w-full rounded-md border border-gray-300 dark:border-gray-700 bg-white dark:bg-gray-800 px-3 py-2 text-sm text-gray-900 dark:text-white"
                 />
-              </div>
-            </div>
-
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-              <div>
-                <label htmlFor="artisan-induction-date" className="block text-sm font-medium text-gray-700 dark:text-gray-300">Induction Date</label>
-                <input id="artisan-induction-date"
+              </Field>
+              <Field id="artisan-induction-date" label="Induction Date" required>
+                <Input id="artisan-induction-date"
                   type="date"
                   required
                   value={indForm.induction_date}
                   onChange={(e) => setIndForm({ ...indForm, induction_date: e.target.value })}
-                  className="mt-1 block w-full rounded-md border border-gray-300 dark:border-gray-700 bg-white dark:bg-gray-800 px-3 py-2 text-sm text-gray-900 dark:text-white"
                 />
-              </div>
-              <div>
-                <label htmlFor="artisan-expiry-date-2" className="block text-sm font-medium text-gray-700 dark:text-gray-300">Expiry Date</label>
-                <input id="artisan-expiry-date-2"
+              </Field>
+              <Field id="artisan-expiry-date-2" label="Expiry Date" required>
+                <Input id="artisan-expiry-date-2"
                   type="date"
                   required
                   value={indForm.expiry_date}
                   onChange={(e) => setIndForm({ ...indForm, expiry_date: e.target.value })}
-                  className="mt-1 block w-full rounded-md border border-gray-300 dark:border-gray-700 bg-white dark:bg-gray-800 px-3 py-2 text-sm text-gray-900 dark:text-white"
                 />
-              </div>
+              </Field>
             </div>
 
-            <div className="pt-2">
-              <label className="flex items-center space-x-3 text-sm text-gray-800 dark:text-gray-200">
-                <input
-                  type="checkbox"
-                  checked={indForm.medical_fit_to_work_pass}
-                  onChange={(e) => setIndForm({ ...indForm, medical_fit_to_work_pass: e.target.checked })}
-                  className="rounded border-gray-300 text-emerald-600 focus:ring-orac-blue"
-                />
-                <span>Certified Medical Fitness-to-Work Clearance Passed</span>
-              </label>
-            </div>
+            {/* The whole row is the click target (at least 44px tall), not only the small box. */}
+            <label className="flex min-h-11 cursor-pointer items-center gap-3 rounded-lg border border-orac-border-default bg-orac-surface px-3 py-2 text-ux-body text-orac-text-primary">
+              <input
+                type="checkbox"
+                checked={indForm.medical_fit_to_work_pass}
+                onChange={(e) => setIndForm({ ...indForm, medical_fit_to_work_pass: e.target.checked })}
+                className="h-5 w-5 shrink-0 rounded border-orac-border-strong accent-orac-accent-strong"
+              />
+              <span>Certified Medical Fitness-to-Work Clearance Passed</span>
+            </label>
 
-            <div className="flex justify-end space-x-3 pt-4 border-t border-gray-200 dark:border-gray-700">
+            <div className="flex flex-wrap justify-end gap-3 border-t border-orac-border-default pt-4">
               <Button variant="secondary" onClick={() => setIndModalOpen(false)}>
                 Cancel
               </Button>

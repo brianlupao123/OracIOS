@@ -5,7 +5,6 @@ import Button from "../../components/ui/Button.jsx";
 import React, { useCallback, useEffect, useState } from "react";
 import { asList, isIsoDate } from "./model.js";
 
-const btn = "min-h-11 rounded-md border border-orac-border-default px-3 py-2 text-ux-body font-medium text-orac-text-primary hover:bg-orac-surface-muted disabled:opacity-50";
 const field = "min-h-11 rounded-lg border border-orac-border-default bg-orac-surface px-3 py-2 text-ux-body";
 const STATUSES = ["active", "on_leave", "suspended", "ended"];
 
@@ -18,6 +17,7 @@ export default function HrEmploymentPanel({ api }) {
     try { setRows(asList(await api.employment())); } catch (err) { setMsg({ text: err.message, error: true }); }
   }, [api]);
   useEffect(() => { load(); }, [load]);
+  const canAdd = Boolean(form.staff_id) && isIsoDate(form.starts_on);
   const clean = (o) => Object.fromEntries(Object.entries(o).filter(([, v]) => v !== ""));
   async function save() {
     try { await api.createEmployment(clean(form)); setMsg({ text: "Employment record added.", error: false }); await load(); }
@@ -31,15 +31,30 @@ export default function HrEmploymentPanel({ api }) {
     <div className="space-y-4" data-evidence="hr-employment-panel">
       <p className="rounded-lg border border-orac-border-default bg-orac-surface-muted px-4 py-3 text-ux-body text-orac-text-primary">Employment records are private to HR and Admin. Ending or suspending one removes office access without changing appointment history.</p>
       {msg.text && <p role="status" className={`rounded-lg border px-4 py-3 text-ux-body ${msg.error ? "border-orac-border-default bg-orac-surface-muted text-orac-danger-text" : "border-orac-border-default bg-orac-surface-muted text-orac-text-primary"}`}>{msg.text}</p>}
-      <div className="flex flex-wrap items-end gap-3">
-        {/* Each field has a visible label: two unlabelled date boxes cannot be told apart. */}
-        <Field id="hr-employment-staff-id" label="Staff ID"><Input id="hr-employment-staff-id" value={form.staff_id} onChange={(e) => setForm({ ...form, staff_id: e.target.value })} className={field} /></Field>
-        <Field id="hr-employment-starts-on" label="Start date"><Input id="hr-employment-starts-on" type="date" value={form.starts_on} onChange={(e) => setForm({ ...form, starts_on: e.target.value })} className={field} /></Field>
-        <Field id="hr-employment-ends-on" label="End date (if known)"><Input id="hr-employment-ends-on" type="date" value={form.ends_on} onChange={(e) => setForm({ ...form, ends_on: e.target.value })} className={field} /></Field>
-        <Field id="hr-employment-status" label="Status"><Select id="hr-employment-status" value={form.status} onChange={(e) => setForm({ ...form, status: e.target.value })} className={field}>{STATUSES.map((s) => <option key={s} value={s}>{s}</option>)}</Select></Field>
-        <Field id="hr-employment-type" label="Employment type"><Select id="hr-employment-type" value={form.employment_type} onChange={(e) => setForm({ ...form, employment_type: e.target.value })} className={field}><option value="">Choose…</option><option value="permanent">permanent</option><option value="contractor">contractor</option></Select></Field>
-        <Field id="hr-employment-note" label="HR note (private)"><Input id="hr-employment-note" value={form.hr_note} onChange={(e) => setForm({ ...form, hr_note: e.target.value })} className={field} /></Field>
-        <Button type="button" className={btn} disabled={!form.staff_id || !isIsoDate(form.starts_on)} onClick={save}>Add record</Button>
+      {/* Layout only: one column on phones, two on tablets, three on wide screens, kept to a readable width.
+          The fields, values, request and the rule that enables Add record are unchanged. */}
+      <div className="max-w-4xl space-y-4">
+        <fieldset className="space-y-3">
+          <legend className="mb-1 text-ux-label font-semibold text-orac-text-primary">Who and when</legend>
+          {/* Each field has a visible label: two unlabelled date boxes cannot be told apart. */}
+          <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+            <Field id="hr-employment-staff-id" label="Staff ID"><Input id="hr-employment-staff-id" value={form.staff_id} onChange={(e) => setForm({ ...form, staff_id: e.target.value })} /></Field>
+            <Field id="hr-employment-starts-on" label="Start date"><Input id="hr-employment-starts-on" type="date" value={form.starts_on} onChange={(e) => setForm({ ...form, starts_on: e.target.value })} /></Field>
+            <Field id="hr-employment-ends-on" label="End date (if known)"><Input id="hr-employment-ends-on" type="date" value={form.ends_on} onChange={(e) => setForm({ ...form, ends_on: e.target.value })} /></Field>
+          </div>
+        </fieldset>
+        <fieldset className="space-y-3">
+          <legend className="mb-1 text-ux-label font-semibold text-orac-text-primary">Employment</legend>
+          <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+            <Field id="hr-employment-status" label="Status"><Select id="hr-employment-status" value={form.status} onChange={(e) => setForm({ ...form, status: e.target.value })}>{STATUSES.map((s) => <option key={s} value={s}>{s}</option>)}</Select></Field>
+            <Field id="hr-employment-type" label="Employment type"><Select id="hr-employment-type" value={form.employment_type} onChange={(e) => setForm({ ...form, employment_type: e.target.value })}><option value="">Choose…</option><option value="permanent">permanent</option><option value="contractor">contractor</option></Select></Field>
+            <div className="sm:col-span-2 lg:col-span-3"><Field id="hr-employment-note" label="HR note (private)"><Input id="hr-employment-note" value={form.hr_note} onChange={(e) => setForm({ ...form, hr_note: e.target.value })} /></Field></div>
+          </div>
+        </fieldset>
+        <div className="flex flex-wrap items-center gap-3 border-t border-orac-border-default pt-4">
+          <Button type="button" variant="primary" disabled={!canAdd} aria-describedby={canAdd ? undefined : "hr-employment-add-hint"} onClick={save}>Add record</Button>
+          {!canAdd && <p id="hr-employment-add-hint" className="text-ux-secondary text-orac-text-muted">Enter a Staff ID and a start date to add the record.</p>}
+        </div>
       </div>
       <ul className="space-y-2 text-ux-body">
         {rows.map((r) => (
