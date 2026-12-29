@@ -85,8 +85,10 @@ test("malformed registrations are refused with 400 and nothing is stored", () =>
     "national id too long": { request_type: TYPE, payload: { ...P, national_id: "1".repeat(21) } },
     "national id with symbols": { request_type: TYPE, payload: { ...P, national_id: "63/123456<A>" } },
     "national id is a number": { request_type: TYPE, payload: { ...P, national_id: 63123456 } },
-    "unknown trade": { request_type: TYPE, payload: { ...P, trade: "Astronaut" } },
-    "trade in the wrong case": { request_type: TYPE, payload: { ...P, trade: "welder" } },
+    "no trade": { request_type: TYPE, payload: { ...P, trade: " " } },
+    "trade with code in it": { request_type: TYPE, payload: { ...P, trade: "<b>Welder</b>" } },
+    "trade is a number": { request_type: TYPE, payload: { ...P, trade: 7 } },
+    "trade too long": { request_type: TYPE, payload: { ...P, trade: "W".repeat(41) } },
     "unknown worker type": { request_type: TYPE, payload: { ...P, worker_type: "temp" } },
     "worker type in the wrong case": { request_type: TYPE, payload: { ...P, worker_type: "Permanent" } },
     "phone too short": { request_type: TYPE, payload: { ...P, phone_number: "12345" } },
@@ -348,8 +350,19 @@ test("a registration cannot be completed by hand: only approval completes it", (
   }
 });
 
+// 29 Dec 2026: the project owner asked for "Other" wherever a list can be incomplete, so a trade can now be typed.
+// An Admin still approves every registration, and the account is always a Technician.
+test("a trade that is not in the list can be registered, and a listed one keeps its spelling", () => {
+  for (const [typed, stored] of [["welder", "Welder"], ["  Turner   and Machinist ", "Turner and Machinist"]]) {
+    const { db, store, id } = pending();
+    Object.assign(db.internal_work_requests[0].payload, { trade: typed });
+    assert.equal(approve(db, store, "u_admin", id).statusCode, 200);
+    assert.deepEqual([db.users.at(-1).trade, db.users.at(-1).role], [stored, "Technician"]);
+  }
+});
+
 test("damaged stored details cannot create an account", () => {
-  for (const damage of [{ trade: "Hacker" }, { worker_type: "owner" }, { national_id: "1" }, { first_name: "" }, { extra: "x" }]) {
+  for (const damage of [{ trade: "<script>" }, { trade: "" }, { worker_type: "owner" }, { national_id: "1" }, { first_name: "" }, { extra: "x" }]) {
     const { db, store, id } = pending();
     Object.assign(db.internal_work_requests[0].payload, damage);
     const usersBefore = db.users.length;

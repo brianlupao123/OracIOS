@@ -134,7 +134,7 @@ test("a Technician cannot raise a registration, and a bad payload is a 400 at th
   await withServer(buildApp(store), async (base) => {
     const asTech = await post(`${base}/internal-work-requests`, TECH, { request_type: "NEW_TECHNICIAN_REGISTRATION", payload: PAYLOAD });
     assert.equal(asTech.status, 403);
-    for (const payload of [{ ...PAYLOAD, trade: "Astronaut" }, { ...PAYLOAD, extra: 1 }, { ...PAYLOAD, phone_number: "1" }]) {
+    for (const payload of [{ ...PAYLOAD, trade: "<b>" }, { ...PAYLOAD, extra: 1 }, { ...PAYLOAD, phone_number: "1" }]) {
       const res = await post(`${base}/internal-work-requests`, SUPERVISOR, { request_type: "NEW_TECHNICIAN_REGISTRATION", payload });
       assert.equal(res.status, 400);
     }
