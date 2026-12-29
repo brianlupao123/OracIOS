@@ -3,8 +3,8 @@ import { publishedSellingEntries } from "./rateBooks.js";
 import { TECHNICIAN_TRADES } from "./trades.js";
 
 // Everything Sales can put on a quotation line, in one list: approved prices first, then stores items, vehicles and
-// trades that have no approved price yet. Costs, stock levels and catalog prices are never included: Sales has no
-// access to them. An item outside every list is quoted as "other", with its details typed in.
+// trades that have no approved price yet. Costs, stock levels and catalog prices are left out,
+// so a cost can never be quoted by mistake. An item outside every list is quoted as "other", with its details typed in.
 export const QUOTE_ITEM_SOURCES = Object.freeze(["stock", "catalog", "vehicle", "trade", "other"]);
 
 const text = (value) => String(value ?? "").trim();
