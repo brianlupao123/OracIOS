@@ -1,6 +1,7 @@
 import React from "react";
 import { Navigate } from "react-router-dom";
 
-export default function AccessDeniedPage() {
-  return <Navigate to="/" replace />;
+// A link the person cannot use still brings them Home. Home then says why (see returnNotice).
+export default function AccessDeniedPage({ reason = "not-found" }) {
+  return <Navigate to="/" replace state={{ returned: reason }} />;
 }

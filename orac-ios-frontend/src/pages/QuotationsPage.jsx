@@ -3,6 +3,7 @@ import PastelReferenceForm from "../components/PastelReferenceForm.jsx";
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import { admin, assistant, collections, communications, documents, quotes as quotesApi } from "../api/client.js";
+import { clientLabel, quotationEmailHeading } from "../clientNames.js";
 import PageHeaderBanner from "../components/PageHeaderBanner.jsx";
 import Modal from "../components/Modal.jsx";
 import RecordAnalysisModal from "../components/RecordAnalysisModal.jsx";
@@ -157,7 +158,7 @@ export default function QuotationsPage({ user }) {
 
   useEffect(() => { load(); }, [load]);
 
-  const clientName = useCallback((clientId) => clients.find((c) => c.id === clientId)?.name || clientId || "\u2014", [clients]);
+  const clientName = useCallback((clientId) => clientLabel(clients, clientId), [clients]);
   const linesFor = useCallback((quoteId) => lineItems.filter((line) => line.quotation_id === quoteId), [lineItems]);
 
   // The item list depends on the client, because a client can have its own prices. The server works it out.
@@ -443,9 +444,9 @@ export default function QuotationsPage({ user }) {
         throw new Error("Set a valid quotation contact on the client record before sending.");
       }
 
-      const subject = `ORAC Quotation ${quote.quote_number || quote.id} — ${clientName(quote.client_id)}`;
+      const { subject, greeting } = quotationEmailHeading(quote, client);
       const body = [
-        `Dear ${clientName(quote.client_id)},`,
+        greeting,
         "",
         `Please find attached Quotation ${quote.quote_number || quote.id} for your review.`,
         "",
@@ -598,6 +599,11 @@ export default function QuotationsPage({ user }) {
   }
 
   const buttonClass = "inline-flex min-h-11 items-center justify-center rounded-md border px-3 py-2 text-sm font-semibold transition-colors disabled:opacity-50";
+
+  // The preview uses the same words as the email that is sent.
+  const previewHeading = emailPreviewQuote
+    ? quotationEmailHeading(emailPreviewQuote, clients.find((c) => c.id === emailPreviewQuote.client_id))
+    : null;
 
   return (
     <div className="space-y-6">
@@ -1166,9 +1172,9 @@ export default function QuotationsPage({ user }) {
         recipientOptions={emailOptions}
         onRecipientChange={setSelectedRecipient}
         recipientMessage={recipientMessage}
-        subject={emailPreviewQuote ? `ORAC Quotation ${emailPreviewQuote.quote_number || emailPreviewQuote.id} — ${clientName(emailPreviewQuote.client_id)}` : ""}
+        subject={previewHeading?.subject || ""}
         bodyText={emailPreviewQuote ? [
-          `Dear ${clientName(emailPreviewQuote.client_id)},`,
+          previewHeading.greeting,
           "",
           `Please find attached Quotation ${emailPreviewQuote.quote_number || emailPreviewQuote.id} for your review.`,
           "",

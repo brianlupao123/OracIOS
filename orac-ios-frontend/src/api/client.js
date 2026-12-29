@@ -85,6 +85,16 @@ export const uatState = {
 // answer normally arrives first.
 export const REQUEST_TIMEOUT_MS = 60_000;
 
+export const BAD_RESPONSE_TEXT = "ORAC did not answer properly. It may be restarting. Please try again in a minute.";
+
+// "Internal server error." tells a person nothing they can act on. Clear server messages are kept.
+export function serverErrorText(status, message, method = "GET") {
+  if (status < 500 || !/^internal server error\.?$/i.test(String(message || "").trim())) return message;
+  return String(method).toUpperCase() === "GET"
+    ? "Something went wrong on our side. Please try again in a minute."
+    : "Something went wrong on our side, so your change may not have been saved. Refresh to check, then try again.";
+}
+
 async function request(path, options = {}) {
   if (UAT_STATE_MODE_ENABLED) {
     const mode = uatStateFromUrl();
@@ -153,12 +163,15 @@ async function request(path, options = {}) {
 
   const isJsonContent = !contentType || contentType.toLowerCase().includes("application/json");
   if (!isJsonContent || !body) {
+    // No status is set: this answer did not come from ORAC, so it must never count as "signed out" or "refused".
     const responseKind = rawBody.trimStart().startsWith("<") ? "HTML" : "non-JSON data";
-    throw new Error(`The service returned ${responseKind} instead of API data. Check the service connection and try again.`);
+    const error = new Error(BAD_RESPONSE_TEXT);
+    error.detail = `The service returned ${responseKind} instead of API data (HTTP ${res.status}).`; // for support
+    throw error;
   }
 
   if (!res.ok || body.success !== true) {
-    const message = body.message || `Request failed (${res.status})`;
+    const message = serverErrorText(res.status, body.message, options.method) || `Request failed (${res.status})`;
     if (res.status === 401) {
       // A rejected sign-in factor is not an expired authenticated session.
       if (!options.authFlow) notifySessionExpired();

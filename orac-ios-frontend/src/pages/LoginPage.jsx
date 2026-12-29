@@ -6,6 +6,7 @@ import ErrorSummary from "../components/ui/ErrorSummary.jsx";
 import { problemFor, validateLogin, withoutProblems } from "../authFormModel.js";
 import { Link, useNavigate } from "react-router-dom";
 import { auth } from "../api/client.js";
+import { signInErrorText } from "../plainErrors.js";
 import { totpEnrollmentUiEnabled } from "../totpFlags.js";
 import SessionExpiredBanner from "../components/SessionExpiredBanner.jsx";
 import AuthShell from "../components/ui/AuthShell.jsx";
@@ -79,7 +80,7 @@ export default function LoginPage({ onLogin, sessionExpired = false }) {
       navigate("/", { replace: true });
     } catch (err) {
       // Keep the populated fields available for a visible retry.
-      setError(err.message);
+      setError(signInErrorText(err));
       setBusy(false);
     }
   }
@@ -117,7 +118,7 @@ export default function LoginPage({ onLogin, sessionExpired = false }) {
               <p className="mt-2 text-ux-secondary text-orac-text-secondary sm:text-base">
                 {challenge
                   ? "Enter the 6-digit code from your authenticator app or use a recovery code."
-                  : "Enter your credentials to access your operational workspace."}
+                  : "Use your ORAC email address and password."}
               </p>
             </div>
 

@@ -6,6 +6,7 @@ import Button from "./ui/Button.jsx";
 import Badge from "./ui/Badge.jsx";
 import Field from "./ui/Field.jsx";
 import Input from "./ui/Input.jsx";
+import PasswordInput from "./ui/PasswordInput.jsx";
 import Select from "./ui/Select.jsx";
 import { ErrorBanner } from "./PageStates.jsx";
 import SelectOrOther from "./ui/SelectOrOther.jsx";
@@ -80,7 +81,7 @@ export default function AdminUserFormModal({ isOpen, data, clients, onClose, onS
           <Field id="user-name" label="Full name" required error={err("name")}><Input id="user-name" name="name" autoComplete="off" defaultValue={data?.name || ""} /></Field>
           <Field id="user-email" label="Email address" required error={err("email")}><Input id="user-email" name="email" type="email" autoComplete="off" defaultValue={data?.email || ""} /></Field>
           <Field id="user-password" label={isEdit ? "New password (optional)" : "Temporary password"} required={!isEdit} error={err("password")} hint="At least 10 characters. Share it securely; the person can change it through the reset flow">
-            <Input id="user-password" name="password" type="password" autoComplete="new-password" />
+            <PasswordInput id="user-password" name="password" autoComplete="new-password" />
           </Field>
         </fieldset>
 
