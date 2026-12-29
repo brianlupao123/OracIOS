@@ -11,6 +11,7 @@ import { ErrorBanner, PageEmptyState, PageLoadingSkeleton } from "../components/
 import RecordAnalysisModal from "../components/RecordAnalysisModal.jsx";
 import { recordAnalysisVisible } from "../recordAnalysisFlags.js";
 import {
+  requestedItemText,
   SERVICE_REQUEST_LIMITS, SERVICE_REQUEST_STATUSES, canConvertToLead,
   statusLabel, statusTone, triageActionsFor, urgencyLabel
 } from "../serviceRequestModel.js";
@@ -161,6 +162,12 @@ export default function ServiceRequestTriagePage({ canDraftQuote = false }) {
                 </div>
                 {surveysEnabled() && item.survey && <Appointment item={item} reload={load} />}
                 <p className="mt-3 whitespace-pre-wrap text-sm text-gray-800">{item.service_need}</p>
+                {item.requested_items?.length > 0 && (
+                  <ul aria-label="Items to quote" className="mt-2 list-disc pl-5 text-ux-body text-orac-text-primary">
+                    {item.requested_items.map((wanted, index) => <li key={index}>{requestedItemText(wanted)}</li>)}
+                  </ul>
+                )}
+                {item.other_location && <p className="mt-2 text-ux-body text-orac-text-primary">Site or equipment typed by the client: {item.other_location}</p>}
                 <dl className="mt-3 grid gap-x-6 gap-y-1 text-sm text-gray-600 sm:grid-cols-2 lg:grid-cols-4">
                   <div><dt className="inline font-medium">Urgency: </dt><dd className="inline">{urgencyLabel(item.urgency)}</dd></div>
                   <div><dt className="inline font-medium">Requested date: </dt><dd className="inline">{item.requested_date || "—"}</dd></div>

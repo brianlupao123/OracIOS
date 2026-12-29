@@ -21,6 +21,7 @@
 //    Node processes sharing one JSON file are NOT protected (pre-existing
 //    limit). PostgreSQL serialises across processes through SELECT ... FOR UPDATE.
 import { createHash } from "node:crypto";
+import { canonicalRequestedItems } from "./requestedItems.js";
 
 export const IDEMPOTENCY_HEADER = "Idempotency-Key";
 export const IDEMPOTENCY_REPLAY_HEADER = "Idempotency-Replayed";
@@ -80,7 +81,8 @@ export function canonicalLeadFields(body) {
     phone: String(body.phone || "").trim(),
     mine_site: String(body.mine_site || "").trim(),
     service_need: body.service_need,
-    urgency: String(body.urgency || "standard").trim()
+    urgency: String(body.urgency || "standard").trim(),
+    ...(body.requested_items?.length ? { requested_items: canonicalRequestedItems(body.requested_items) } : {})
   };
 }
 
@@ -91,7 +93,9 @@ export function leadRequestHash(fields) {
   const positional = [
     "lead.create.v1",
     fields.company_name, fields.contact_name, fields.email, fields.phone,
-    fields.mine_site, fields.service_need, fields.urgency
+    fields.mine_site, fields.service_need, fields.urgency,
+    // Added only when present, so enquiries without items keep the fingerprint they always had.
+    ...(fields.requested_items?.length ? [fields.requested_items.map((item) => [item.description, item.quantity, item.unit])] : [])
   ];
   return createHash("sha256").update(JSON.stringify(positional)).digest("hex");
 }

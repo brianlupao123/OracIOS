@@ -8,6 +8,7 @@ import {
   resolvePublishedRateEntry,
   commercialPolicyVerificationSummary
 } from "../rateBooks.js";
+import { readPriceList } from "../importers/priceListImport.js";
 
 function handleError(res, err) {
   return res.status(err.status || 400).json({
@@ -57,6 +58,17 @@ export function getCommercialPolicyVerification(req, res) {
   const actor = getActor(req);
   requirePermission(actor, "viewCommercialRateBooks");
   return res.json({ success: true, data: commercialPolicyVerificationSummary() });
+}
+
+// Reads a CSV price list and says what would be saved. Saving is a separate step (createRateBook).
+export function previewPriceList(req, res) {
+  const actor = getActor(req);
+  requirePermission(actor, "manageRateBooks");
+  try {
+    return res.json({ success: true, data: readPriceList(req.body?.csv_content) });
+  } catch (err) {
+    return handleError(res, err);
+  }
 }
 
 export function createRateBook(req, res) {

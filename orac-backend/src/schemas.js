@@ -1,4 +1,6 @@
 import { flag } from "./timesheetWorkflow.js";
+import { QUOTE_ITEM_SOURCES } from "./quoteItems.js";
+import { RequestedItemsSchema } from "./requestedItems.js";
 import { z } from "zod";
 import { roles } from "./permissions.js";
 import { SERVICE_REQUEST_URGENCIES, TRIAGE_DECISION_NAMES } from "./serviceRequestRules.js";
@@ -15,6 +17,9 @@ import {
 } from "./quoteCalculation.js";
 
 export const QuoteLineSchema = z.object({
+  // Which list the item came from (see quoteItems.js). Left out or "other" means its details were typed in.
+  item_source_type: z.enum(QUOTE_ITEM_SOURCES).optional(),
+  item_source_id: z.string().trim().min(1).max(128).optional(),
   rate_item_key: z.string().trim().min(1).max(128).optional(),
   rate_source_line_id: z.string().trim().min(1).max(128).optional(),
   catalog_item_id: z.string().nullable().optional(),
@@ -378,7 +383,8 @@ export const CreateLeadSchema = z.object({
   service_need: z.string().min(1, "Service need is required"),
   phone: z.string().optional(),
   mine_site: z.string().optional(),
-  urgency: z.string().optional()
+  urgency: z.string().optional(),
+  requested_items: RequestedItemsSchema.optional()
 });
 
 export const LoginSchema = z.object({
@@ -675,7 +681,9 @@ export const CreateServiceRequestSchema = z.strictObject({
   urgency: z.enum(SERVICE_REQUEST_URGENCIES, { message: "Urgency must be standard, planned_shutdown or urgent_downtime" }).optional(),
   mine_site_id: z.string().min(1).nullable().optional(),
   equipment_tag_id: z.string().min(1).nullable().optional(),
-  requested_date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "Requested date must be YYYY-MM-DD").nullable().optional()
+  requested_date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "Requested date must be YYYY-MM-DD").nullable().optional(),
+  other_location: z.string().trim().max(160, "The site or equipment can be up to 160 characters").nullable().optional(),
+  requested_items: RequestedItemsSchema.optional()
 });
 
 export const TriageServiceRequestSchema = z.strictObject({

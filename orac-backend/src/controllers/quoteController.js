@@ -9,6 +9,7 @@ import { calculateQuoteFinancials } from "../quoteCalculation.js";
 import { validateLeadLink } from "../recordTrail.js";
 import { linkedQuoteSite, resolveOwnedReferences } from "../serviceRequestRules.js";
 import { resolvePublishedRateEntry } from "../rateBooks.js";
+import { lineSource, quoteItemOptions } from "../quoteItems.js";
 import { isQuoteInSalesPortfolio } from "./coreController.js";
 import { recordCommunicationEvidence } from "../services/communicationAuditService.js";
 import { assertAcceptedQuoteEmail } from "../services/quotationEmailService.js";
@@ -136,7 +137,9 @@ function pricedQuoteLines(db, clientId, lines, existingLines = []) {
         ...line,
         unit_price: saved.unit_price,
         unit_of_measure: saved.unit_of_measure,
-        rate_book_version_id: saved.rate_book_version_id
+        rate_book_version_id: saved.rate_book_version_id,
+        rate_book_code: saved.rate_book_code,
+        rate_book_version_number: saved.rate_book_version_number
       };
     }
     const rate = resolvePublishedRateEntry(db, { client_id: clientId, item_key: line.rate_item_key });
@@ -150,16 +153,31 @@ function pricedQuoteLines(db, clientId, lines, existingLines = []) {
       ...line,
       unit_price: rate.entry.unit_rate_cents / 100,
       unit_of_measure: rate.entry.unit_of_measure,
-      rate_book_version_id: rate.rate_book_version_id
+      rate_book_version_id: rate.rate_book_version_id,
+      rate_book_code: rate.book_code,
+      rate_book_version_number: rate.version_number
     };
   });
 }
 
 function rateProvenance(line) {
   return line.rate_book_version_id
-    ? { rate_item_key: line.rate_item_key, rate_book_version_id: line.rate_book_version_id }
+    ? {
+        rate_item_key: line.rate_item_key, rate_book_version_id: line.rate_book_version_id,
+        ...(line.rate_book_code ? { rate_book_code: line.rate_book_code, rate_book_version_number: line.rate_book_version_number } : {})
+      }
     : {};
 }
+
+// GET /quote-item-options?client_id=  The items Sales can choose from on a quotation line.
+export const listQuoteItemOptions = (req, res) => {
+  requirePermission(getActor(req), "createQuote");
+  const clientId = String(req.query?.client_id || "").trim() || null;
+  if (clientId && !req.db.clients.some((client) => client.id === clientId)) {
+    return res.status(404).json({ success: false, message: "Client not found." });
+  }
+  return res.json({ success: true, data: quoteItemOptions(req.db, { clientId }) });
+};
 
 export const createQuote = (req, res) => {
   const actor = getActor(req);
@@ -191,7 +209,9 @@ export const createQuote = (req, res) => {
   }
   const taxConfiguration = resolveQuoteTaxConfiguration(req.db, body);
   let financials;
+  let sources;
   try {
+    sources = body.lines.map((line) => lineSource(req.db, line));
     financials = calculateQuoteFinancials({
       lines: pricedQuoteLines(req.db, client.id, body.lines),
       discountPercent: body.discount_percent ?? 0,
@@ -202,10 +222,11 @@ export const createQuote = (req, res) => {
     return res.status(400).json({ success: false, message: error.message });
   }
 
-  const lines = financials.lines.map((line) => {
+  const lines = financials.lines.map((line, index) => {
     return {
       id: req.store.id("ql"),
       ...rateProvenance(line),
+      ...sources[index],
       catalog_item_id: line.catalog_item_id || null,
       description: line.description,
       quantity: line.quantity,
@@ -437,7 +458,9 @@ export const updateQuote = (req, res) => {
   const taxConfiguration = resolveQuoteTaxConfiguration(req.db, body);
   const existingLines = req.db.quote_lines.filter((line) => line.quotation_id === quote.id);
   let financials;
+  let sources = [];
   try {
+    sources = (body.lines || []).map((line) => lineSource(req.db, line, existingLines));
     financials = calculateQuoteFinancials({
       lines: body.lines ? pricedQuoteLines(req.db, quote.client_id, body.lines, existingLines) : existingLines,
       discountPercent: body.discount_percent ?? quote.discount_percent ?? 0,
@@ -465,10 +488,11 @@ export const updateQuote = (req, res) => {
     req.db.quote_lines = req.db.quote_lines.filter(l => l.quotation_id !== quote.id);
     
     // Add new lines
-    const newLines = financials.lines.map((line) => ({
+    const newLines = financials.lines.map((line, index) => ({
       id: req.store.id("ql"),
       quotation_id: quote.id,
       ...rateProvenance(line),
+      ...sources[index],
       catalog_item_id: line.catalog_item_id || null,
       description: line.description,
       quantity: line.quantity,

@@ -11,9 +11,10 @@ import { ErrorBanner, PageEmptyState } from "./PageStates.jsx";
 import Button from "./ui/Button.jsx";
 import Field from "./ui/Field.jsx";
 import Select from "./ui/Select.jsx";
+import RequestedItemsEditor from "./RequestedItemsEditor.jsx";
 import {
   EMPTY_SERVICE_REQUEST_FORM, SERVICE_REQUEST_LIMITS, SERVICE_REQUEST_URGENCY_OPTIONS,
-  buildServiceRequestPayload, clientStatusLabel, selectServiceRequestSite, statusTone, urgencyLabel, validateServiceRequestForm
+  buildServiceRequestPayload, clientStatusLabel, requestedItemText, selectServiceRequestSite, statusTone, urgencyLabel, validateServiceRequestForm
 } from "../serviceRequestModel.js";
 
 // Client Viewer request form + the caller's own requests. The server derives the
@@ -73,7 +74,8 @@ export default function ServiceRequestPanel() {
     try {
       if (technical) {
         if (!form.mine_site_id || !form.equipment_tag_id || !time) throw new Error("Choose the site, equipment and preferred time.");
-        const { requested_date, ...details } = buildServiceRequestPayload(form);
+        // A survey is a visit. It has no items to price and always uses a saved site.
+        const { requested_date, requested_items, other_location, ...details } = buildServiceRequestPayload(form);
         const body = { ...details, scheduled_at: time };
         const signature = JSON.stringify(body);
         if (retry.current?.signature !== signature) retry.current = { signature, id: crypto.randomUUID() };
@@ -114,6 +116,7 @@ export default function ServiceRequestPanel() {
             <label htmlFor="sr-need" className={labelClass}>What do you need?</label>
             <textarea id="sr-need" rows={4} value={form.service_need} onChange={update("service_need")} maxLength={SERVICE_REQUEST_LIMITS.serviceNeed} placeholder="Describe the work, the equipment and any site constraints." className={fieldClass} required />
           </div>
+          {!technical && <RequestedItemsEditor items={form.requested_items} disabled={submitting} onChange={(items) => setForm((current) => ({ ...current, requested_items: items }))} />}
           {locationsError ? (
             <div className="space-y-2">
               <p role="status" className="text-ux-secondary text-orac-text-muted">{locationsError} You can describe the site or equipment in your request.</p>
@@ -143,6 +146,11 @@ export default function ServiceRequestPanel() {
                 </Field>
               )}
             </>
+          )}
+          {!technical && (
+            <Field id="sr-other-location" label="Other site or equipment (optional)" hint="Use this if it is not in the lists above.">
+              <Input id="sr-other-location" value={form.other_location} onChange={update("other_location")} maxLength={160} disabled={submitting} />
+            </Field>
           )}
           <div>
             <label htmlFor="sr-urgency" className={labelClass}>Urgency</label>
@@ -193,6 +201,8 @@ export default function ServiceRequestPanel() {
                   {surveysEnabled() && item.survey && <Appointment item={item} />}
                   {item.mine_site_name && <span className="block text-ux-secondary font-normal text-orac-text-muted">Site: {item.mine_site_name}</span>}
                   {item.equipment_tag_code && <span className="block text-ux-secondary font-normal text-orac-text-muted">Equipment: {item.equipment_tag_code}</span>}
+                  {item.other_location && <span className="block text-ux-secondary font-normal text-orac-text-muted">Site or equipment: {item.other_location}</span>}
+                  {(item.requested_items || []).map((wanted, index) => <span key={index} className="block text-ux-secondary font-normal text-orac-text-muted">{requestedItemText(wanted)}</span>)}
                 </td>
                 <td className="px-4 py-2.5 text-gray-600">{urgencyLabel(item.urgency)}</td>
                 <td className="px-4 py-2.5 text-gray-500">{item.requested_date || "—"}</td>

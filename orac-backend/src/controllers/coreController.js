@@ -471,6 +471,7 @@ export const createLead = (req, res) => {
     mine_site: fields.mine_site,
     service_need: fields.service_need,
     urgency: fields.urgency,
+    ...(fields.requested_items ? { requested_items: fields.requested_items } : {}),
     status: "New",
     created_at: new Date(nowMs).toISOString()
   };

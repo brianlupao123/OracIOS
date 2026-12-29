@@ -5,7 +5,9 @@ import Field from "./ui/Field.jsx";
 import Input from "./ui/Input.jsx";
 import Select from "./ui/Select.jsx";
 import DataTable from "./DataTable.jsx";
+import PriceListImport from "./PriceListImport.jsx";
 import { rateBooks } from "../api/client.js";
+import { describePriceListChange, versionInUse } from "../priceListModel.js";
 import { formatAmount } from "../quoteModel.js";
 
 const BOOK_KIND_LABELS = {
@@ -45,6 +47,7 @@ export default function RateBooksPanel({ user, clients = [] }) {
   const [notice, setNotice] = useState("");
   const [kindFilter, setKindFilter] = useState("all");
   const [showForm, setShowForm] = useState(false);
+  const [showImport, setShowImport] = useState(false);
   const [form, setForm] = useState(EMPTY_FORM);
   const [busyId, setBusyId] = useState("");
 
@@ -154,6 +157,13 @@ export default function RateBooksPanel({ user, clients = [] }) {
     "Actions"
   ];
 
+  const renderEntry = (row, e) => (
+    <div key={`${e.item_key}-${e.pricing_basis}-${e.unit_of_measure}`}>
+      {e.item_key} ({e.pricing_basis}): USD {formatAmount(e.unit_rate)}/{e.unit_of_measure}
+      {row.book_kind !== "commercial_selling" ? ` \u00b7 OT ${e.ot_15_multiplier}x/${e.ot_20_multiplier}x` : " \u00b7 OT 1.0x"}
+    </div>
+  );
+
   const renderRateBookRow = (row) => (
     <tr key={row.id} className="border-t border-orac-border-default">
       <td className="px-4 py-3 align-top">
@@ -174,12 +184,14 @@ export default function RateBooksPanel({ user, clients = [] }) {
         </span>
       </td>
       <td className="px-4 py-3 align-top space-y-0.5 text-ux-caption text-orac-text-primary">
-        {(row.entries || []).slice(0, 3).map((e) => (
-          <div key={`${e.item_key}-${e.pricing_basis}`}>
-            {e.item_key} ({e.pricing_basis}): USD {formatAmount(e.unit_rate)}/{e.unit_of_measure}
-            {row.book_kind !== "commercial_selling" ? ` \u00b7 OT ${e.ot_15_multiplier}x/${e.ot_20_multiplier}x` : " \u00b7 OT 1.0x"}
-          </div>
-        ))}
+        {(row.entries || []).slice(0, 3).map((e) => renderEntry(row, e))}
+        {(row.entries || []).length > 3 && (
+          <details>
+            <summary className="min-h-11 cursor-pointer py-2.5 font-medium">Show all {row.entries.length} items</summary>
+            <div className="max-h-72 space-y-0.5 overflow-y-auto">{row.entries.slice(3).map((e) => renderEntry(row, e))}</div>
+          </details>
+        )}
+        {["draft", "reviewed"].includes(row.status) && <p className="font-medium text-orac-warning-text">{describePriceListChange(versionInUse(books, row), row)}</p>}
       </td>
       <td className="px-4 py-3 align-top space-y-1">
         <Badge tone={STATUS_TONE[row.status] || "neutral"}>{row.status}</Badge>
@@ -243,6 +255,11 @@ export default function RateBooksPanel({ user, clients = [] }) {
             {canViewInternal && <option value="payroll_wage">Payroll Wage</option>}
           </Select>
           {canManage && (
+            <Button variant="secondary" size="sm" aria-expanded={showImport} onClick={() => setShowImport((v) => !v)}>
+              {showImport ? "Close import" : "Import a price list"}
+            </Button>
+          )}
+          {canManage && (
             <Button
               variant={showForm ? "secondary" : "primary"}
               size="sm"
@@ -280,6 +297,10 @@ export default function RateBooksPanel({ user, clients = [] }) {
             <span className="font-semibold text-orac-text-primary">History Protection:</span> New versions never mutate issued invoices
           </div>
         </div>
+      )}
+
+      {showImport && canManage && (
+        <PriceListImport clients={clients} onSaved={(message) => { setShowImport(false); setError(""); setNotice(message); load(); }} />
       )}
 
       {showForm && canManage && (

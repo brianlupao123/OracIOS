@@ -14,11 +14,13 @@ export const QUOTE_STATUSES = Object.freeze([
 ]);
 
 export const APPROVED_UNITS_OF_MEASURE = Object.freeze([
-  "hours", "days", "metres", "m2", "m²", "m3", "m³", "kg", "tonnes", "each", "lot", "set"
+  "hours", "days", "metres", "m2", "m²", "m3", "m³", "kg", "tonnes", "each", "lot", "set",
+  "litres", "km", "trips", "shifts", "weeks", "months", "bags", "rolls", "pairs"
 ]);
 
 export const CANONICAL_UNITS_OF_MEASURE = Object.freeze([
-  "hours", "days", "metres", "m²", "m³", "kg", "tonnes", "each", "lot", "set"
+  "hours", "days", "metres", "m²", "m³", "kg", "tonnes", "each", "lot", "set",
+  "litres", "km", "trips", "shifts", "weeks", "months", "bags", "rolls", "pairs"
 ]);
 
 export const COST_TYPES = Object.freeze([
@@ -152,7 +154,8 @@ export function buildCreateQuotePayload(form = {}) {
   const payload = { client_id: String(form.client_id || ""), lines: buildLinesPayload(form.lines) };
   const equipmentTagId = String(form.equipment_tag_id || "").trim();
   if (equipmentTagId) payload.equipment_tag_id = equipmentTagId;
-  const sourceLeadId = String(form.source_lead_id || "").trim();
+  // A website enquiry has no client yet. Its link is added once Sales has chosen the client.
+  const sourceLeadId = String(form.source_lead_id || (payload.client_id && form.unlinked_lead_id) || "").trim();
   if (sourceLeadId) payload.source_lead_id = sourceLeadId;
   if (form.currency) payload.currency = form.currency;
   else if (form.tax_status || form.work_packages || form.scope_summary) payload.currency = "USD";
@@ -218,8 +221,91 @@ function buildLinesPayload(lines) {
     if (line?.item_type) item.item_type = line.item_type;
     if (line?.rate_item_key) item.rate_item_key = line.rate_item_key;
     if (line?.rate_item_key && line?.rate_source_line_id) item.rate_source_line_id = line.rate_source_line_id;
+    if (!line?.rate_item_key && line?.item_source_type && line.item_source_type !== "price_list") {
+      item.item_source_type = line.item_source_type;
+      if (line.item_source_id) item.item_source_id = line.item_source_id;
+    }
     return item;
   });
+}
+
+// ── Items on a line ─────────────────────────────────────────────────────────
+export const quoteItemKey = (item) => `${item.type}:${item.id}`;
+
+export function quoteItemKeyOfLine(line) {
+  if (line?.rate_source_line_id) return "saved";
+  if (line?.rate_item_key) return `price_list:${line.rate_item_key}`;
+  return line?.item_source_type && line.item_source_type !== "other" ? `${line.item_source_type}:${line.item_source_id}` : "";
+}
+
+// Choosing an item fills in its details. Only an approved price list fills in a price: for any other item the price
+// goes back to zero, so a price typed for one item can never stay behind on another.
+export function applyQuoteItem(line, item) {
+  const priced = item.type === "price_list";
+  return {
+    ...line,
+    rate_item_key: priced ? item.id : "", rate_source_line_id: "",
+    item_source_type: item.type, item_source_id: priced ? "" : item.id, item_code: item.code || "",
+    description: item.description, unit_of_measure: item.unit_of_measure, cost_type: item.cost_type,
+    resource_role: item.resource_role || "", unit_price: priced ? item.unit_price : 0,
+    unit_to_check: item.unit_to_check || ""
+  };
+}
+
+// "Other": nothing is filled in. What Sales already typed stays, but not the price of the item it replaces.
+export function chooseOtherItem(line) {
+  const hadItem = Boolean(quoteItemKeyOfLine(line));
+  return {
+    ...line, rate_item_key: "", rate_source_line_id: "", item_source_type: "other", item_source_id: "", item_code: "", unit_to_check: "",
+    ...(hadItem ? { unit_price: 0 } : {})
+  };
+}
+
+const sameText = (a, b) => String(a || "").trim().toLowerCase() === String(b || "").trim().toLowerCase();
+const knownUnit = (unit) => CANONICAL_UNITS_OF_MEASURE.find((name) => sameText(name, unit)) || "";
+
+// Fills in lines the client worded exactly as one item's code or description, in the same unit. Anything less certain
+// is left for Sales to choose.
+export function matchRequestedItems(lines, items) {
+  return lines.map((line) => {
+    if (!line.requested_text || line.item_source_type || line.rate_item_key) return line;
+    const found = items.filter((item) => (sameText(item.code, line.description) || sameText(item.description, line.description))
+      && (!line.requested_unit || sameText(item.unit_of_measure, line.requested_unit)));
+    return found.length === 1 ? applyQuoteItem(line, found[0]) : line;
+  });
+}
+
+// The client asked in one unit and the line is priced in another: the quantity must be checked.
+export const unitDiffers = (line) => Boolean(line?.requested_unit && !sameText(line.requested_unit, line.unit_of_measure));
+
+// Plain answer to "where did this price come from?" for a saved line. Lines saved before this was kept say nothing.
+export function priceSourceLabel(line) {
+  if (line?.rate_book_code) return `Price list ${line.rate_book_code}, version ${line.rate_book_version_number}`;
+  if (line?.rate_book_version_id) return "Approved price list";
+  return line?.price_source === "typed" ? "Price typed by Sales" : "";
+}
+
+const companyKey = (name) => String(name || "").toLowerCase().replace(/&/g, " and ").replace(/[^a-z0-9]+/g, " ")
+  .replace(/\b(pvt|private|ltd|limited)\b/g, " ").replace(/\s+/g, " ").trim();
+
+// The one client whose name is the same as the company on an enquiry, ignoring capitals and "(Pvt) Ltd".
+export function clientNamed(clients, companyName) {
+  const wanted = companyKey(companyName);
+  const found = wanted ? (clients || []).filter((client) => companyKey(client.name) === wanted) : [];
+  return found.length === 1 ? found[0] : null;
+}
+
+function linesFromLead(lead, description) {
+  const items = Array.isArray(lead?.requested_items) ? lead.requested_items : [];
+  if (!items.length) return [{ ...EMPTY_QUOTE_LINE, description: description.slice(0, 200) }];
+  return items.map((item) => ({
+    ...EMPTY_QUOTE_LINE,
+    description: String(item.description || "").slice(0, 200),
+    quantity: item.quantity || 1,
+    unit_of_measure: knownUnit(item.unit) || EMPTY_QUOTE_LINE.unit_of_measure,
+    requested_unit: item.unit || "",
+    requested_text: `${item.quantity ? [item.quantity, item.unit].filter(Boolean).join(" ") : "quantity not given"} · ${item.description}`
+  }));
 }
 
 export function prefillFromLead(lead, { linkSource = false } = {}) {
@@ -227,7 +313,7 @@ export function prefillFromLead(lead, { linkSource = false } = {}) {
   return {
     client_id: lead?.client_id || "",
     equipment_tag_id: lead?.equipment_tag_id || "",
-    lines: [{ ...EMPTY_QUOTE_LINE, description: description.slice(0, 200) }],
+    lines: linesFromLead(lead, description),
     ...(linkSource && lead?.id && lead.client_id
       ? { source_lead_id: lead.id, scope_summary: description.slice(0, 2000) }
       : {})

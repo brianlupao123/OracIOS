@@ -291,6 +291,10 @@ export const assistant = {
 };
 
 export const quotes = {
+  // Everything Sales can put on a line for this client: approved prices, stores items, vehicles and trades.
+  itemOptions(clientId = "") {
+    return request(`/quote-item-options${clientId ? `?client_id=${encodeURIComponent(clientId)}` : ""}`);
+  },
   create(payload) {
     return request("/quotes", { method: "POST", body: JSON.stringify(payload) });
   },
@@ -994,6 +998,10 @@ export const rateBooks = {
   createDraft(payload) {
     return request("/rate-books", { method: "POST", body: JSON.stringify(payload) });
   },
+  // Reads a CSV price list and returns what would be saved. Nothing is stored.
+  previewPriceList(csvContent) {
+    return request("/rate-books/import-preview", { method: "POST", body: JSON.stringify({ csv_content: csvContent }) });
+  },
   review(id, notes = "") {
     return request(`/rate-books/${encodeURIComponent(id)}/review`, { method: "POST", body: JSON.stringify({ notes }) });
   },
@@ -1159,11 +1167,13 @@ async function downloadFile(path, fallbackName) {
 // The server derives client, creator, status, triager and lead linkage; none of
 // those are ever sent from here. create() copies only the fields below.
 export const serviceRequests = {
-  create({ title, service_need, urgency, mine_site_id, equipment_tag_id, requested_date } = {}) {
+  create({ title, service_need, urgency, mine_site_id, equipment_tag_id, requested_date, requested_items, other_location } = {}) {
     const body = { title, service_need, urgency };
     if (mine_site_id) body.mine_site_id = mine_site_id;
     if (equipment_tag_id) body.equipment_tag_id = equipment_tag_id;
     if (requested_date) body.requested_date = requested_date;
+    if (requested_items?.length) body.requested_items = requested_items;
+    if (other_location) body.other_location = other_location;
     return request("/service-requests", { method: "POST", body: JSON.stringify(body) });
   },
   mine() {
