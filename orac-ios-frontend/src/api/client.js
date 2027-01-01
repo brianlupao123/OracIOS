@@ -1225,17 +1225,22 @@ export const internalWorkRequests = {
   outbox(status) {
     return request(internalRequestListPath("outbox", status));
   },
-  inbox(status) {
-    return request(internalRequestListPath("inbox", status));
+  followUp(id,day,revision) {
+    return request(`${internalRequestBase}/${encodeURIComponent(id)}/follow-up`, { method: "POST", body: JSON.stringify({ day, revision }) });
+  },
+  inbox(status,queue) {
+    const path=internalRequestListPath("inbox",status);
+    return request(queue && queue!=="all" ? path+(status?"&":"?")+"queue="+encodeURIComponent(queue) : path);
   },
   detail(id) {
     return request(`${internalRequestBase}/${encodeURIComponent(id)}`);
   },
-  create({ request_type, subject, description, priority, recipient_role, related_entity_type, related_entity_id, payload } = {}) {
+  create({ request_type, subject, description, priority, recipient_role, office_id, related_entity_type, related_entity_id, payload } = {}) {
     const body = { request_type, subject, description };
     if (payload) body.payload = payload;
     if (priority) body.priority = priority;
     if (recipient_role) body.recipient_role = recipient_role;
+    if (office_id !== undefined && office_id !== "") body.office_id = office_id;
     if (related_entity_type && related_entity_id) {
       body.related_entity_type = related_entity_type;
       body.related_entity_id = related_entity_id;

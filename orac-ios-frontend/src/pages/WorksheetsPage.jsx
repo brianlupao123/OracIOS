@@ -1,3 +1,4 @@
+import { commercialLabels, timesheetRange } from "../lib/timesheetPeriod.js";
 import RegisterSearch from "../components/RegisterSearch.jsx";
 import { searchRegister } from "../lib/registerSearch.js";
 import Input from "../components/ui/Input.jsx";
@@ -247,6 +248,9 @@ export default function WorksheetsPage({ user }) {
   const tradeOptions = [...new Set(items.map((ws) => displayTrade(ws.technician_trade)))].sort();
   const urlTrade = searchParams.get("trade");
   const tradeFilter = tradeOptions.includes(urlTrade) ? urlTrade : "all";
+  const [labels,setLabels]=useState(null);
+  const [linkState,setLinkState]=useState("");
+  const [extraTrades,setExtraTrades]=useState([]);
   const [findSheet, setFindSheet] = useState("");
   const [fromDay, setFromDay] = useState("");
   const [toDay, setToDay] = useState("");
@@ -254,9 +258,29 @@ export default function WorksheetsPage({ user }) {
     set(value);
     if (searchParams.has("page")) setPage(1);
   }
+  async function loadLabels() {
+    setLinkState("loading");
+    try {
+      const [quotes,clients] = await Promise.all([collections.list("quotes"),collections.list("clients")]);
+      if (!Array.isArray(clients) || !Array.isArray(quotes)) throw Error();
+      setLabels(commercialLabels(dispatches,quotes,clients));
+      setLinkState("ready");
+    } catch {
+      setLinkState("failed");
+    }
+  }
+  function period(kind) {
+    const date=fromDay || new Intl.DateTimeFormat("sv-SE",{timeZone:"Africa/Harare"}).format(new Date());
+    const range=timesheetRange(date,kind);
+    if(range){changeSheetFilter(setFromDay,range[0]);setToDay(range[1]);}
+  }
   const timesheetColumns = [
     {title: "Timesheet", value: ws => ws.id},
     {title: "Job Card", value: ws => dispatchLabel(ws.dispatch_card_id)},
+    ...(labels ? [
+      {title:"Quotation",value:ws=>labels.get(ws.dispatch_card_id)?.quote || ""},
+      {title:"Client",value:ws=>labels.get(ws.dispatch_card_id)?.client || ""}
+    ]:[]),
     {title: "Work date", value: ws => ws.work_date},
     {title: "Worker", value: ws => ws.worker_name || ws.technician_name},
     {title: "Trade", value: ws => displayTrade(ws.technician_trade)},
@@ -265,7 +289,7 @@ export default function WorksheetsPage({ user }) {
     {title: "Replaced", value: ws => ws.superseded_by ? "Yes" : "No"}
   ];
   const tradeItems = searchRegister(items.filter(ws => {
-    if (tradeFilter !== "all" && displayTrade(ws.technician_trade) !== tradeFilter) return false;
+    if (tradeFilter !== "all" && ![tradeFilter,...extraTrades].includes(displayTrade(ws.technician_trade))) return false;
     if (!fromDay && !toDay) return true;
     const date = String(ws.work_date || "").slice(0,10);
     return Boolean(date && (!fromDay || date >= fromDay) && (!toDay || date <= toDay));
@@ -362,7 +386,7 @@ export default function WorksheetsPage({ user }) {
           </Field>
           {tradeOptions.length > 1 && (
             <Field id="timesheet-trade" label="Trade">
-              <Select id="timesheet-trade" aria-label="Filter timesheets by trade" value={tradeFilter} onChange={(event) => setTrade(event.target.value)}>
+              <Select id="timesheet-trade" aria-label="Filter timesheets by trade" value={tradeFilter} onChange={(event) => { setExtraTrades([]); setTrade(event.target.value); }}>
                 <option value="all">All trades</option>
                 {tradeOptions.map((trade) => <option key={trade} value={trade}>{trade}</option>)}
               </Select>
@@ -371,6 +395,22 @@ export default function WorksheetsPage({ user }) {
           <Field id="sheet-from" label="Worked from"><Input type="date" id="sheet-from" value={fromDay} onChange={e => changeSheetFilter(setFromDay,e.target.value)} /></Field>
           <Field id="sheet-to" label="Worked through"><Input type="date" id="sheet-to" value={toDay} onChange={e => changeSheetFilter(setToDay,e.target.value)} /></Field>
         </div>
+        <div className="flex flex-wrap gap-2 items-center">
+          <Button variant="secondary" size="sm" onClick={()=>period("week")}>Week of start date</Button>
+          <Button variant="secondary" size="sm" onClick={()=>period("month")}>Month of start date</Button>
+          {(fromDay || toDay) && <Button variant="secondary" size="sm" onClick={()=>{changeSheetFilter(setFromDay,"");setToDay("");}}>Clear dates</Button>}
+          {["Sales","Admin","Management","Operations"].includes(user.role) && !labels &&
+            <Button size="sm" variant="secondary" disabled={linkState==="loading"} onClick={loadLabels}>Include client and quotation</Button>}
+          {linkState==="failed" && <p role="alert">Client and quotation details unavailable. Retry before using those search terms.</p>}
+          {labels && <p role="status">Search and download include accessible client and quotation details. Blank references need review.</p>}
+        </div>
+        {tradeFilter!=="all" && tradeOptions.length>1 && <details>
+          <summary>Include other trades ({extraTrades.length})</summary>
+          <div className="flex flex-wrap gap-2">
+            {tradeOptions.filter(t=>t!==tradeFilter).map(t=><Button key={t} size="sm" aria-pressed={extraTrades.includes(t)}
+              variant={extraTrades.includes(t)?"primary":"secondary"}
+              onClick={()=>changeSheetFilter(setExtraTrades,extraTrades.includes(t)?extraTrades.filter(v=>v!==t):[...extraTrades,t])}>{t}</Button>)}
+          </div></details>}
         {fromDay && toDay && fromDay > toDay && <p role="alert">Choose an end date on or after the start date.</p>}
         {showCounts && <RegisterSearch name="timesheets" columns={timesheetColumns} rows={filtered} total={items.length}
           query={findSheet} onChange={value => changeSheetFilter(setFindSheet,value)} />}

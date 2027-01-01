@@ -23,13 +23,13 @@ test("internal work requests are not exposed or archivable through the generic c
   }
 });
 
-test("exactly the eight approved routes exist, behind authentication, with fixed paths before /:id", () => {
+test("exactly the nine request routes exist, behind authentication, with fixed paths before /:id", () => {
   const authIndex = routerSource.indexOf("router.use(authMiddleware);");
   assert.ok(authIndex > 0);
   const routes = [...routerSource.matchAll(/router\.(get|post|patch|put|delete)\("(\/internal-work-requests[^"]*)"/g)];
   assert.deepEqual(routes.map((match) => `${match[1].toUpperCase()} ${match[2]}`), [
     "GET /internal-work-requests/options", "GET /internal-work-requests/outbox", "GET /internal-work-requests/inbox", "GET /internal-work-requests/:id",
-    "POST /internal-work-requests", "POST /internal-work-requests/:id/acknowledge", "POST /internal-work-requests/:id/approve-technician",
+    "POST /internal-work-requests", "POST /internal-work-requests/:id/follow-up", "POST /internal-work-requests/:id/acknowledge", "POST /internal-work-requests/:id/approve-technician",
     "POST /internal-work-requests/:id/transition"
   ], "no generic write, PATCH, PUT or DELETE route exists");
   for (const match of routes) assert.ok(match.index > authIndex, `${match[2]} must be registered after authMiddleware`);
@@ -64,10 +64,10 @@ test("named permissions are explicit, exclude Client Viewer, and make Admin read
 });
 
 test("the controller reads scope only from the session and touches no other business record, channel or store call", () => {
-  // The only query input is the status filter.
+  // Only the status and work queue filters may narrow the session inbox.
   const queryReads = [...controllerSource.matchAll(/req\.query[^\n;]*/g)].map((match) => match[0]);
   assert.ok(queryReads.length > 0);
-  for (const read of queryReads) assert.match(read, /req\.query\?\.status/, `unexpected query read: ${read}`);
+  for (const read of queryReads) assert.match(read, /^req\.query\?\.(?:status|queue)(?: \?\? "all")?$/, `unexpected query read: ${read}`);
   // No identity, role, tenant or office is read from the request.
   assert.doesNotMatch(controllerSource, /req\.(body|query|params)\??\.(created_by|client_id|role|office|tenant|user_id|assigned)/);
   assert.doesNotMatch(controllerSource, /req\.(headers|cookies)/);

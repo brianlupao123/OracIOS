@@ -1,3 +1,5 @@
+import Select from "../components/ui/Select.jsx";
+import Field from "../components/ui/Field.jsx";
 import { internalRequestsWorkspace } from "../accessPolicy.js";
 import TransportRequestsPanel from "../components/TransportRequestsPanel.jsx";
 import { surveysEnabled } from "../surveyFlags.js";
@@ -39,6 +41,7 @@ function InternalRequestsWorkspace({ user }) {
   const [outbox, setOutbox] = useState(EMPTY_LIST);
   const [inbox, setInbox] = useState(EMPTY_LIST);
   const [tab, setTab] = useState("mine");
+  const [queue,setQueue]=useState("all");
   const [filter, setFilter] = useState("");
   const [notice, setNotice] = useState("");
   const [actionError, setActionError] = useState("");
@@ -69,12 +72,12 @@ function InternalRequestsWorkspace({ user }) {
     // forbidden is kept while reloading so the Team Inbox tab does not flicker.
     setList((current) => ({ ...current, loading: true, error: "" }));
     try {
-      const rows = kind === "inbox" ? await internalWorkRequests.inbox(status || undefined) : await internalWorkRequests.outbox(status || undefined);
+      const rows = kind === "inbox" ? await internalWorkRequests.inbox(status || undefined,queue) : await internalWorkRequests.outbox(status || undefined);
       setList({ items: asRequestList(rows, kind === "inbox" ? "the team inbox" : "your requests"), loading: false, loaded: true, error: "", forbidden: false });
     } catch (err) {
       setList({ items: [], loading: false, loaded: true, error: err.message, forbidden: isForbidden(err) });
     }
-  }, [mayAsk]);
+  }, [mayAsk,queue]);
 
   const refreshAll = useCallback(() => Promise.all([loadList("mine", filter), loadList("inbox", filter)]), [loadList, filter]);
 
@@ -98,6 +101,21 @@ function InternalRequestsWorkspace({ user }) {
   if (showMine) activeTab = tab === "inbox" && showInbox ? "inbox" : "mine";
   else if (!inbox.forbidden) activeTab = "inbox";
   const list = activeTab === "inbox" ? inbox : outbox;
+
+  async function schedule(item,day) {
+    setBusyId(item.id);
+    setNotice("");
+    setActionError("");
+    try {
+      await internalWorkRequests.followUp(item.id,day,item.schedule_revision);
+      setNotice(day ? "Follow-up saved." : "Follow-up cleared.");
+    } catch(err) { setActionError(err.message); }
+    finally {
+      setBusyId("");
+      await refreshAll();
+      if(openId===item.id) await loadDetail(item.id);
+    }
+  }
 
   async function create(payload) {
     await internalWorkRequests.create(payload);
@@ -180,6 +198,12 @@ function InternalRequestsWorkspace({ user }) {
               {showMine && <button type="button" aria-pressed={activeTab === "mine"} onClick={() => setTab("mine")} className={tabClass(activeTab === "mine")}>My Requests</button>}
               {showInbox && <button type="button" aria-pressed={activeTab === "inbox"} onClick={() => setTab("inbox")} className={tabClass(activeTab === "inbox")}>Team Inbox</button>}
             </div>
+            {activeTab==="inbox" && <Field id="inbox-work" label="Work">
+              <Select id="inbox-work" value={queue} onChange={e=>setQueue(e.target.value)}>
+                <option value="all">All team requests</option><option value="available">Unassigned</option>
+                <option value="mine">My open work</option><option value="due">Due or overdue</option>
+                <option value="later">Follow up later</option>
+              </Select></Field>}
             <label htmlFor="iwr-filter" className="text-sm font-medium text-gray-600">Status</label>
             <select id="iwr-filter" value={filter} onChange={(event) => setFilter(event.target.value)} className="min-h-11 rounded-lg border border-gray-300 bg-white px-3 py-2 text-sm">
               <option value="">All statuses</option>
@@ -207,7 +231,7 @@ function InternalRequestsWorkspace({ user }) {
             <div className="rounded-lg border border-gray-200 bg-white shadow-sm">
               <PageEmptyState
                 iconPath={ICONS.clipboard}
-                title={activeTab === "inbox" ? "The team inbox is empty" : "No requests yet"}
+                title={activeTab === "inbox" && queue!=="all" ? "No matching requests" : activeTab === "inbox" ? "The team inbox is empty" : "No requests yet"}
                 subtitle={filter ? `There are no ${filter.toLowerCase()} requests here.` : activeTab === "inbox" ? "Requests sent to your team will appear here." : "Requests you send will appear here with their status."}
               />
             </div>
@@ -225,6 +249,7 @@ function InternalRequestsWorkspace({ user }) {
                   busy={busyId === item.id}
                   onToggle={toggle}
                   onNoteChange={(value) => setNotes((current) => ({ ...current, [item.id]: value }))}
+                  onSchedule={schedule}
                   onAction={act}
                 />
               ))}

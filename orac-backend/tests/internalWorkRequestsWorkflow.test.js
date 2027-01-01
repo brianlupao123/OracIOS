@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
-  acknowledgeInternalWorkRequest, createInternalWorkRequest, getInternalWorkRequest, getInternalWorkRequestOptions,
+  scheduleInternalWorkRequest, acknowledgeInternalWorkRequest, createInternalWorkRequest, getInternalWorkRequest, getInternalWorkRequestOptions,
   listInternalWorkRequestInbox, listInternalWorkRequestOutbox, resolveRelatedEntity, transitionInternalWorkRequest
 } from "../src/controllers/internalWorkRequestsController.js";
 import { CreateInternalWorkRequestSchema, TransitionInternalWorkRequestSchema } from "../src/schemas.js";
@@ -559,4 +559,30 @@ test("resolveRelatedEntity is fail-closed for unknown accounts, Client Viewers a
   assert.equal(resolveRelatedEntity(db, undefined, "quote", "q_a").ok, false);
   assert.equal(resolveRelatedEntity(db, { ...sales, is_active: false }, "quote", "q_a").ok, false);
   assert.equal(resolveRelatedEntity(db, db.users.find((user) => user.id === "u_client_a"), "quote", "q_a").ok, false, "Client Viewer has no route to this feature");
+});
+
+test("Office selection survives strict validation and follow-up dates belong to the current assignee",()=>{
+  const body=validBody("STOCK_AVAILABILITY","Operations","quote");
+  assert.equal(CreateInternalWorkRequestSchema.parse({...body,office_id:"office-a"}).office_id,"office-a");
+  assert.equal(CreateInternalWorkRequestSchema.safeParse({...body,office_id:"  "}).success,false);
+  const db=makeDb(),store=makeStore(db);
+  const id=create(db,store,"u_sales",body).body.data.id;
+  const schedule=(user,day,revision)=>run(scheduleInternalWorkRequest,db,store,user,{params:{id},body:{day,revision}});
+  assert.equal(ack(db,store,"u_ops",id).statusCode,200);
+  assert.notEqual(schedule("u_ops2","2090-01-01",0).statusCode,200);
+  assert.equal(schedule("u_ops","2090-02-30",0).statusCode,400);
+  const saved=schedule("u_ops","2090-01-01",0);
+  assert.equal(saved.body.data.follow_up_on,"2090-01-01");
+  assert.equal(saved.body.data.status,"Acknowledged");
+  assert.equal(inbox(db,store,"u_ops",{queue:"later"}).body.data.length,1);
+  assert.equal(inbox(db,store,"u_ops2",{queue:"later"}).body.data.length,0);
+  assert.equal(inbox(db,store,"u_ops",{queue:"due"}).body.data.length,0);
+  assert.equal(inbox(db,store,"u_ops",{queue:"available"}).body.data.length,0);
+  assert.equal(inbox(db,store,"u_ops",{queue:"mine"}).body.data.length,1);
+  assert.equal(inbox(db,store,"u_ops",{queue:"invalid"}).statusCode,400);
+  assert.equal(schedule("u_ops",null,0).statusCode,409);
+  assert.equal(schedule("u_ops",null,1).statusCode,200);
+  assert.equal(act(db,store,"u_ops",id,"complete","Stock counted").statusCode,200);
+  assert.notEqual(schedule("u_ops","2090-01-01",2).statusCode,200);
+  assert.equal(get(db,store,"u_ops",id).body.data.can_schedule,undefined);
 });

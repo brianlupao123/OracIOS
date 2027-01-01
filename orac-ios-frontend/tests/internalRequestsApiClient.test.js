@@ -23,8 +23,8 @@ const { internalWorkRequests: api } = client;
 const reset = () => { calls.length = 0; nextResponse = { status: 200, body: { success: true, data: { ok: true } } }; };
 const FORGED = ["created_by_user_id", "created_by_role", "client_id", "status", "assigned_to_user_id", "history", "id", "created_at", "updated_at", "resolved_at", "resolution_note", "resolved_by_user_id"];
 
-test("internalWorkRequests exposes exactly the eight approved operations", () => {
-  assert.deepEqual(Object.keys(api).sort(), ["acknowledge", "approveTechnician", "create", "detail", "inbox", "options", "outbox", "transition"]);
+test("internalWorkRequests exposes exactly the nine request operations", () => {
+  assert.deepEqual(Object.keys(api).sort(), ["acknowledge", "approveTechnician", "create", "detail", "followUp", "inbox", "options", "outbox", "transition"]);
 });
 
 test("options, outbox, inbox and detail are GET requests to the dedicated endpoints", async () => {
@@ -158,4 +158,28 @@ test("approveTechnician is one POST to the dedicated endpoint with an empty body
     ["POST", "http://api.test/internal-work-requests/iwr_1/approve-technician", {}],
     ["POST", "http://api.test/internal-work-requests/a%2Fb%3Fc/approve-technician", {}]
   ]);
+});
+
+test("Chosen office is transmitted and no role-wide fallback is inserted",async()=>{
+  reset();
+  await api.create({request_type:"STOCK_AVAILABILITY",recipient_role:"Operations",office_id:"office-a"});
+  await api.create({request_type:"STOCK_AVAILABILITY",recipient_role:"Operations"});
+  assert.equal(calls[0].body.office_id,"office-a");
+  assert.ok(!Object.hasOwn(calls[1].body,"office_id"));
+});
+
+test("Follow-up filters work with and without status and never submit identity",async()=>{
+  reset();
+  await api.inbox("In Progress","due");
+  await api.inbox(undefined,"mine");
+  assert.ok(calls[0].url.endsWith("/inbox?status=In%20Progress&queue=due"));
+  assert.ok(calls[1].url.endsWith("/inbox?queue=mine"));
+});
+
+test("Follow up posts only a day and revision for the encoded request",async()=>{
+  reset();
+  await api.followUp("a/b","2030-01-01",3);
+  assert.equal(calls[0].method,"POST");
+  assert.ok(calls[0].url.endsWith("/a%2Fb/follow-up"));
+  assert.deepEqual(calls[0].body,{day:"2030-01-01",revision:3});
 });

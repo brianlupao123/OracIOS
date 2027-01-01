@@ -14,7 +14,7 @@ import {
 import {
   getInternalWorkRequestOptions, createInternalWorkRequest, listInternalWorkRequestOutbox,
   listInternalWorkRequestInbox, getInternalWorkRequest, acknowledgeInternalWorkRequest,
-  transitionInternalWorkRequest
+  scheduleInternalWorkRequest, transitionInternalWorkRequest
 } from "../../controllers/internalWorkRequestsController.js";
 import { approveTechnicianRegistration } from "../../controllers/technicianRegistrationController.js";
 import {
@@ -47,6 +47,7 @@ serviceRequestsRouter.get("/internal-work-requests/outbox", listInternalWorkRequ
 serviceRequestsRouter.get("/internal-work-requests/inbox", listInternalWorkRequestInbox);
 serviceRequestsRouter.get("/internal-work-requests/:id", getInternalWorkRequest);
 serviceRequestsRouter.post("/internal-work-requests", validate(CreateInternalWorkRequestSchema), createInternalWorkRequest);
+serviceRequestsRouter.post("/internal-work-requests/:id/follow-up", scheduleInternalWorkRequest);
 serviceRequestsRouter.post("/internal-work-requests/:id/acknowledge", acknowledgeInternalWorkRequest);
 serviceRequestsRouter.post("/internal-work-requests/:id/approve-technician", approveTechnicianRegistration);
 serviceRequestsRouter.post("/internal-work-requests/:id/transition", validate(TransitionInternalWorkRequestSchema), transitionInternalWorkRequest);

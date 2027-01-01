@@ -1,3 +1,6 @@
+import Field from "./ui/Field.jsx";
+import Input from "./ui/Input.jsx";
+import Button from "./ui/Button.jsx";
 import React from "react";
 import StatusBadge from "./StatusBadge.jsx";
 import { ErrorBanner } from "./PageStates.jsx";
@@ -14,7 +17,7 @@ const priorityAccent = (priority) => PRIORITY_ACCENT[priority] || "border-l-4 bo
 
 // One request. Everything shown, including the buttons, is what the server
 // returned for this viewer: allowed_actions is the only source of actions.
-export default function InternalRequestCard({ item, mode, open, detail, note, noteLimit, busy, onToggle, onNoteChange, onAction }) {
+export default function InternalRequestCard({ item, mode, open, detail, note, noteLimit, busy, onToggle, onNoteChange, onAction, onSchedule }) {
   const view = detail?.data || item;
   const buttons = actionButtonsFor(view.allowed_actions);
   const related = describeRelated(view.related_entity);
@@ -40,6 +43,15 @@ export default function InternalRequestCard({ item, mode, open, detail, note, no
       </div>
 
       <p className="mt-3 whitespace-pre-wrap text-sm text-gray-800">{view.description}</p>
+
+      {view.office_name && <p>Office - {view.office_name}</p>}
+      {view.follow_up_on && <p>Follow up - {view.follow_up_on}</p>}
+      {open && mode==="inbox" && view.can_schedule && <form className="mt-3 flex flex-wrap items-end gap-3"
+        key={view.schedule_revision} onSubmit={e=>{ e.preventDefault(); onSchedule(view,new FormData(e.currentTarget).get("day")); }}>
+        <Field id={"follow-"+view.id} label="Follow-up date"><Input id={"follow-"+view.id} name="day" type="date" required defaultValue={view.follow_up_on || ""}/></Field>
+        <Button type="submit" disabled={busy}>Save follow-up</Button>
+        {view.follow_up_on && <Button type="button" variant="secondary" disabled={busy} onClick={()=>onSchedule(view,null)}>Clear date</Button>}
+      </form>}
 
       {registration.length > 0 && (
         <dl data-evidence="technician-registration-details" className="mt-3 grid gap-x-6 gap-y-1 rounded-lg border border-gray-200 bg-gray-50 p-3 text-sm text-gray-800 sm:grid-cols-2">

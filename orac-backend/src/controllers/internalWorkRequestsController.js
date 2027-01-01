@@ -1,3 +1,4 @@
+import { isIsoDate, harareToday } from "../modules/office-directory/model.js";
 import { hasPermission } from "../permissions.js";
 import { isClientViewer } from "../middleware/clientScope.js";
 import { collectionGuards, scopeOperationalData } from "./coreController.js";
@@ -137,6 +138,8 @@ export function toView(record, db, actor, { includeHistory = false } = {}) {
     office_id: record.office_id ?? null,
     office_name: officeNameFor(db, record.office_id),
     assigned_to_user_id: record.assigned_to_user_id ?? null,
+    ...(activeWork(record) && record.follow_up_on ? { follow_up_on:record.follow_up_on } : {}),
+    ...(maySchedule(db,record,actor) ? { can_schedule:true, schedule_revision:record.schedule_revision || 0 } : {}),
     assigned_to_name: lookup(db.users, record.assigned_to_user_id)?.name || null,
     related_entity: related,
     client_id: canReadCollection(actor, "clients") ? record.client_id ?? null : null,
@@ -362,8 +365,18 @@ export const listInternalWorkRequestInbox = (req, res) => {
   if (!hasPermission(actor, "viewInternalWorkRequestInbox")) return deny(res, actor, "view the internal work request inbox");
   const filter = statusFilter(req);
   if (!filter.ok) return fail(res, 400, filter.message);
+  const queue = req.query?.queue ?? "all";
+  if (!["all","available","mine","due","later"].includes(queue)) return fail(res,400,"Choose a valid work filter.");
+  const today = harareToday();
   const items = requests(req.db)
     .filter((record) => inInbox(req.db, record, actor))
+    .filter(record => {
+      if (queue === "all") return true;
+      if (queue === "available") return record.status === INTERNAL_WORK_REQUEST_STATUS.SUBMITTED && !record.assigned_to_user_id;
+      if (!maySchedule(req.db,record,actor)) return false;
+      if (queue === "mine") return true;
+      return record.follow_up_on && (queue === "due" ? record.follow_up_on <= today : record.follow_up_on > today);
+    })
     .filter((record) => filter.status === undefined || record.status === filter.status)
     .sort(compareCreatedAsc);
   return res.json({ success: true, data: items.map((record) => toView(record, req.db, actor)) });
@@ -378,6 +391,34 @@ export const getInternalWorkRequest = (req, res) => {
   if (!record || !canRead(req.db, record, actor)) return fail(res, 404, NOT_FOUND);
   return res.json({ success: true, data: toView(record, req.db, actor, { includeHistory: true }) });
 };
+
+function activeWork(row) {
+  return [INTERNAL_WORK_REQUEST_STATUS.ACKNOWLEDGED, INTERNAL_WORK_REQUEST_STATUS.IN_PROGRESS].includes(row.status);
+}
+function maySchedule(db,row,actor) {
+  return activeWork(row) && actor?.is_active !== false && actor?.id === row.assigned_to_user_id &&
+    actor.role === row.recipient_role && actor.id !== row.created_by_user_id &&
+    hasPermission(actor,"workInternalWorkRequest") && (!isRoutedRequest(row) || isRoutedRecipient(db,row,actor));
+}
+
+export function scheduleInternalWorkRequest(req,res) {
+  const actor = actorFor(req);
+  if (!actor || actor.is_active === false || !hasPermission(actor,"workInternalWorkRequest")) return fail(res,403,"Inbox access required.");
+  const record = requests(req.db).find(row=>row.id===req.params.id);
+  if (!record || !canRead(req.db,record,actor)) return fail(res,404,NOT_FOUND);
+  if (!maySchedule(req.db,record,actor)) return fail(res,403,"Only the current assignee can schedule open work.");
+  const { day, revision } = req.body || {};
+  if (revision !== (record.schedule_revision || 0)) return fail(res,409,"The follow-up has changed. Refresh before editing.");
+  if (day !== null && (!isIsoDate(day) || day < harareToday())) return fail(res,400,"Choose today or a later day.");
+  const at = new Date().toISOString();
+  commit(req,actor,record,"INTERNAL_WORK_REQUEST_FOLLOW_UP",()=>{
+    record.follow_up_on = day;
+    record.schedule_revision = revision + 1;
+    record.updated_at = at;
+    record.history = [...record.history,historyEntry(actor,"follow_up",record.status,record.status,day || "Cleared",at)];
+  });
+  return res.json({success:true,data:toView(record,req.db,actor,{includeHistory:true})});
+}
 
 export const acknowledgeInternalWorkRequest = (req, res) => {
   const actor = actorFor(req);

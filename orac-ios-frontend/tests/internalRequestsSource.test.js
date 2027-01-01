@@ -297,7 +297,7 @@ test("actions come from allowed_actions and the browser never sends a status", (
 
 test("lists are loaded from the server with a server-side status filter and reloaded after every change", () => {
   assert.match(page, /internalWorkRequests\.outbox\(status \|\| undefined\)/);
-  assert.match(page, /internalWorkRequests\.inbox\(status \|\| undefined\)/);
+  assert.match(page, /internalWorkRequests\.inbox\(status \|\| undefined,queue\)/);
   assert.match(page, /asRequestList\(/);
   const reloads = page.match(/await refreshAll\(\)/g) || [];
   assert.ok(reloads.length >= 3, `expected refreshAll after create, after an action and after a stale-state error, found ${reloads.length}`);
@@ -413,19 +413,20 @@ test("the API object uses the shared request helper, is contained, and sits befo
   assert.deepEqual(operations, {
     options: { verb: "GET", path: "`${internalRequestBase}/options`" },
     outbox: { verb: "GET", path: "internalRequestListPath(\"outbox\", status)" },
-    inbox: { verb: "GET", path: "internalRequestListPath(\"inbox\", status)" },
+    inbox: { verb: "GET", path: 'queue && queue!=="all" ? path+(status?"&":"?")+"queue="+encodeURIComponent(queue) : path' },
+    followUp: { verb: "POST", path: "`${internalRequestBase}/${encodeURIComponent(id)}/follow-up`" },
     detail: { verb: "GET", path: "`${internalRequestBase}/${encodeURIComponent(id)}`" },
     create: { verb: "POST", path: "internalRequestBase" },
     acknowledge: { verb: "POST", path: "`${internalRequestBase}/${encodeURIComponent(id)}/acknowledge`" },
     approveTechnician: { verb: "POST", path: "`${internalRequestBase}/${encodeURIComponent(id)}/approve-technician`" },
     transition: { verb: "POST", path: "`${internalRequestBase}/${encodeURIComponent(id)}/transition`" }
   });
-  assert.equal((structure.match(/(?<![\w$.])request\s*\(/g) || []).length, 8, "one shared request() call per operation, none elsewhere in the section");
+  assert.equal((structure.match(/(?<![\w$.])request\s*\(/g) || []).length, 9, "one shared request() call per operation, none elsewhere in the section");
 
   // Nothing else is called or reached: no raw fetch, storage, token, destructive verb or other API object.
   assert.doesNotMatch(section, /\bfetch\b|XMLHttpRequest|sendBeacon|localStorage|sessionStorage|getToken|orac_token|Authorization|\bwindow\b|\bdocument\b/);
   assert.doesNotMatch(section, /["'`](?:DELETE|PATCH|PUT|HEAD|OPTIONS)["'`]/i, "no destructive or unexpected verb");
-  assert.deepEqual([...section.matchAll(/\bmethod\s*:\s*(["'`])(\w+)\1/g)].map((match) => match[2]), ["POST", "POST", "POST", "POST"], "only the four POST operations name a method");
+  assert.deepEqual([...section.matchAll(/\bmethod\s*:\s*(["'`])(\w+)\1/g)].map((match) => match[2]), ["POST", "POST", "POST", "POST", "POST"], "only the five POST operations name a method");
   const callees = new Set([...structure.matchAll(/([A-Za-z_$][\w$]*)\s*\(/g)].map((match) => match[1]));
   for (const method of methods) callees.delete(method.name);
   assert.deepEqual([...callees].sort(), ["encodeURIComponent", "if", "internalRequestListPath", "request", "stringify", "trim"], "the only calls are the shared helper, URL encoding, JSON and trimming");
