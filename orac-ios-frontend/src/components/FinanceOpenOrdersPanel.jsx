@@ -1,5 +1,6 @@
-import React, { useCallback, useEffect, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useState } from "react";
 import { documents, financeOpenOrders, operationalData } from "../api/client.js";
+import { scheduleView } from "../lib/scheduleView.js";
 import DataTable from "./DataTable.jsx";
 import StatusBadge from "./StatusBadge.jsx";
 import Button from "./ui/Button.jsx";
@@ -27,9 +28,12 @@ export default function FinanceOpenOrdersPanel({ user, refreshKey = 0 }) {
     reconciliation_only: false,
     q: ""
   });
-  const [schedule, setSchedule] = useState(null);
+  const [refresh, setRefresh] = useState(0);
+  const loadSchedule = useCallback(() => setRefresh(n => n + 1), []);
+  const request = useMemo(() => ({ filters, refreshKey, refresh }), [filters, refreshKey, refresh]);
+  const [response, setResponse] = useState(null);
+  const { loading, schedule, filterOptions } = scheduleView(request, response);
   const [selectedOrderId, setSelectedOrderId] = useState("");
-  const [loading, setLoading] = useState(true);
   const [exporting, setExporting] = useState(false);
   const [downloadingDoc, setDownloadingDoc] = useState("");
   const [error, setError] = useState("");
@@ -37,30 +41,29 @@ export default function FinanceOpenOrdersPanel({ user, refreshKey = 0 }) {
 
   const canExport = ["Admin", "Finance"].includes(user?.role);
 
-  const loadSchedule = useCallback(async () => {
-    setLoading(true);
-    setError("");
-    try {
-      const data = await financeOpenOrders.list(filters);
-      setSchedule(data);
-      const orders = data?.orders || [];
-      setSelectedOrderId((prev) => {
-        if (prev && orders.some((o) => o.order_id === prev)) return prev;
-        return orders[0]?.order_id || "";
-      });
-    } catch (err) {
-      setError(err.message || "Unable to load Finance open orders schedule.");
-    } finally {
-      setLoading(false);
-    }
-  }, [filters]);
-
   useEffect(() => {
-    loadSchedule();
-  }, [loadSchedule, refreshKey]);
+    let current = true;
+    setError("");
+    setExportNotice("");
+    async function fetchSchedule() {
+      try {
+        const data = await financeOpenOrders.list(request.filters);
+        if (!current) return;
+        const orders = data.orders || [];
+        setSelectedOrderId(prev => orders.some(o => o.order_id === prev) ? prev : orders[0]?.order_id || "");
+        setResponse({ request, data });
+      } catch (err) {
+        if (!current) return;
+        setResponse({ request, data: null });
+        setError(err.message || "Unable to load Finance open orders schedule.");
+      }
+    }
+    fetchSchedule();
+    return () => { current = false; };
+  }, [request]);
 
   async function handleExportCsv() {
-    if (!canExport || exporting) return;
+    if (!schedule || !canExport || exporting) return;
     setExporting(true);
     setError("");
     setExportNotice("");
@@ -93,7 +96,6 @@ export default function FinanceOpenOrdersPanel({ user, refreshKey = 0 }) {
   const summary = schedule?.summary || {};
 
   const totalsByCurrency = Object.values(schedule?.totals_by_currency || {});
-  const filterOptions = schedule?.filter_options || { departments: [], billing_statuses: [], evidence_statuses: [] };
   const unattributed = schedule?.legacy_unattributed_invoices || [];
   const selectedOrder = orders.find((o) => o.order_id === selectedOrderId) || null;
 
@@ -122,11 +124,11 @@ export default function FinanceOpenOrdersPanel({ user, refreshKey = 0 }) {
                 variant="secondary"
                 size="sm"
                 onClick={() => handleDownloadDoc("schedule-pdf", () => documents.financeSchedulePdf(filters), "Open Orders Schedule PDF")}
-                loading={downloadingDoc === "schedule-pdf"}
+                disabled={!schedule} loading={downloadingDoc === "schedule-pdf"}
               >
                 Print Schedule PDF
               </Button>
-              <Button variant="primary" size="sm" onClick={handleExportCsv} loading={exporting}>
+              <Button variant="primary" size="sm" onClick={handleExportCsv} disabled={!schedule} loading={exporting}>
                 Export Open Orders CSV
               </Button>
             </>
@@ -201,13 +203,13 @@ export default function FinanceOpenOrdersPanel({ user, refreshKey = 0 }) {
         </div>
       )}
 
-      {loading && !schedule ? (
+      {loading && !response ? (
         <PageLoadingSkeleton label="Loading open orders schedule" />
       ) : (
         <>
           <DataTable
             title="Finance Open Orders"
-            count={orders.length}
+            count={schedule ? orders.length : undefined}
             compact
             toolbar={
               <div className="grid w-full gap-3 sm:grid-cols-2 lg:grid-cols-5">
@@ -262,7 +264,7 @@ export default function FinanceOpenOrdersPanel({ user, refreshKey = 0 }) {
                     aria-pressed={filters.reconciliation_only}
                     onClick={() => setFilters((prev) => ({ ...prev, reconciliation_only: !prev.reconciliation_only }))}
                   >
-                    {filters.reconciliation_only ? "Showing reconciliation only" : "Filter: Reconciliation"}
+                    {filters.reconciliation_only ? (schedule ? "Showing reconciliation only" : "Clear reconciliation filter") : "Filter: Reconciliation"}
                   </Button>
                 </div>
               </div>
@@ -280,7 +282,7 @@ export default function FinanceOpenOrdersPanel({ user, refreshKey = 0 }) {
               "Invoices"
             ]}
             rows={orders}
-            emptyText="No commercial orders match the current filters."
+            emptyText={loading ? "Updating orders…" : !schedule ? "Orders unavailable. Refresh to retry." : "No commercial orders match the current filters."}
             renderActions={(order) => (
               <Button
                 variant="link"
