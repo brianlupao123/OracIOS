@@ -43,7 +43,7 @@ export function updateFleetLicenceReminders(db, now = new Date()) {
         id,
         type: "fleet_licence_expiry",
         title: "Vehicle licence due",
-        message: `${vehicle.registration_number || "Vehicle"} licence expires on ${vehicle.licence_expiry_date}.`,
+        message: `${vehicle.plate_number || vehicle.registration_number || "Vehicle"} licence expires on ${vehicle.licence_expiry_date}.`,
         severity: "warning",
         user_id: user.id,
         created_at: now.toISOString(),

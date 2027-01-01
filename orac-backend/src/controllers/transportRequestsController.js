@@ -1,3 +1,5 @@
+import { passengerChecks } from "../services/passengerChecks.js";
+import { staffCardDay } from "../staffCardAssets.js";
 import { randomUUID } from "node:crypto";
 import { APPROVED_EMPLOYEE_ROLES, roles } from "../permissions.js";
 import { actorFor } from "./internalWorkRequestsController.js";
@@ -55,7 +57,7 @@ export function listTransportRequests(req, res) {
   if (!activeStaff(actor)) return error(res, 403, "Staff access is required.");
   const offices = policyForOffice();
   return res.json({ success: true, data: records(req.db).filter(row => visible(actor, row, offices)).map(row => ({
-    ...row,
+    ...Object.fromEntries(Object.entries(row).filter(([key]) => key !== "passengerChecks" || actor.role === roles.FLEET)),
     canDepart: actor.role === roles.FLEET && row.status === "Booking confirmed" && Date.parse(row.pickupAt) <= Date.now(),
     canReturn: actor.role === roles.FLEET && row.status === "Departed" && Boolean(row.tripId),
     canBook: actor.role === roles.FLEET && row.status === "Approved",
@@ -156,11 +158,9 @@ export function bookTransport(req, res) {
   const endDay = (row.returnTrip?.pickupAt || row.pickupAt).slice(0, 10);
   const day = row.pickupAt.slice(0, 10);
   if (Date.parse(row.pickupAt) <= Date.now()) return error(res, 409, "The pickup time has passed.");
-  const expiresBeforeTrip = field => !/^\d{4}-\d{2}-\d{2}$/.test(vehicle?.[field] || "") || vehicle[field] < endDay;
-  if (!vehicle || vehicle.status !== "AVAILABLE" || !activeStaff(driver) ||
-      ["vid_expiry_date", "insurance_expiry_date", "licence_expiry_date"].some(expiresBeforeTrip) ||
-      req.body?.complianceConfirmed !== true) {
-    return error(res, 409, "Select an available vehicle and driver. Confirm the licence, roadworthiness, insurance and Fleet checks.");
+  const checks = passengerChecks(row,vehicle,req.body,staffCardDay());
+  if (!vehicle || vehicle.status !== "AVAILABLE" || !activeStaff(driver) || !checks) {
+    return error(res, 409, "Confirm available seats, driver authorisation, passenger cover, fitness, insurance and licence through the return date.");
   }
   const allocationConflict = list.some(item => item.status === "Booking confirmed" &&
     (item.vehicleId === vehicle.id || item.driverId === driver.id) &&
@@ -173,11 +173,11 @@ export function bookTransport(req, res) {
     driverId: driver.id,
     vehicleLabel: vehicle.plate_number || vehicle.registration_number || vehicle.id,
     driverLabel: driver.name || driver.full_name || driver.id,
-    complianceCheckedAt: now
+    passengerChecks: checks, complianceCheckedAt: now
   };
   list[index] = next;
   req.store.audit(req.db, actor, "transport_request", row.id, "TRANSPORT_BOOKING_CONFIRMED",
-    { status: row.status }, { status: next.status, bookingId: next.bookingId });
+    { status: row.status }, { status: next.status, bookingId: next.bookingId, checkedThrough:endDay, seats:checks.passengerSeats });
   transportNotice(req.db, row.requesterId, "transport_booked", "Transport booking confirmed",
     "Fleet assigned a vehicle and driver. Open Staff transport for the details.", new Date(now));
   return res.json({ success: true, data: next });

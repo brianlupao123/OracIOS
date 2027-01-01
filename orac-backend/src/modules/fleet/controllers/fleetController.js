@@ -1,3 +1,6 @@
+import { passengerChecks } from "../../../services/passengerChecks.js";
+import { staffCardDay } from "../../../staffCardAssets.js";
+import { isIsoDate } from "../../office-directory/model.js";
 import {
   CreateVehicleSchema,
   DispatchVehicleSchema,
@@ -128,8 +131,8 @@ export const dispatchVehicle = (req, res) => {
     }
 
     // S-12 Hard Stop: Check VID Roadworthiness Certificate Expiry
-    const today = new Date().toISOString().slice(0, 10);
-    if (vehicle.vid_expiry_date < today) {
+    const today = staffCardDay();
+    if (!isIsoDate(vehicle.vid_expiry_date) || vehicle.vid_expiry_date < today) {
       return res.status(403).json({
         success: false,
         code: "VID_EXPIRED_LOCK",
@@ -138,7 +141,7 @@ export const dispatchVehicle = (req, res) => {
     }
 
     // Check Insurance Expiry
-    if (vehicle.insurance_expiry_date < today) {
+    if (!isIsoDate(vehicle.insurance_expiry_date) || vehicle.insurance_expiry_date < today) {
       return res.status(403).json({
         success: false,
         code: "INSURANCE_EXPIRED_LOCK",
@@ -153,7 +156,7 @@ export const dispatchVehicle = (req, res) => {
       });
     }
 
-    if (booking && val.departure_odometer_km < Number(vehicle.current_odometer_km || 0)) {
+    if (val.departure_odometer_km < Number(vehicle.current_odometer_km || 0)) {
       return res.status(400).json({ success: false, message: "Departure odometer cannot be below the vehicle's current reading." });
     }
     const todayLocal = new Intl.DateTimeFormat("en-CA", { timeZone: "Africa/Harare", year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date());
@@ -162,13 +165,18 @@ export const dispatchVehicle = (req, res) => {
       (row.vehicleId === vehicle.id || row.driverId === val.driver_id) &&
       row.pickupAt.slice(0,10) <= todayLocal &&
       (row.returnTrip?.pickupAt || row.pickupAt).slice(0,10) >= todayLocal);
-    if (booking && req.db.vehicle_dispatches.some(trip => trip.driver_id === val.driver_id && trip.status === "ACTIVE")) {
+    if (req.db.vehicle_dispatches.some(trip => trip.driver_id === val.driver_id && trip.status === "ACTIVE")) {
       return res.status(409).json({ success: false, message: "The booked driver already has an active trip." });
     }
     if (reserved) return res.status(409).json({ success: false, message: "This vehicle or driver is reserved for another staff trip today." });
-    if (booking && ["vid_expiry_date", "insurance_expiry_date", "licence_expiry_date"].some(field =>
-      !/^\d{4}-\d{2}-\d{2}$/.test(vehicle[field] || "") || vehicle[field] < todayLocal)) {
-      return res.status(409).json({ success: false, message: "The booked vehicle's compliance documents must be current before departure." });
+    if (vehicle.licence_expiry_date && (!isIsoDate(vehicle.licence_expiry_date) || vehicle.licence_expiry_date < today)) {
+      return res.status(409).json({ success:false, message:"Update the vehicle licence before departure." });
+    }
+    if (booking) {
+      const checks = passengerChecks(booking, vehicle, req.body, today);
+      if (!checks) return res.status(409).json({success:false,message:"Check the seats and document dates through the return trip, then confirm driver authorisation."});
+      booking.passengerChecks = checks;
+      booking.complianceCheckedAt = new Date().toISOString();
     }
     const tripId = req.store.id("trip");
     const tripNumber = `TRIP-${Date.now().toString().slice(-6)}`;
