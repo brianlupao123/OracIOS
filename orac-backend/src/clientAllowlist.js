@@ -33,7 +33,12 @@ export const CLIENT_FORBIDDEN_KEYS = new Set([
   "markup",
   "artisan_rate",
   "technician_rate",
-  "pay_rate"
+  "pay_rate",
+  "price_source",
+  "item_source_type",
+  "item_source_id",
+  "rate_book_code",
+  "rate_book_version_number"
 ]);
 
 export function redactClientForbiddenFields(value) {

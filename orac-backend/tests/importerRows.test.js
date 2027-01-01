@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { AdminCreateClientSchema, AdminCreateCatalogItemSchema } from "../src/schemas.js";
-import { IMPORT_ENTITIES, IMPORT_LIMITS, analyseCsv, sha256Text } from "../src/importers/masterDataImport.js";
+import { IMPORT_ENTITIES, IMPORT_LIMITS, SALES_OWNER_COLUMN, analyseCsv, sha256Text } from "../src/importers/masterDataImport.js";
 
 // Synthetic data only.
 const clients = IMPORT_ENTITIES.clients;
@@ -9,7 +9,9 @@ const catalog = IMPORT_ENTITIES.catalog_items;
 const codes = (list) => list.map((e) => e.code);
 
 test("template columns equal the fields of the form schemas (add a field and this fails)", () => {
-  assert.deepEqual(clients.columns.map((c) => c.name).sort(), Object.keys(AdminCreateClientSchema.shape).sort());
+  // Clients have one extra column that is not a form field: main_salesperson, matched to a Sales user
+  // by the importer itself (see importerSalesOwner.test.js).
+  assert.deepEqual(clients.columns.map((c) => c.name).sort(), [...Object.keys(AdminCreateClientSchema.shape), SALES_OWNER_COLUMN].sort());
   assert.deepEqual(catalog.columns.map((c) => c.name).sort(), Object.keys(AdminCreateCatalogItemSchema.shape).sort());
 });
 

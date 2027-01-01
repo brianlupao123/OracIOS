@@ -211,8 +211,19 @@ export const getStaffIdNumberingPreview = (req, res) => {
 // ── Clients (top of the master-data hierarchy; no parent of their own) ──
 export const createClient = (req, res) => {
   const actor = getActor(req);
-  const client = createClientRecord({ db: req.db, store: req.store, actor, input: req.body });
-  res.json({ success: true, data: enrichClient(req.db, client) });
+  try {
+    // The Register Client form may choose the main salesperson in the same step (empty = choose later).
+    const client = createClientRecord({
+      db: req.db, store: req.store, actor, input: req.body,
+      salesOwnerId: req.body.primary_sales_owner_id || ""
+    });
+    res.json({ success: true, data: enrichClient(req.db, client) });
+  } catch (error) {
+    if (error instanceof MasterDataRuleError) {
+      return res.status(400).json({ success: false, message: error.message });
+    }
+    throw error;
+  }
 };
 
 export const updateClient = (req, res) => {
@@ -458,6 +469,27 @@ export const updateCompanyProfile = (req, res) => {
   res.json({ success: true, data: req.db.company_profile });
 };
 
+// Read-only list of Sales staff for the Client Directory's "Sales access" control.
+// Admin and Management may assign ownership (assignCommercialOwnership below), but
+// only Admin may read the full user list (GET /users), so Management had no way to
+// see who the Sales users are. This returns only what that control needs: each Sales
+// user's id, name, email and whether the account is active. Inactive Sales users are
+// listed so a client can still show a former owner's name; the screen offers only
+// active ones, and assignCommercialOwnership refuses anyone else. Nothing is written.
+export function listCommercialOwnershipSalesPeople(req, res) {
+  const actor = (req.db.users || []).find((u) => u.id === req.user?.id);
+  if (!hasPermission(actor, "manageCommercialOwnership")) {
+    return res.status(403).json({ success: false, message: "Only Admin or Management can see which salesperson looks after each client." });
+  }
+  const label = (person) => (person.name || person.email || person.id).toLowerCase();
+  const data = (req.db.users || [])
+    .filter((u) => u.role === roles.SALES)
+    .map((u) => ({ id: u.id, name: u.name || "", email: u.email || "", is_active: u.is_active !== false }))
+    .sort((a, b) => label(a).localeCompare(label(b)));
+  res.set("Cache-Control", "no-store");
+  res.json({ success: true, data });
+}
+
 export function assignCommercialOwnership(req, res) {
   const actor = (req.db.users || []).find((u) => u.id === req.user?.id);
   if (!hasPermission(actor, "manageCommercialOwnership")) {
@@ -471,10 +503,13 @@ export function assignCommercialOwnership(req, res) {
 
   const { target_entity, target_id, owner_id, account_team_user_ids, reason } = parsed.data;
 
-  // Validate primary owner is an active Sales user
-  const primaryOwner = (req.db.users || []).find((u) => u.id === owner_id);
-  if (!primaryOwner || primaryOwner.role !== roles.SALES || primaryOwner.is_active === false) {
-    return res.status(400).json({ success: false, message: "Target owner must be an active Sales user." });
+  // Validate primary owner is an active Sales user. null means "no salesperson": the schema allows
+  // it for a client only, and only with an empty team, so afterwards no Sales user has the client.
+  if (owner_id !== null) {
+    const primaryOwner = (req.db.users || []).find((u) => u.id === owner_id);
+    if (!primaryOwner || primaryOwner.role !== roles.SALES || primaryOwner.is_active === false) {
+      return res.status(400).json({ success: false, message: "Target owner must be an active Sales user." });
+    }
   }
 
   // Validate every account-team member is an active Sales user

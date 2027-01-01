@@ -272,7 +272,7 @@ export default function HseCompliancePage({ user }) {
             </Button>
           </div>
 
-          <RegisterTable
+          <RegisterTable download="ppe-checks"
             data={ppeList}
             keyField="id"
             columns={[
@@ -317,7 +317,7 @@ export default function HseCompliancePage({ user }) {
             </Button>
           </div>
 
-          <RegisterTable
+          <RegisterTable download="toolbox-talks"
             data={talks}
             keyField="id"
             columns={[
@@ -355,7 +355,7 @@ export default function HseCompliancePage({ user }) {
             </Button>
           </div>
 
-          <RegisterTable
+          <RegisterTable download="incidents"
             data={incidents}
             keyField="id"
             columns={[

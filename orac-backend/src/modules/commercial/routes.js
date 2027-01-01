@@ -38,7 +38,7 @@ import {
 import { V5ClientSupervisorContactSchema, V5PaperSignatureSchema, V5SupervisorConfirmationSchema } from "../../v5SignatureSchemas.js";
 import { SetDispatchScheduleWindowSchema } from "../../dispatchScheduleSchemas.js";
 
-import { createQuote, createQuoteRevision, recordAmendedPoEvidence, approveV5Amendment, transition, capturePo, submitClientPo, rejectPo, updateQuote, cancelQuote, recordPastelQuoteReference } from "../../controllers/quoteController.js";
+import { createQuote, listQuoteItemOptions, createQuoteRevision, recordAmendedPoEvidence, approveV5Amendment, transition, capturePo, submitClientPo, rejectPo, updateQuote, cancelQuote, recordPastelQuoteReference } from "../../controllers/quoteController.js";
 import {
   addTimesheet, addMaterialUsage, createWorksheet,
   submitWorksheet, reviewWorksheet, approveAmendment, updateWorksheet,
@@ -98,6 +98,7 @@ const legacyFormCreationGate = (req, res, next) => {
 };
 
 // ── Quotes ──────────────────────────────────────────────────────────
+commercialRouter.get("/quote-item-options", listQuoteItemOptions);
 commercialRouter.post("/quotes", validate(CreateQuoteSchema), createQuote);
 commercialRouter.patch("/quotes/:id", validate(UpdateQuoteSchema), updateQuote);
 commercialRouter.post("/quotes/:id/revisions", validate(CreateQuoteRevisionSchema), createQuoteRevision);

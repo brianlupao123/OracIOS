@@ -10,6 +10,10 @@ import { withDashboardBadges } from "../features/dashboard/roleDashboardModel.js
 import { DashboardReadsContext, usePortalDashboardReads } from "../features/dashboard/portalDashboardReads.js";
 import BrandMark from "../components/ui/BrandMark.jsx";
 import SidebarPanel, { NAV_ICONS } from "../components/layout/SidebarPanel.jsx";
+import RouteAnnouncer from "../components/RouteAnnouncer.jsx";
+import AppErrorBoundary from "../components/AppErrorBoundary.jsx";
+import Notice from "../components/ui/Notice.jsx";
+import { returnNotice } from "../pageTitle.js";
 
 /**
  * Production portal layout shell.
@@ -30,6 +34,7 @@ function PortalWorkspace({ user, onLogout, children }) {
   const location = useLocation();
   const { pathname } = location;
   const reads = usePortalDashboardReads(user.role, pathname);
+  const returned = returnNotice(location.state?.returned, user.role);
   const navGroups = withDashboardBadges(user.role, sidebarGroups(user.role), reads.counts);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const sidebarKey = `orac:sidebar-collapsed:${user.id}`;
@@ -101,6 +106,7 @@ function PortalWorkspace({ user, onLogout, children }) {
 
   return (
     <div className="orac-app-shell min-h-screen bg-orac-page min-[1100px]:flex">
+      <RouteAnnouncer navGroups={navGroups} />
       {/* Keyboard/screen-reader users can jump straight past the repeated
           header and navigation into the page content. */}
       <a
@@ -246,7 +252,12 @@ function PortalWorkspace({ user, onLogout, children }) {
       </nav>
 
       {/* Main content — pb-28 gives clearance so floating ORAC Guide never covers content */}
-      <main id="main-content" className="mx-auto w-full max-w-[1440px] flex-1 p-4 sm:p-6 pb-28 sm:pb-24"><DashboardReadsContext.Provider value={reads}>{children}</DashboardReadsContext.Provider></main>
+      <main id="main-content" className="mx-auto w-full max-w-[1440px] flex-1 focus:outline-none p-4 sm:p-6 pb-28 sm:pb-24">
+        {returned && <div className="mb-5"><Notice variant="info" data-evidence="returned-home-notice">{returned}</Notice></div>}
+        <DashboardReadsContext.Provider value={reads}>
+          <AppErrorBoundary resetKey={pathname}>{children}</AppErrorBoundary>
+        </DashboardReadsContext.Provider>
+      </main>
 
       {/* Footer */}
       <footer className="border-t border-gray-200 bg-white px-4 py-5 text-sm text-gray-500 sm:px-6 dark:bg-slate-900 dark:border-slate-800">

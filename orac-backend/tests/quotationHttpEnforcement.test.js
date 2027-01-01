@@ -328,9 +328,11 @@ describe("Client isolation", () => {
 // ===========================================================================
 
 describe("Units of measure verification", () => {
-  it("CANONICAL_UNITS_OF_MEASURE contains exactly 10 approved units", () => {
-    assert.equal(CANONICAL_UNITS_OF_MEASURE.length, 10);
-    const expected = ["hours", "days", "metres", "m²", "m³", "kg", "tonnes", "each", "lot", "set"];
+  it("CANONICAL_UNITS_OF_MEASURE contains exactly the approved units, once each", () => {
+    // 29 Dec 2026: the project owner asked for complete lists, so nine more real units were added to the first ten.
+    assert.equal(new Set(CANONICAL_UNITS_OF_MEASURE).size, CANONICAL_UNITS_OF_MEASURE.length);
+    const expected = ["hours", "days", "metres", "m²", "m³", "kg", "tonnes", "each", "lot", "set",
+      "litres", "km", "trips", "shifts", "weeks", "months", "bags", "rolls", "pairs"];
     assert.deepEqual([...CANONICAL_UNITS_OF_MEASURE], expected);
   });
 

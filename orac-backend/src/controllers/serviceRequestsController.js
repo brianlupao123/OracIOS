@@ -1,3 +1,4 @@
+import { RequestedItemsSchema, canonicalRequestedItems } from "../requestedItems.js";
 import { canManageBooking } from "../modules/surveys/assignments.js";
 import { hasPermission } from "../permissions.js";
 import { isClientViewer, scopeByClient } from "../middleware/clientScope.js";
@@ -60,6 +61,12 @@ export function submitServiceRequest(req, res, survey = null) {
   const mineSiteId = body.mine_site_id || null;
   const equipmentTagId = body.equipment_tag_id || null;
   const requestedDate = body.requested_date || null;
+  // A technical survey is a visit, not a list of things to price.
+  const items = RequestedItemsSchema.safeParse(survey ? [] : body.requested_items ?? []);
+  if (!items.success) return fail(res, 400, items.error.issues[0].message);
+  const requestedItems = canonicalRequestedItems(items.data);
+  const otherLocation = survey ? "" : String(optionalText(body.other_location)).trim();
+  if (otherLocation.length > 160) return fail(res, 400, "The site or equipment can be up to 160 characters.");
 
   if (!title || title.length > SERVICE_REQUEST_LIMITS.title) return fail(res, 400, "A title of up to 160 characters is required.");
   if (!serviceNeed || serviceNeed.length > SERVICE_REQUEST_LIMITS.serviceNeed) return fail(res, 400, "A service need of up to 2000 characters is required.");
@@ -102,6 +109,8 @@ export function submitServiceRequest(req, res, survey = null) {
     mine_site_id: mineSiteId,
     equipment_tag_id: equipmentTagId,
     requested_date: requestedDate,
+    ...(requestedItems.length ? { requested_items: requestedItems } : {}),
+    ...(otherLocation ? { other_location: otherLocation } : {}),
     status: SERVICE_REQUEST_STATUS.SUBMITTED,
     triaged_by_user_id: null,
     triaged_at: null,

@@ -1,9 +1,13 @@
 // Bulk import of Clients and Catalog Items from CSV text.
 // Every row is checked with the same schema the admin form uses and created through
 // the same service function the admin form calls. Nothing here copies a create rule.
+// The one column the form schemas do not have is the clients' optional main_salesperson: the
+// sheet names a Sales user by email or name, which is matched here so the preview can point at
+// the row; createClientRecord still makes the final check when the client is created.
 import { createHash } from "node:crypto";
 import { AdminCreateClientSchema, AdminCreateCatalogItemSchema } from "../schemas.js";
-import { createClientRecord, createCatalogItemRecord } from "../services/masterDataService.js";
+import { createClientRecord, createCatalogItemRecord, CLIENT_IMPORTED_OWNERSHIP_REASON } from "../services/masterDataService.js";
+import { hasPermission, roles } from "../permissions.js";
 import { parseCsvText } from "./csvText.js";
 
 const HARD_MAX_ROWS = 1000;
@@ -19,6 +23,9 @@ export function resolveMaxRows(raw = process.env.IMPORT_MAX_ROWS) {
 
 export const IMPORT_LIMITS = Object.freeze({ maxBytes: 512 * 1024, maxRows: resolveMaxRows(), idRetentionDays: 90 });
 
+// Optional client column: the email address or full name of the client's main salesperson.
+export const SALES_OWNER_COLUMN = "main_salesperson";
+
 export const IMPORT_ENTITIES = Object.freeze({
   clients: Object.freeze({
     key: "clients",
@@ -28,8 +35,11 @@ export const IMPORT_ENTITIES = Object.freeze({
       { name: "name", required: true },
       { name: "client_type", required: true },
       { name: "contact_person", required: false },
-      { name: "email", required: false }
+      { name: "email", required: false },
+      // Not a form field: matched to a Sales user by resolveSalesOwner, never passed to the schema.
+      { name: SALES_OWNER_COLUMN, required: false }
     ]),
+    salesOwnerColumn: SALES_OWNER_COLUMN,
     schema: AdminCreateClientSchema,
     create: createClientRecord,
     confirmation: "IMPORT_CLIENTS",
@@ -83,6 +93,7 @@ const MESSAGES = {
   ENCODING_INVALID: "This cell contains an unreadable character. Save the file as CSV UTF-8 and try again.",
   DELIMITER_UNSUPPORTED: "The columns are separated by a semicolon or a tab. Save the sheet as CSV (comma separated) and try again.",
   PRICE_FORMAT: "Unit price must be a plain number such as 12.50, with no currency symbol or thousands separator.",
+  SALESPERSON_NOT_ALLOWED: "Only Admin or Management can set the main salesperson. Empty the main_salesperson column, or ask an Admin to import the file.",
   WARN_SPACES: "This value has spaces at the start or end. It will be stored as typed.",
   WARN_FORMULA_LIKE: "This value starts with = + - or @. It will be stored as typed."
 };
@@ -106,6 +117,31 @@ function convertPrice(cell) {
 
 const duplicateKey = (value) => String(value ?? "").trim().toLowerCase();
 
+// The Sales users a main_salesperson cell can name. Read only; only the fields the match needs.
+export function salesPeopleOf(db) {
+  return (db?.users || [])
+    .filter((u) => u.role === roles.SALES)
+    .map((u) => ({ id: u.id, name: u.name || "", email: u.email || "", is_active: u.is_active !== false }));
+}
+
+// Match one main_salesperson cell (an email address or a full name, any capitals) to a Sales user.
+// Returns { id } or { code, message }. An empty cell is not passed here: it means "choose later".
+export function resolveSalesOwner(cell, salesPeople = []) {
+  const typed = String(cell ?? "").trim();
+  const key = typed.toLowerCase();
+  const byEmail = salesPeople.filter((p) => p.email && p.email.trim().toLowerCase() === key);
+  const matches = byEmail.length > 0 ? byEmail : salesPeople.filter((p) => p.name && p.name.trim().toLowerCase() === key);
+  if (matches.length === 0) {
+    return { code: "SALESPERSON_UNKNOWN", message: `No Sales user has the email or name "${typed}". Check the spelling, or empty the cell and choose the salesperson later.` };
+  }
+  const active = matches.filter((p) => p.is_active);
+  if (active.length === 1) return { id: active[0].id };
+  if (active.length > 1) {
+    return { code: "SALESPERSON_AMBIGUOUS", message: `More than one Sales user is called "${typed}". Type their email address instead.` };
+  }
+  return { code: "SALESPERSON_INACTIVE", message: `${matches[0].name || matches[0].email} is not an active Sales user. Choose someone else, or empty the cell.` };
+}
+
 // Keys of records that already exist, for the "already exists" warning. Read only.
 export function existingDuplicateKeys(entity, db) {
   const { collection, field } = entity.duplicate;
@@ -114,7 +150,7 @@ export function existingDuplicateKeys(entity, db) {
 
 // Pure analysis of one file. No store access: existing keys are passed in.
 // Returns file-level errors and one result per data row.
-export function analyseCsv(entity, csvContent, { existingKeys = new Set() } = {}) {
+export function analyseCsv(entity, csvContent, { existingKeys = new Set(), salesPeople = [] } = {}) {
   const fileErrors = [];
   const text = typeof csvContent === "string" ? csvContent : "";
   if (Buffer.byteLength(text, "utf8") > IMPORT_LIMITS.maxBytes) {
@@ -182,6 +218,17 @@ export function analyseCsv(entity, csvContent, { existingKeys = new Set() } = {}
       });
     }
     let parsed = null;
+    let salesOwnerId = "";
+    // The main salesperson is matched here and kept out of the form schema's input.
+    if (errors.length === 0 && entity.salesOwnerColumn && Object.hasOwn(input, entity.salesOwnerColumn)) {
+      const cell = input[entity.salesOwnerColumn];
+      delete input[entity.salesOwnerColumn];
+      if (cell.trim()) {
+        const match = resolveSalesOwner(cell, salesPeople);
+        if (match.id) salesOwnerId = match.id;
+        else errors.push({ field: entity.salesOwnerColumn, code: match.code, message: match.message });
+      }
+    }
     if (errors.length === 0) {
       if (entity.key === "catalog_items") {
         const price = convertPrice(input.unit_price);
@@ -213,13 +260,21 @@ export function analyseCsv(entity, csvContent, { existingKeys = new Set() } = {}
         }
       }
     }
-    return { row: index + 1, line: record.line, status: errors.length ? "error" : "ok", values, errors, warnings, parsed };
+    return { row: index + 1, line: record.line, status: errors.length ? "error" : "ok", values, errors, warnings, parsed, salesOwnerId };
   });
   return { fileErrors, rows, rowCount: rows.length };
 }
 
 const countBy = (rows, fn) => rows.filter(fn).length;
-const publicRow = ({ parsed, ...rest }) => rest;
+const publicRow = ({ parsed, salesOwnerId, ...rest }) => rest;
+const rowsWithSalesOwner = (rows) => rows.filter((r) => r.salesOwnerId);
+
+// Clients only: how many ready rows give no Sales user access, so the page can say so before import.
+function salesOwnerCounts(entity, rows) {
+  if (!entity.salesOwnerColumn) return {};
+  const ready = rows.filter((r) => r.status === "ok");
+  return { with_salesperson_count: countBy(ready, (r) => r.salesOwnerId), without_salesperson_count: countBy(ready, (r) => !r.salesOwnerId) };
+}
 const countDuplicateWarnings = (rows) =>
   rows.reduce((total, r) => total + r.warnings.filter((w) => w.code === "WARN_DUPLICATE_IN_FILE" || w.code === "WARN_DUPLICATE_EXISTING").length, 0);
 
@@ -229,9 +284,18 @@ function sameFileAlreadyImported(entity, db, hash, fingerprint) {
     job.entity === entity.key && (job.file_sha256 === hash || (job.content_sha256 && job.content_sha256 === fingerprint)));
 }
 
-export function previewImport(entity, csvContent, db) {
+// Setting a main salesperson needs manageCommercialOwnership as well as manageClients (today both
+// are Admin and Management). Checked before anything is created, so a refused file creates nothing.
+function salesOwnerRefusal(entity, rows, actor) {
+  if (!entity.salesOwnerColumn || !actor || rowsWithSalesOwner(rows).length === 0) return null;
+  return hasPermission(actor, "manageCommercialOwnership") ? null : { code: "SALESPERSON_NOT_ALLOWED", message: MESSAGES.SALESPERSON_NOT_ALLOWED };
+}
+
+export function previewImport(entity, csvContent, db, actor = null) {
   if (typeof csvContent !== "string") throw new ImportError(400, "CSV_CONTENT_REQUIRED", "csv_content is required.");
-  const analysis = analyseCsv(entity, csvContent, { existingKeys: existingDuplicateKeys(entity, db) });
+  const analysis = analyseCsv(entity, csvContent, { existingKeys: existingDuplicateKeys(entity, db), salesPeople: salesPeopleOf(db) });
+  const refusal = salesOwnerRefusal(entity, analysis.rows, actor);
+  if (refusal) analysis.fileErrors.push(refusal);
   const hash = sha256Text(csvContent);
   const errorCount = countBy(analysis.rows, (r) => r.status === "error") + analysis.fileErrors.length;
   const alreadyImported = sameFileAlreadyImported(entity, db, hash, contentFingerprint(csvContent));
@@ -244,6 +308,7 @@ export function previewImport(entity, csvContent, db) {
     error_count: errorCount,
     warning_count: analysis.rows.reduce((total, r) => total + r.warnings.length, 0),
     duplicate_count: countDuplicateWarnings(analysis.rows),
+    ...salesOwnerCounts(entity, analysis.rows),
     confirmation_phrase: entity.confirmation,
     already_imported: alreadyImported,
     can_commit: errorCount === 0 && analysis.rowCount > 0 && !alreadyImported,
@@ -254,7 +319,9 @@ export function previewImport(entity, csvContent, db) {
 export function commitImport({ entity, body, db, store, actor, nowMs }) {
   const csvContent = body?.csv_content;
   if (typeof csvContent !== "string") throw new ImportError(400, "CSV_CONTENT_REQUIRED", "csv_content is required.");
-  const analysis = analyseCsv(entity, csvContent, { existingKeys: existingDuplicateKeys(entity, db) });
+  const analysis = analyseCsv(entity, csvContent, { existingKeys: existingDuplicateKeys(entity, db), salesPeople: salesPeopleOf(db) });
+  const refusal = salesOwnerRefusal(entity, analysis.rows, actor);
+  if (refusal) throw new ImportError(403, refusal.code, refusal.message);
   if (analysis.fileErrors.length > 0) {
     throw new ImportError(400, analysis.fileErrors[0].code, analysis.fileErrors[0].message, { file_errors: analysis.fileErrors });
   }
@@ -275,7 +342,10 @@ export function commitImport({ entity, body, db, store, actor, nowMs }) {
     throw new ImportError(409, "DUPLICATE_FILE", "This exact file has already been imported.");
   }
 
-  const createdIds = analysis.rows.map((row) => entity.create({ db, store, actor, input: row.parsed }).id);
+  // salesOwnerId is "" for catalog items and for clients with an empty main_salesperson cell.
+  const createdIds = analysis.rows.map((row) => entity.create({
+    db, store, actor, input: row.parsed, salesOwnerId: row.salesOwnerId, salesOwnerReason: CLIENT_IMPORTED_OWNERSHIP_REASON
+  }).id);
   const warningsCount = analysis.rows.reduce((total, r) => total + r.warnings.length, 0);
   const duplicateWarnings = countDuplicateWarnings(analysis.rows);
 

@@ -10,6 +10,9 @@
  * and no mail-sending imports.
  */
 
+import { getBusinessTimezone } from "../businessTimezone.js";
+
+
 // ── Template Registry ────────────────────────────────────────────────
 
 const TEMPLATES = {
@@ -164,7 +167,7 @@ export function getTemplate(templateName) {
 export function buildQuoteContext(quote, companyProfile, sender) {
   return {
     quote_ref: quote?.quote_ref || quote?.id || "",
-    quote_date: quote?.created_at ? new Date(quote.created_at).toLocaleDateString("en-ZA") : "",
+    quote_date: quote?.created_at ? new Date(quote.created_at).toLocaleDateString("en-ZA", { timeZone: getBusinessTimezone() }) : "",
     client_contact_name: quote?.client_name || quote?.client_contact || "",
     total_excl_vat: formatCurrency(quote?.totals?.subtotal ?? quote?.total_excl_vat),
     vat_amount: formatCurrency(quote?.totals?.vat ?? quote?.vat_amount),
@@ -182,7 +185,7 @@ export function buildQuoteContext(quote, companyProfile, sender) {
 export function buildInvoiceContext(invoice, companyProfile, sender) {
   return {
     invoice_ref: invoice?.invoice_ref || invoice?.id || "",
-    invoice_date: invoice?.created_at ? new Date(invoice.created_at).toLocaleDateString("en-ZA") : "",
+    invoice_date: invoice?.created_at ? new Date(invoice.created_at).toLocaleDateString("en-ZA", { timeZone: getBusinessTimezone() }) : "",
     client_contact_name: invoice?.client_name || invoice?.client_contact || "",
     total_incl_vat: formatCurrency(invoice?.totals?.total ?? invoice?.total_incl_vat),
     payment_terms: invoice?.payment_terms || "30 days",

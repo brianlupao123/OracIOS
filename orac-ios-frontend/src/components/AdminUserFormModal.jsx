@@ -6,8 +6,10 @@ import Button from "./ui/Button.jsx";
 import Badge from "./ui/Badge.jsx";
 import Field from "./ui/Field.jsx";
 import Input from "./ui/Input.jsx";
+import PasswordInput from "./ui/PasswordInput.jsx";
 import Select from "./ui/Select.jsx";
 import { ErrorBanner } from "./PageStates.jsx";
+import SelectOrOther from "./ui/SelectOrOther.jsx";
 import { TECHNICIAN_TRADES } from "../constants/trades.js";
 import { ZIM_BANKS } from "../constants/banks.js";
 import { USER_FIELD_IDS, USER_ROLE_OPTIONS, buildUserPayload, isClientViewer, isTechnician, serverProblemField, validateUserForm } from "../adminUserFormModel.js";
@@ -79,7 +81,7 @@ export default function AdminUserFormModal({ isOpen, data, clients, onClose, onS
           <Field id="user-name" label="Full name" required error={err("name")}><Input id="user-name" name="name" autoComplete="off" defaultValue={data?.name || ""} /></Field>
           <Field id="user-email" label="Email address" required error={err("email")}><Input id="user-email" name="email" type="email" autoComplete="off" defaultValue={data?.email || ""} /></Field>
           <Field id="user-password" label={isEdit ? "New password (optional)" : "Temporary password"} required={!isEdit} error={err("password")} hint="At least 10 characters. Share it securely; the person can change it through the reset flow">
-            <Input id="user-password" name="password" type="password" autoComplete="new-password" />
+            <PasswordInput id="user-password" name="password" autoComplete="new-password" />
           </Field>
         </fieldset>
 
@@ -101,10 +103,7 @@ export default function AdminUserFormModal({ isOpen, data, clients, onClose, onS
           <fieldset className={group}>
             <legend className={legend}>Technician details</legend>
             <Field id="user-trade" label="Trade / specialty" hint="Pay rates are controlled by the Finance rate-book workflow; trade selection here does not change payroll rates.">
-              <Select id="user-trade" name="trade" defaultValue={data?.trade || ""}>
-                <option value="">Not assigned</option>
-                {TECHNICIAN_TRADES.map((trade) => <option key={trade} value={trade}>{trade}</option>)}
-              </Select>
+              <SelectOrOther id="user-trade" name="trade" ariaLabel="Trade" defaultValue={data?.trade || ""} options={TECHNICIAN_TRADES} placeholder="Not assigned" maxLength={40} />
             </Field>
             <div className="grid gap-3 sm:grid-cols-2">
               <Field id="user-national-id" label="National ID number" hint="Kept for payroll records only. Existing ID is not loaded into this form; leave blank to keep it unchanged."><Input id="user-national-id" name="national_id" maxLength={32} autoComplete="off" defaultValue={data?.national_id || ""} /></Field>
@@ -129,7 +128,7 @@ export default function AdminUserFormModal({ isOpen, data, clients, onClose, onS
             <div className="grid gap-3 sm:grid-cols-2">
               <Field id="user-payment-method" label="Payment method"><Select id="user-payment-method" name="payment_method" defaultValue={data?.payment_method || ""}><option value="">Leave unchanged / not set</option><option value="ecocash">EcoCash</option><option value="bank">Bank</option></Select></Field>
               <Field id="user-phone" label="EcoCash / phone number" hint="Digits, spaces and + only"><Input id="user-phone" name="ecocash_number" maxLength={20} inputMode="tel" autoComplete="off" defaultValue={data?.ecocash_number || ""} /></Field>
-              <Field id="user-bank" label="Bank name (if not EcoCash)"><Select id="user-bank" name="bank_name" defaultValue={data?.bank_name || ""}><option value="">None / EcoCash preferred</option>{ZIM_BANKS.map((b) => <option key={b} value={b}>{b}</option>)}</Select></Field>
+              <Field id="user-bank" label="Bank name (if not EcoCash)"><SelectOrOther id="user-bank" name="bank_name" ariaLabel="Bank name" defaultValue={data?.bank_name || ""} options={ZIM_BANKS} placeholder="None / EcoCash preferred" maxLength={64} /></Field>
               <Field id="user-bank-account" label="Bank account number" hint="Letters, digits, spaces and dashes"><Input id="user-bank-account" name="bank_account" maxLength={32} autoComplete="off" defaultValue={data?.bank_account || ""} /></Field>
               <Field id="user-bank-branch" label="Bank branch code"><Input id="user-bank-branch" name="bank_branch" maxLength={16} autoComplete="off" defaultValue={data?.bank_branch || ""} /></Field>
             </div>

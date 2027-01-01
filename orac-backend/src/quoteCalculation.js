@@ -10,7 +10,16 @@ export const APPROVED_UNITS_OF_MEASURE = Object.freeze([
   "tonnes",
   "each",
   "lot",
-  "set"
+  "set",
+  "litres",
+  "km",
+  "trips",
+  "shifts",
+  "weeks",
+  "months",
+  "bags",
+  "rolls",
+  "pairs"
 ]);
 
 export const CANONICAL_UNITS_OF_MEASURE = Object.freeze([
@@ -23,7 +32,16 @@ export const CANONICAL_UNITS_OF_MEASURE = Object.freeze([
   "tonnes",
   "each",
   "lot",
-  "set"
+  "set",
+  "litres",
+  "km",
+  "trips",
+  "shifts",
+  "weeks",
+  "months",
+  "bags",
+  "rolls",
+  "pairs"
 ]);
 
 export const COST_TYPES = Object.freeze([
@@ -66,16 +84,26 @@ export function fromCents(cents) {
   return Number((cents / 100).toFixed(2));
 }
 
+const UNIT_SPELLINGS = Object.freeze({
+  hour: "hours", hrs: "hours", hr: "hours", day: "days",
+  metre: "metres", meter: "metres", meters: "metres", m: "metres", mtr: "metres", mtrs: "metres",
+  m2: "m²", sqm: "m²", m3: "m³", cbm: "m³", kgs: "kg",
+  tonne: "tonnes", ton: "tonnes", tons: "tonnes", t: "tonnes",
+  ea: "each", unit: "each", units: "each", pc: "each", pcs: "each", piece: "each", pieces: "each", no: "each",
+  lots: "lot", sets: "set", litre: "litres", liter: "litres", liters: "litres", l: "litres", kms: "km", kilometres: "km",
+  trip: "trips", shift: "shifts", week: "weeks", month: "months", bag: "bags", roll: "rolls", pair: "pairs"
+});
+
+// The approved unit for what was typed, or null when ORAC does not know it. Use this for imported lists, where
+// quietly changing an unknown unit to "each" would change what the client pays for.
+export function recognisedUnit(unit) {
+  const lower = String(unit ?? "").trim().toLowerCase().replace(/\.$/, "");
+  if (UNIT_SPELLINGS[lower]) return UNIT_SPELLINGS[lower];
+  return APPROVED_UNITS_OF_MEASURE.includes(lower) ? lower : null;
+}
+
 export function canonicalUnit(unit) {
-  if (!unit) return "each";
-  const lower = String(unit).trim().toLowerCase();
-  if (lower === "hour" || lower === "hrs" || lower === "hr") return "hours";
-  if (lower === "day") return "days";
-  if (lower === "metre" || lower === "meter" || lower === "meters") return "metres";
-  if (lower === "m2") return "m²";
-  if (lower === "m3") return "m³";
-  if (lower === "tonne" || lower === "ton" || lower === "tons") return "tonnes";
-  return APPROVED_UNITS_OF_MEASURE.includes(lower) ? lower : "each";
+  return recognisedUnit(unit) || "each";
 }
 
 export function calculateLineTotals(line) {

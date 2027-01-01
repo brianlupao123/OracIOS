@@ -6,7 +6,10 @@ const read = (file) => readFileSync(new URL(`../${file}`, import.meta.url), "utf
 const page = read("src/pages/AdminPage.jsx");
 
 test("Client Directory shows a Status column, so an inactive client is visible at a glance", () => {
-  assert.match(page, /columns=\{\["Client Name", "Type", "Contact Person", "Email", "Status", "Actions"\]\}/);
+  // Admin and Management also get a Salesperson column (see clientSalesAccess.test.js); Status stays either way.
+  assert.match(page, /\["Client Name", "Type", "Contact Person", "Email", "Salesperson", "Status", "Actions"\]/);
+  assert.match(page, /: \["Client Name", "Type", "Contact Person", "Email", "Status", "Actions"\];/);
+  assert.match(page, /columns=\{clientColumns\}/);
   assert.match(page, /<StatusBadge status=\{isActive \? "Active" : "Inactive"\} \/>/);
 });
 

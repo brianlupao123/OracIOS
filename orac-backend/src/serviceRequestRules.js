@@ -143,6 +143,8 @@ export function toClientView(record, db) {
     equipment_tag_id: record.equipment_tag_id,
     equipment_tag_code: equipment ? equipment.tag_code : null,
     requested_date: record.requested_date,
+    ...(record.requested_items?.length ? { requested_items: record.requested_items } : {}),
+    ...(record.other_location ? { other_location: record.other_location } : {}),
     status: record.status,
     triaged_at: record.triaged_at,
     created_at: record.created_at,
@@ -191,7 +193,7 @@ export function buildLeadFromRequest(record, db, leadId, timestamp) {
     contact_name: String(requester?.name || client?.contact_person || "").trim(),
     email: String(requester?.email || client?.email || "").trim(),
     phone: "",
-    mine_site: mineSite && mineSite.client_id === record.client_id ? String(mineSite.name || "").trim() : "",
+    mine_site: mineSite && mineSite.client_id === record.client_id ? String(mineSite.name || "").trim() : record.other_location || "",
     service_need: record.service_need,
     urgency: record.urgency,
     status: "New",
@@ -200,6 +202,7 @@ export function buildLeadFromRequest(record, db, leadId, timestamp) {
     client_id: record.client_id,
     mine_site_id: record.mine_site_id,
     equipment_tag_id: record.equipment_tag_id,
-    requested_date: record.requested_date
+    requested_date: record.requested_date,
+    ...(record.requested_items?.length ? { requested_items: record.requested_items } : {})
   };
 }

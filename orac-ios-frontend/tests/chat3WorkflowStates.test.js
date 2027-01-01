@@ -10,6 +10,7 @@ test("Unauthorised deep links return to the signed-in dashboard", () => {
   assert.match(app, /GuardedRoute/);
   assert.match(app, /path="\/reports" element={<GuardedRoute/);
   assert.match(denied, /<Navigate to="\/" replace/);
+  assert.match(denied, /state=\{\{ returned: reason \}\}/, "Home explains why the person was brought back");
   assert.doesNotMatch(denied, /Access restricted/);
 });
 

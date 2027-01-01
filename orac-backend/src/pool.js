@@ -1,6 +1,7 @@
 import pg from "pg";
 import { config } from "./config.js";
 import { secureConnectionString } from "./dbUrl.js";
+import { shouldKeepDatabaseAlive } from "./databaseBackgroundPolicy.js";
 
 const { Pool } = pg;
 
@@ -329,9 +330,11 @@ export async function sweepExpiredRateLimitCounters({ pool: targetPool = rateLim
 
 // Keep-alive ping to prevent Neon cold starts (scales to zero after 5 mins)
 if (process.env.DATABASE_URL) {
-  setInterval(() => {
-    pool.query("SELECT 1").catch(err => console.error("Keep-alive ping failed:", err.message));
-  }, 4.5 * 60 * 1000); // 4.5 minutes
+  if (shouldKeepDatabaseAlive(process.env)) {
+    setInterval(() => {
+      pool.query("SELECT 1").catch(err => console.error("Keep-alive ping failed:", err.message));
+    }, 4.5 * 60 * 1000); // 4.5 minutes
+  }
 
   // SEC-RL-01: sweep expired rate-limit windows so the table never grows unbounded, swept every 10
   // minutes -- never on the request path, so this cannot add latency to any public write. Runs on the

@@ -455,7 +455,7 @@ test("request() attaches the HTTP status to errors without changing its existing
 test("the technician registration UI is driven by server data and the one approval call", () => {
   // The form switches layout on the server's technician_registration block, never on a type code.
   assert.match(form, /option\?\.technician_registration/);
-  assert.match(form, /registration\.trades\.map/);
+  assert.match(form, /options=\{registration\.trades\}/);
   assert.match(form, /registration\.worker_types\.map/);
   assert.match(form, /registration\.limits\.(name|nationalId|phone)/);
   assert.match(form, /onCreate\(buildInternalRequestPayload\(form, option\)\)/);

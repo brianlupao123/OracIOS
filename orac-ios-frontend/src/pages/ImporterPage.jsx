@@ -118,6 +118,7 @@ export default function ImporterPage() {
         <div>
           <p className="text-base font-semibold text-orac-text-primary">2. Use the template</p>
           <p className="mt-1 text-base text-orac-text-muted">Columns: {option.columns}. Prices are plain numbers such as 12.50. Save the finished sheet as CSV (comma separated, UTF-8). Nothing in the file is changed on import.</p>
+          {option.note && <p className="mt-1 text-base text-orac-text-muted">{option.note}</p>}
           <Button variant="secondary" onClick={downloadTemplate} className="mt-2">Download template (CSV)</Button>
         </div>
 

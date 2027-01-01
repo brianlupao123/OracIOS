@@ -1,4 +1,4 @@
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import DemoRoles from "../components/DemoRoles.jsx";
 import { demoAvailable, practiceChoice, demoSession } from "../stagingDemo.js";
 import PasswordInput from "../components/ui/PasswordInput.jsx";
@@ -6,6 +6,7 @@ import ErrorSummary from "../components/ui/ErrorSummary.jsx";
 import { problemFor, validateLogin, withoutProblems } from "../authFormModel.js";
 import { Link, useNavigate } from "react-router-dom";
 import { auth } from "../api/client.js";
+import { signInErrorText } from "../plainErrors.js";
 import { totpEnrollmentUiEnabled } from "../totpFlags.js";
 import SessionExpiredBanner from "../components/SessionExpiredBanner.jsx";
 import AuthShell from "../components/ui/AuthShell.jsx";
@@ -21,6 +22,7 @@ export default function LoginPage({ onLogin, sessionExpired = false }) {
   const [error, setError] = useState("");
   const [problems, setProblems] = useState([]); // Batch 5.3: field problems in a linked summary
   const [busy, setBusy] = useState(false);
+  const [pendingDemo, setPendingDemo] = useState(null);
   const [challenge, setChallenge] = useState(null);
   const [factorValue, setFactorValue] = useState("");
   const [recoveryMode, setRecoveryMode] = useState(false);
@@ -36,14 +38,24 @@ export default function LoginPage({ onLogin, sessionExpired = false }) {
     setError("");
     setProblems([]);
     if (selectedPassword) {
-      handleSubmit(null, account.email, selectedPassword);
+      setPendingDemo({ email: account.email, password: selectedPassword });
     } else {
       document.getElementById("login-password")?.focus();
     }
   }
 
+  // Commit the populated form to the screen before starting demo sign-in.
+  useEffect(() => {
+    if (!pendingDemo) return;
+    const timer = window.setTimeout(() => {
+      setPendingDemo(null);
+      handleSubmit(null, pendingDemo.email, pendingDemo.password);
+    }, 900);
+    return () => window.clearTimeout(timer);
+  }, [pendingDemo]);
+
   async function handleSubmit(e, directEmail = null, directPassword = null) {
-    if (e) e.preventDefault();
+    if (e) { e.preventDefault(); setPendingDemo(null); }
     const targetEmail = directEmail || email;
     const targetPassword = directPassword || password;
     // An empty submit used to do nothing; now it says what is missing. Password is not required here
@@ -67,8 +79,8 @@ export default function LoginPage({ onLogin, sessionExpired = false }) {
       onLogin(user);
       navigate("/", { replace: true });
     } catch (err) {
-      if (directPassword) setPassword("");
-      setError(err.message);
+      // Keep the populated fields available for a visible retry.
+      setError(signInErrorText(err));
       setBusy(false);
     }
   }
@@ -106,7 +118,7 @@ export default function LoginPage({ onLogin, sessionExpired = false }) {
               <p className="mt-2 text-ux-secondary text-orac-text-secondary sm:text-base">
                 {challenge
                   ? "Enter the 6-digit code from your authenticator app or use a recovery code."
-                  : "Enter your credentials to access your operational workspace."}
+                  : "Use your ORAC email address and password."}
               </p>
             </div>
 
@@ -197,7 +209,7 @@ export default function LoginPage({ onLogin, sessionExpired = false }) {
                     autoComplete="username"
                     inputMode="email"
                     value={email}
-                    onChange={(e) => { setEmail(e.target.value); setProblems((p) => withoutProblems(p, "email")); }}
+                    onChange={(e) => { setPendingDemo(null); setEmail(e.target.value); setProblems((p) => withoutProblems(p, "email")); }}
                     placeholder="you@company.com"
                     aria-invalid={problemFor(problems, "email") ? true : undefined}
                     aria-describedby={problemFor(problems, "email") ? "login-email-error" : undefined}
@@ -217,7 +229,7 @@ export default function LoginPage({ onLogin, sessionExpired = false }) {
                     key={passwordKey}
                     name="password"
                     value={password}
-                    onChange={(e) => setPassword(e.target.value)}
+                    onChange={(e) => { setPendingDemo(null); setPassword(e.target.value); }}
                     placeholder="Enter your password"
                     showCapsLockHint
                     autoComplete="current-password"

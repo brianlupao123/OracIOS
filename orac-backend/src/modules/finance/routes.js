@@ -26,7 +26,7 @@ import {
 import { getFinanceOpenOrders } from "../../controllers/financeOpenOrdersController.js";
 import {
   listRateBooks, resolveCommercialRate, getCommercialPolicyVerification,
-  createRateBook, reviewRateBook, publishRateBook
+  createRateBook, previewPriceList, reviewRateBook, publishRateBook
 } from "../../controllers/rateBooksController.js";
 import {
   getPastelBatches, checkPastelBatch, updatePastelMappings, createPastelBatch,
@@ -44,6 +44,7 @@ financeRouter.get("/rate-books", listRateBooks);
 financeRouter.get("/rate-books/resolve", resolveCommercialRate);
 financeRouter.get("/rate-books/policy-verification", getCommercialPolicyVerification);
 financeRouter.post("/rate-books", createRateBook);
+financeRouter.post("/rate-books/import-preview", previewPriceList);
 financeRouter.post("/rate-books/:id/review", reviewRateBook);
 financeRouter.post("/rate-books/:id/publish", publishRateBook);
 

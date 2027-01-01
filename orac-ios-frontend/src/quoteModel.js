@@ -14,11 +14,13 @@ export const QUOTE_STATUSES = Object.freeze([
 ]);
 
 export const APPROVED_UNITS_OF_MEASURE = Object.freeze([
-  "hours", "days", "metres", "m2", "m²", "m3", "m³", "kg", "tonnes", "each", "lot", "set"
+  "hours", "days", "metres", "m2", "m²", "m3", "m³", "kg", "tonnes", "each", "lot", "set",
+  "litres", "km", "trips", "shifts", "weeks", "months", "bags", "rolls", "pairs"
 ]);
 
 export const CANONICAL_UNITS_OF_MEASURE = Object.freeze([
-  "hours", "days", "metres", "m²", "m³", "kg", "tonnes", "each", "lot", "set"
+  "hours", "days", "metres", "m²", "m³", "kg", "tonnes", "each", "lot", "set",
+  "litres", "km", "trips", "shifts", "weeks", "months", "bags", "rolls", "pairs"
 ]);
 
 export const COST_TYPES = Object.freeze([
@@ -59,7 +61,8 @@ export const quoteStatusLabel = (status) => STATUS_LABELS[status] || String(stat
 export function quoteActionsFor(quote) {
   const isDraft = quote?.status === "Draft";
   return {
-    canEdit: isDraft,
+    // A saved revision is never edited: a further change is another revision.
+    canEdit: isDraft && !quote?.v5_commercial_workflow,
     canCancel: isDraft,
     canSend: isDraft
   };
@@ -152,7 +155,8 @@ export function buildCreateQuotePayload(form = {}) {
   const payload = { client_id: String(form.client_id || ""), lines: buildLinesPayload(form.lines) };
   const equipmentTagId = String(form.equipment_tag_id || "").trim();
   if (equipmentTagId) payload.equipment_tag_id = equipmentTagId;
-  const sourceLeadId = String(form.source_lead_id || "").trim();
+  // A website enquiry has no client yet. Its link is added once Sales has chosen the client.
+  const sourceLeadId = String(form.source_lead_id || (payload.client_id && form.unlinked_lead_id) || "").trim();
   if (sourceLeadId) payload.source_lead_id = sourceLeadId;
   if (form.currency) payload.currency = form.currency;
   else if (form.tax_status || form.work_packages || form.scope_summary) payload.currency = "USD";
@@ -183,10 +187,11 @@ export function buildUpdateQuotePayload(form = {}) {
   if (equipmentTagId) payload.equipment_tag_id = equipmentTagId;
   if (form.tax_status) payload.tax_status = form.tax_status;
   if (form.applied_tax_rate !== undefined && form.applied_tax_rate !== null) payload.applied_tax_rate = Number(form.applied_tax_rate);
-  if (form.discount_percent !== undefined && Number(form.discount_percent) > 0) payload.discount_percent = Number(form.discount_percent);
-  if (form.validity_days !== undefined && form.validity_days !== 30) payload.validity_days = Number(form.validity_days);
-  if (form.scope_summary) payload.scope_summary = String(form.scope_summary).trim();
-  if (form.assumptions) payload.assumptions = String(form.assumptions).trim();
+  // Always sent, zero included: the server keeps the old discount when it is left out.
+  if (form.discount_percent !== undefined) payload.discount_percent = Number(form.discount_percent) || 0;
+  if (form.validity_days !== undefined) payload.validity_days = Number(form.validity_days) || 30;
+  if (form.scope_summary !== undefined) payload.scope_summary = String(form.scope_summary || "").trim() || null;
+  if (form.assumptions !== undefined) payload.assumptions = String(form.assumptions || "").trim() || null;
   if (form.work_packages && form.work_packages.length > 0) {
     payload.work_packages = form.work_packages.map((wp, idx) => ({
       id: wp.id || `wp_${String(idx + 1).padStart(2, "0")}`,
@@ -197,6 +202,31 @@ export function buildUpdateQuotePayload(form = {}) {
     }));
   }
   return payload;
+}
+
+// How the invoice steps will bill a revised line: hours by approved hours, materials by what was used, and anything
+// else (a day, a trip, a lot) once, when the Supervisor confirms the work.
+function lineBilling(line) {
+  if (line.unit_of_measure === "hours") {
+    return line.pricing_basis === "minimum_hours"
+      ? { pricing_basis: "minimum_hours", planned_hours: line.planned_hours ?? null }
+      : { pricing_basis: "hourly" };
+  }
+  return line.cost_type === "material"
+    ? { pricing_basis: "material" }
+    : { pricing_basis: "fixed", completion_rule: "supervisor_confirmed_timesheet" };
+}
+
+// A revision sends the whole quotation again with the changes made and the reason. The client, site and equipment
+// stay those of the original.
+export function buildRevisionPayload(form = {}) {
+  const { discount_percent, validity_days, scope_summary, assumptions, work_packages, lines } = buildUpdateQuotePayload(form);
+  return {
+    reason: String(form.revision_reason || "").trim(),
+    lines: lines.map((line, index) => ({ ...line, ...lineBilling({ ...form.lines[index], ...line }) })),
+    discount_percent, validity_days, scope_summary, assumptions,
+    ...(work_packages ? { work_packages } : {})
+  };
 }
 
 // Whitelists exactly the fields QuoteLineSchema accepts. catalog_item_id is
@@ -218,8 +248,91 @@ function buildLinesPayload(lines) {
     if (line?.item_type) item.item_type = line.item_type;
     if (line?.rate_item_key) item.rate_item_key = line.rate_item_key;
     if (line?.rate_item_key && line?.rate_source_line_id) item.rate_source_line_id = line.rate_source_line_id;
+    if (!line?.rate_item_key && line?.item_source_type && line.item_source_type !== "price_list") {
+      item.item_source_type = line.item_source_type;
+      if (line.item_source_id) item.item_source_id = line.item_source_id;
+    }
     return item;
   });
+}
+
+// ── Items on a line ─────────────────────────────────────────────────────────
+export const quoteItemKey = (item) => `${item.type}:${item.id}`;
+
+export function quoteItemKeyOfLine(line) {
+  if (line?.rate_source_line_id) return "saved";
+  if (line?.rate_item_key) return `price_list:${line.rate_item_key}`;
+  return line?.item_source_type && line.item_source_type !== "other" ? `${line.item_source_type}:${line.item_source_id}` : "";
+}
+
+// Choosing an item fills in its details. Only an approved price list fills in a price: for any other item the price
+// goes back to zero, so a price typed for one item can never stay behind on another.
+export function applyQuoteItem(line, item) {
+  const priced = item.type === "price_list";
+  return {
+    ...line,
+    rate_item_key: priced ? item.id : "", rate_source_line_id: "",
+    item_source_type: item.type, item_source_id: priced ? "" : item.id, item_code: item.code || "",
+    description: item.description, unit_of_measure: item.unit_of_measure, cost_type: item.cost_type,
+    resource_role: item.resource_role || "", unit_price: priced ? item.unit_price : 0,
+    unit_to_check: item.unit_to_check || ""
+  };
+}
+
+// "Other": nothing is filled in. What Sales already typed stays, but not the price of the item it replaces.
+export function chooseOtherItem(line) {
+  const hadItem = Boolean(quoteItemKeyOfLine(line));
+  return {
+    ...line, rate_item_key: "", rate_source_line_id: "", item_source_type: "other", item_source_id: "", item_code: "", unit_to_check: "",
+    ...(hadItem ? { unit_price: 0 } : {})
+  };
+}
+
+const sameText = (a, b) => String(a || "").trim().toLowerCase() === String(b || "").trim().toLowerCase();
+const knownUnit = (unit) => CANONICAL_UNITS_OF_MEASURE.find((name) => sameText(name, unit)) || "";
+
+// Fills in lines the client worded exactly as one item's code or description, in the same unit. Anything less certain
+// is left for Sales to choose.
+export function matchRequestedItems(lines, items) {
+  return lines.map((line) => {
+    if (!line.requested_text || line.item_source_type || line.rate_item_key) return line;
+    const found = items.filter((item) => (sameText(item.code, line.description) || sameText(item.description, line.description))
+      && (!line.requested_unit || sameText(item.unit_of_measure, line.requested_unit)));
+    return found.length === 1 ? applyQuoteItem(line, found[0]) : line;
+  });
+}
+
+// The client asked in one unit and the line is priced in another: the quantity must be checked.
+export const unitDiffers = (line) => Boolean(line?.requested_unit && !sameText(line.requested_unit, line.unit_of_measure));
+
+// Plain answer to "where did this price come from?" for a saved line. Lines saved before this was kept say nothing.
+export function priceSourceLabel(line) {
+  if (line?.rate_book_code) return `Price list ${line.rate_book_code}, version ${line.rate_book_version_number}`;
+  if (line?.rate_book_version_id) return "Approved price list";
+  return line?.price_source === "typed" ? "Price typed by Sales" : "";
+}
+
+const companyKey = (name) => String(name || "").toLowerCase().replace(/&/g, " and ").replace(/[^a-z0-9]+/g, " ")
+  .replace(/\b(pvt|private|ltd|limited)\b/g, " ").replace(/\s+/g, " ").trim();
+
+// The one client whose name is the same as the company on an enquiry, ignoring capitals and "(Pvt) Ltd".
+export function clientNamed(clients, companyName) {
+  const wanted = companyKey(companyName);
+  const found = wanted ? (clients || []).filter((client) => companyKey(client.name) === wanted) : [];
+  return found.length === 1 ? found[0] : null;
+}
+
+function linesFromLead(lead, description) {
+  const items = Array.isArray(lead?.requested_items) ? lead.requested_items : [];
+  if (!items.length) return [{ ...EMPTY_QUOTE_LINE, description: description.slice(0, 200) }];
+  return items.map((item) => ({
+    ...EMPTY_QUOTE_LINE,
+    description: String(item.description || "").slice(0, 200),
+    quantity: item.quantity || 1,
+    unit_of_measure: knownUnit(item.unit) || EMPTY_QUOTE_LINE.unit_of_measure,
+    requested_unit: item.unit || "",
+    requested_text: `${item.quantity ? [item.quantity, item.unit].filter(Boolean).join(" ") : "quantity not given"} · ${item.description}`
+  }));
 }
 
 export function prefillFromLead(lead, { linkSource = false } = {}) {
@@ -227,7 +340,7 @@ export function prefillFromLead(lead, { linkSource = false } = {}) {
   return {
     client_id: lead?.client_id || "",
     equipment_tag_id: lead?.equipment_tag_id || "",
-    lines: [{ ...EMPTY_QUOTE_LINE, description: description.slice(0, 200) }],
+    lines: linesFromLead(lead, description),
     ...(linkSource && lead?.id && lead.client_id
       ? { source_lead_id: lead.id, scope_summary: description.slice(0, 2000) }
       : {})

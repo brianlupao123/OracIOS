@@ -375,6 +375,10 @@ export function buildV5InvoiceCandidate(db, dispatchId, requestedLines, { storeD
       add(blockers, "V5_AMENDMENT_AUTHORITY_INVALID", "A requested amendment line needs a currently approved, linked amendment and its verified purchase order.", { quote_line_id: line.id });
       continue;
     }
+    if (Number(quote?.discount_percent) > 0) {
+      add(blockers, "V5_DISCOUNT_NOT_BILLABLE", "This quotation has a discount, and this invoice step bills the line prices without it. Make a revision with the discounted price on each line and no discount, then invoice that.", { quote_line_id: line.id });
+      continue;
+    }
     if (!validV5Authority(quote, po)) {
       add(blockers, "V5_QUOTE_AUTHORITY_INVALID", "A requested V5 quote line has no valid USD, unconfigured-tax authority.", { quote_line_id: line.id });
       continue;

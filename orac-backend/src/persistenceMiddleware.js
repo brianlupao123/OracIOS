@@ -1,3 +1,5 @@
+import { screenReadProjection } from "./screenReadProjection.js";
+
 // A few GET requests must leave a persisted audit row (who opened a Daily Time Sheet or the review
 // queue, or downloaded a Pastel review export). Ordinary GETs never write, so these exact paths opt in to the write path.
 const AUDITED_READS = [
@@ -35,7 +37,15 @@ export function persistenceMiddleware(store) {
     };
 
     try {
-      const { db, release } = await store.read({ lock: !isReadOnly });
+      // Only these handlers and their authentication middleware use users alone.
+      // All other routes and all writes retain the full, locked store behavior.
+      const authProjection = process.env.ORAC_AUTH_READ_PROJECTION === "true" && isReadOnly
+        && ((req.method === "POST" && req.path === "/auth/login")
+          || (req.method === "GET" && req.path === "/auth/me"));
+      const screenProjection = isReadOnly ? screenReadProjection(req.method, req.path) : null;
+      const projection = authProjection ? "auth" : screenProjection;
+      const { db, release } = await store.read({ lock: !isReadOnly,
+        ...(projection ? { projection } : {}) });
       context = release;
       req.db = db;
       req.store = store;

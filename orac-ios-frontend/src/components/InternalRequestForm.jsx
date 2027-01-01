@@ -8,6 +8,7 @@ import Field from "./ui/Field.jsx";
 import Input from "./ui/Input.jsx";
 import Notice from "./ui/Notice.jsx";
 import Select from "./ui/Select.jsx";
+import SelectOrOther from "./ui/SelectOrOther.jsx";
 import Textarea from "./ui/Textarea.jsx";
 import {
   COORDINATION_ONLY_NOTICE, EMPTY_INTERNAL_REQUEST_FORM, EMPTY_TECHNICIAN_DETAILS, INTERNAL_REQUEST_FIELD_IDS,
@@ -161,10 +162,7 @@ export default function InternalRequestForm({ options, requesterRole, onCreate }
                 </Field>
                 <div className="grid gap-4 sm:grid-cols-2">
                   <Field id={ids.trade} label="Trade" required error={errorFor("trade")}>
-                    <Select id={ids.trade} value={form.technician.trade} onChange={updateDetail("trade")}>
-                      <option value="">Choose a trade</option>
-                      {registration.trades.map((trade) => <option key={trade} value={trade}>{trade}</option>)}
-                    </Select>
+                    <SelectOrOther id={ids.trade} ariaLabel="Trade" value={form.technician.trade} options={registration.trades} placeholder="Choose a trade" maxLength={registration.limits.trade} onChange={(value) => updateDetail("trade")({ target: { value } })} />
                   </Field>
                   <Field id={ids.worker_type} label="Worker type" required error={errorFor("worker_type")}>
                     <Select id={ids.worker_type} value={form.technician.worker_type} onChange={updateDetail("worker_type")}>

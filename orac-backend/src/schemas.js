@@ -1,4 +1,6 @@
 import { flag } from "./timesheetWorkflow.js";
+import { QUOTE_ITEM_SOURCES } from "./quoteItems.js";
+import { RequestedItemsSchema } from "./requestedItems.js";
 import { z } from "zod";
 import { roles } from "./permissions.js";
 import { SERVICE_REQUEST_URGENCIES, TRIAGE_DECISION_NAMES } from "./serviceRequestRules.js";
@@ -6,7 +8,8 @@ import {
   INTERNAL_WORK_REQUEST_LIMITS, INTERNAL_WORK_REQUEST_PRIORITIES, INTERNAL_WORK_REQUEST_TRANSITION_ACTIONS,
   INTERNAL_WORK_REQUEST_TYPE_CODES, NEW_TECHNICIAN_REGISTRATION, RELATED_ENTITY_TYPE_CODES
 } from "./internalWorkRequestRules.js";
-import { TECHNICIAN_TRADES } from "./trades.js";
+import { tradeName } from "./trades.js";
+import { listedOrOther } from "./listedOrOther.js";
 import {
   APPROVED_UNITS_OF_MEASURE,
   COST_TYPES,
@@ -15,6 +18,9 @@ import {
 } from "./quoteCalculation.js";
 
 export const QuoteLineSchema = z.object({
+  // Which list the item came from (see quoteItems.js). Left out or "other" means its details were typed in.
+  item_source_type: z.enum(QUOTE_ITEM_SOURCES).optional(),
+  item_source_id: z.string().trim().min(1).max(128).optional(),
   rate_item_key: z.string().trim().min(1).max(128).optional(),
   rate_source_line_id: z.string().trim().min(1).max(128).optional(),
   catalog_item_id: z.string().nullable().optional(),
@@ -80,11 +86,22 @@ export const UpdateQuoteSchema = z.object({
 });
 
 const V5QuoteLineSchema = z.object({
+  // The same line details a new quotation has, so a revision never loses a unit, a price source or an optional line.
+  item_source_type: QuoteLineSchema.shape.item_source_type,
+  item_source_id: QuoteLineSchema.shape.item_source_id,
+  rate_item_key: QuoteLineSchema.shape.rate_item_key,
+  rate_source_line_id: QuoteLineSchema.shape.rate_source_line_id,
+  work_package_id: QuoteLineSchema.shape.work_package_id,
+  cost_type: QuoteLineSchema.shape.cost_type,
+  resource_role: QuoteLineSchema.shape.resource_role,
+  unit_of_measure: QuoteLineSchema.shape.unit_of_measure,
+  item_type: QuoteLineSchema.shape.item_type,
+  completion_rule: z.literal("supervisor_confirmed_timesheet").optional(),
   catalog_item_id: z.string().nullable().optional(),
   description: z.string().min(1, "Description is required"),
   quantity: z.number().positive("Quantity must be positive"),
   unit_price: z.number().min(0, "Unit price cannot be negative"),
-  pricing_basis: z.enum(["hourly", "minimum_hours", "fixed"]),
+  pricing_basis: z.enum(["hourly", "minimum_hours", "fixed", "material"]),
   planned_hours: z.number().positive("Planned hours must be positive").max(24 * 366).nullable().optional(),
   materials_included: z.boolean().optional()
 });
@@ -92,6 +109,12 @@ const V5QuoteLineSchema = z.object({
 export const CreateQuoteRevisionSchema = z.object({
   reason: z.string().trim().min(3, "A revision reason is required").max(1000),
   lines: z.array(V5QuoteLineSchema).min(1, "At least one quote line is required"),
+  // Anything left out is kept from the quotation being revised.
+  discount_percent: UpdateQuoteSchema.shape.discount_percent,
+  validity_days: UpdateQuoteSchema.shape.validity_days,
+  scope_summary: UpdateQuoteSchema.shape.scope_summary,
+  assumptions: UpdateQuoteSchema.shape.assumptions,
+  work_packages: UpdateQuoteSchema.shape.work_packages,
   tax_rate: z.number().min(0).max(100).nullable().optional(),
   client_po_reference: z.string().trim().min(1).max(120).nullable().optional(),
   client_po_date: z.string().date().nullable().optional()
@@ -378,12 +401,19 @@ export const CreateLeadSchema = z.object({
   service_need: z.string().min(1, "Service need is required"),
   phone: z.string().optional(),
   mine_site: z.string().optional(),
-  urgency: z.string().optional()
+  urgency: z.string().optional(),
+  requested_items: RequestedItemsSchema.optional()
 });
 
 export const LoginSchema = z.object({
   email: z.string().email("Valid email required"),
   password: z.string().min(1).max(72).optional()
+});
+
+const TradeSchema = z.string().transform((value, ctx) => {
+  const trade = tradeName(value);
+  if (!trade) ctx.addIssue({ code: "custom", message: "Enter the trade in 2 to 40 letters" });
+  return trade ?? z.NEVER;
 });
 
 export const AdminCreateUserSchema = z.object({
@@ -393,7 +423,7 @@ export const AdminCreateUserSchema = z.object({
   role: z.enum(Object.values(roles), { errorMap: () => ({ message: "Invalid role" }) }),
   is_active: z.boolean().optional(),
   client_id: z.string().optional(),
-  trade: z.enum(TECHNICIAN_TRADES).nullable().optional(),
+  trade: TradeSchema.nullable().optional(),
   national_id: z.string().trim().max(32).nullable().optional(),
   payment_method: z.enum(["ecocash", "bank"]).nullable().optional(),
   ecocash_number: z.string().trim().max(20).regex(/^[0-9+ ]*$/, "EcoCash number may contain digits, spaces and +").nullable().optional(),
@@ -414,7 +444,7 @@ export const AdminUpdateUserSchema = z.object({
   role: z.enum(Object.values(roles)).optional(),
   is_active: z.boolean().optional(),
   client_id: z.string().optional(),
-  trade: z.enum(TECHNICIAN_TRADES).nullable().optional(),
+  trade: TradeSchema.nullable().optional(),
   national_id: z.string().trim().max(32).nullable().optional(),
   payment_method: z.enum(["ecocash", "bank"]).nullable().optional(),
   ecocash_number: z.string().trim().max(20).regex(/^[0-9+ ]*$/, "EcoCash number may contain digits, spaces and +").nullable().optional(),
@@ -436,6 +466,18 @@ export const AdminCreateClientSchema = z.object({
   client_type: z.string().min(1, "Client type is required"),
   contact_person: z.string().optional(),
   email: z.union([z.string().email(), z.literal("")]).optional()
+});
+
+// Register Client form only (POST /admin/clients): the same fields plus an optional main
+// salesperson id, so a new client is visible to its salesperson straight away. Kept apart from
+// AdminCreateClientSchema on purpose: the client import checks its rows with that schema and has
+// its own main_salesperson column (an email or name, never an id), which it resolves itself before
+// calling createClientRecord. Empty means "choose later". Same id format as COMMERCIAL_ID_REGEX below.
+export const AdminRegisterClientSchema = AdminCreateClientSchema.extend({
+  primary_sales_owner_id: z.union([
+    z.string().regex(/^[a-zA-Z0-9_-]{1,64}$/, "Choose the main salesperson from the list."),
+    z.literal("")
+  ]).optional()
 });
 
 export const AdminUpdateClientSchema = z.object({
@@ -525,6 +567,11 @@ export const AdminCompanyProfileSchema = z.object({
   email: z.string().optional(),
   brand_primary: z.string().optional(),
   brand_slate: z.string().optional(),
+  // Printed on client statements, receipts, credit notes and invoice previews
+  // as "Supplier Tax ID" and "Remittance & Payment Instructions". Without
+  // these fields the validator stripped them, so they could never be saved.
+  tax_registration: z.string().trim().max(64).optional(),
+  payment_instructions: z.string().trim().max(1000).optional(),
   // This is the only production authority for quotation tax.  A Sales quote
   // request must never be able to declare itself taxable or approved.
   quotation_tax_configuration: z.object({
@@ -663,7 +710,9 @@ export const CreateServiceRequestSchema = z.strictObject({
   urgency: z.enum(SERVICE_REQUEST_URGENCIES, { message: "Urgency must be standard, planned_shutdown or urgent_downtime" }).optional(),
   mine_site_id: z.string().min(1).nullable().optional(),
   equipment_tag_id: z.string().min(1).nullable().optional(),
-  requested_date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "Requested date must be YYYY-MM-DD").nullable().optional()
+  requested_date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "Requested date must be YYYY-MM-DD").nullable().optional(),
+  other_location: z.string().trim().max(160, "The site or equipment can be up to 160 characters").nullable().optional(),
+  requested_items: RequestedItemsSchema.optional()
 });
 
 export const TriageServiceRequestSchema = z.strictObject({
@@ -859,16 +908,24 @@ export const CreateInvoiceCreditNoteSchema = z.object({
 
 const COMMERCIAL_ID_REGEX = /^[a-zA-Z0-9_-]{1,64}$/;
 
+// owner_id null sets a client back to "no salesperson". It has to be sent as null on purpose: a
+// missing or empty owner_id is still refused, so a half-filled request can never clear a client.
 export const AssignCommercialOwnershipSchema = z.object({
   target_entity: z.enum(["client", "quote"]),
   target_id: z.string().regex(COMMERCIAL_ID_REGEX, "Invalid target_id format"),
-  owner_id: z.string().regex(COMMERCIAL_ID_REGEX, "Invalid owner_id format"),
+  owner_id: z.string().regex(COMMERCIAL_ID_REGEX, "Invalid owner_id format").nullable(),
   account_team_user_ids: z.array(z.string().regex(COMMERCIAL_ID_REGEX, "Invalid account_team_user_id format"))
     .default([])
     .transform((ids) => [...new Set(ids)]),
   reason: z.string().trim().min(10, "A valid business reason (at least 10 characters) is required for ownership assignment.")
 }).refine((data) => !data.account_team_user_ids.includes(data.owner_id), {
   message: "Primary owner cannot also appear in account_team_user_ids",
+  path: ["account_team_user_ids"]
+}).refine((data) => data.owner_id !== null || data.target_entity === "client", {
+  message: "Only a client can be left without a sales owner.",
+  path: ["owner_id"]
+}).refine((data) => data.owner_id !== null || data.account_team_user_ids.length === 0, {
+  message: "A client without a main salesperson cannot keep a sales team.",
   path: ["account_team_user_ids"]
 });
 
@@ -949,7 +1006,7 @@ export const CreateVehicleSchema = z.object({
   make: z.string().trim().min(1, "Make is required"),
   model: z.string().trim().min(1, "Model is required"),
   year: z.number().int().min(1990).default(2023),
-  vehicle_type: z.enum(["4X4_FIELD_BAKKIE", "HEAVY_HAULAGE_15T", "MOBILE_CRANE", "LIGHT_VEHICLE"]).default("4X4_FIELD_BAKKIE"),
+  vehicle_type: listedOrOther("Vehicle type").default("4X4_FIELD_BAKKIE"),
   current_odometer_km: z.number().nonnegative().default(0),
   vid_certificate_number: z.string().trim().min(1, "VID certificate number is required"),
   vid_expiry_date: z.string().trim().min(1, "VID expiry date is required"),
@@ -1040,23 +1097,8 @@ export const RecordCorrectiveActionProgressSchema = z.object({
 export const CreateArtisanQualificationSchema = z.object({
   technician_id: z.string().min(1, "Technician ID is required"),
   technician_name: z.string().min(1, "Technician name is required"),
-  trade_discipline: z.enum([
-    "RUBBER_LINING",
-    "CONVEYOR_SPLICING",
-    "SLURRY_PUMP_FITTER",
-    "RIGGER",
-    "BOILERMAKER",
-    "INSTRUMENTATION_FITTER"
-  ]),
-  qualification_type: z.enum([
-    "RED_SEAL",
-    "JOURNEYMAN_CLASS_1",
-    "SAFETY_PASSPORT",
-    "WORKING_AT_HEIGHTS",
-    "CONFINED_SPACE",
-    "FIRST_AID",
-    "GAS_TESTING"
-  ]),
+  trade_discipline: listedOrOther("Trade"),
+  qualification_type: listedOrOther("Qualification"),
   certificate_number: z.string().min(1, "Certificate number is required"),
   issuing_authority: z.string().min(1, "Issuing authority is required"),
   issue_date: z.string().min(1, "Issue date is required"),
@@ -1067,14 +1109,8 @@ export const CreateArtisanQualificationSchema = z.object({
 export const RecordMineInductionSchema = z.object({
   technician_id: z.string().min(1, "Technician ID is required"),
   technician_name: z.string().min(1, "Technician name is required"),
-  mine_site: z.enum([
-    "ZIMPLATS_NGEZI",
-    "ZIMPLATS_SMC",
-    "UNKI_CONCENTRATOR",
-    "MIMOSA_FLOTATION",
-    "FREDA_REBECCA",
-    "OTHER_MINING_SITE"
-  ]),
+  // Written the same way as in VerifyArtisanDispatchGateSchema, so the site check compares like with like.
+  mine_site: listedOrOther("Mine site"),
   induction_card_number: z.string().min(1, "Induction card number is required"),
   induction_date: z.string().min(1, "Induction date is required"),
   expiry_date: z.string().min(1, "Expiry date is required"),
@@ -1084,7 +1120,7 @@ export const RecordMineInductionSchema = z.object({
 export const VerifyArtisanDispatchGateSchema = z.object({
   dispatch_card_id: z.string().min(1, "Dispatch card ID is required"),
   technician_id: z.string().min(1, "Technician ID is required"),
-  mine_site: z.string().min(1, "Mine site is required"),
+  mine_site: listedOrOther("Mine site"),
   dispatch_date: z.string().optional()
 });
 

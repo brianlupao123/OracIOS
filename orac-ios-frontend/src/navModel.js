@@ -116,6 +116,45 @@ const ROLE_FIRST_DESTINATIONS = {
 
 const ADMIN_TOOLS = ["/imports", "/operational-data", "/qr-tools"];
 
+// Presentation only: related small groups share one heading so most roles see five groups or fewer.
+// A merged group takes the place of its first member in the role's order and keeps that member's
+// first link first, so the phone tabs open the same pages. When only one member is present the
+// group is left exactly as it was. Nothing here adds or removes a link.
+const MERGED_GROUPS = Object.freeze([
+  // Same heading as the unmerged group, so every role sees one name for it (decision 23 Dec).
+  { id: "safety-assets", label: "Safety and Assets", members: ["safety-assets", "inventory"] },
+  { id: "reports", label: "Reports and records", members: ["reports", "office", "paper-records"] }
+]);
+
+function mergeRelatedGroups(groups) {
+  const merged = [];
+  const byId = new Map();
+  for (const group of groups) {
+    const spec = MERGED_GROUPS.find(({ members }) => members.includes(group.id));
+    if (!spec) { merged.push(group); continue; }
+    const existing = byId.get(spec.id);
+    if (existing) { existing.parts.push(group); continue; }
+    const entry = { spec, parts: [group] };
+    byId.set(spec.id, entry);
+    merged.push(entry);
+  }
+  return merged.map((entry) => {
+    if (!entry.spec) return entry;
+    const [first, ...rest] = entry.parts;
+    if (!rest.length) return first;
+    // The first member keeps its links first; the others follow in the declared member order.
+    rest.sort((a, b) => entry.spec.members.indexOf(a.id) - entry.spec.members.indexOf(b.id));
+    return { id: entry.spec.id, label: entry.spec.label, items: [first, ...rest].flatMap((group) => group.items) };
+  });
+}
+
+// A role whose only "Commercial" link is Internal Requests sees that group named for what it holds.
+function nameRequestOnlyGroup(group) {
+  return group.id === "commercial" && group.items.every(({ path }) => path === "/internal-requests")
+    ? { ...group, label: "Requests" }
+    : group;
+}
+
 function putFirst(items, order, key) {
   const preferred = order.map((value) => items.find((item) => key(item) === value)).filter(Boolean);
   return [...preferred, ...items.filter((item) => !preferred.includes(item))];
@@ -166,7 +205,13 @@ export function sidebarGroups(role) {
 
   const officeGroup = policyGroups.find(group => group.id === "office");
   if (officeGroup) groups.push(officeGroup);
+  // Admin's infrequent tools stay in their own last group (see groupedNavigation.test.js).
   const tools = adminTools.filter((path) => itemMap.has(path)).map((path) => itemMap.get(path));
-  if (tools.length) groups.push({ id: "more-tools", label: "More tools", items: tools });
-  return groups;
+  const withTools = (list) => (tools.length ? [...list, { id: "more-tools", label: "More tools", items: tools }] : list);
+  const separate = withTools(groups.map(nameRequestOnlyGroup));
+  const merged = withTools(mergeRelatedGroups(groups).map(nameRequestOnlyGroup));
+  // The phone tab bar opens the first link of the first four groups (PortalLayout). Merge only when every
+  // tab stays the same, so a role with few groups never loses a tab (e.g. Finance's Bills tab).
+  const tabs = (list) => list.slice(0, 4).map((group) => group.items[0].path).join(" ");
+  return tabs(merged) === tabs(separate) ? merged : separate;
 }

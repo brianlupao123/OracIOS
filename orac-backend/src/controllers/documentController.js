@@ -532,8 +532,10 @@ function controlledQuoteModel(doc) {
     const rows = wpLines.map((l) => {
       const unitPrice = Number.isInteger(l.unit_price_cents) ? fromCents(l.unit_price_cents) : Number(l.unit_price || 0);
       const lineTotal = Number.isInteger(l.line_total_cents) ? fromCents(l.line_total_cents) : Number(l.line_total ?? (Number(l.quantity) || 0) * unitPrice);
+      // Stored cost types ("material", "labour", "plant_hire") are shown as words.
+      const costType = String(l.cost_type || "material").replace(/_/g, " ");
       return [
-        l.cost_type || "material",
+        costType.charAt(0).toUpperCase() + costType.slice(1),
         l.resource_role || "-",
         l.description || "",
         String(l.quantity ?? ""),

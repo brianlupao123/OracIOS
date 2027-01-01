@@ -48,9 +48,17 @@ export function isRealCalendarDate(value) {
   return !Number.isNaN(parsed.getTime()) && parsed.toISOString().slice(0, 10) === value;
 }
 
+// The same shape the website enquiry sends, so every request reaches Sales in one form (see requestedItems.js on the server).
+export const REQUESTED_ITEM_LIMITS = Object.freeze({ count: 40, description: 200, unit: 20 });
+export const EMPTY_REQUESTED_ITEM = Object.freeze({ description: "", quantity: "", unit: "" });
+
 export const EMPTY_SERVICE_REQUEST_FORM = Object.freeze({
-  title: "", service_need: "", urgency: "standard", requested_date: "", mine_site_id: "", equipment_tag_id: ""
+  title: "", service_need: "", urgency: "standard", requested_date: "", mine_site_id: "", equipment_tag_id: "", other_location: "", requested_items: Object.freeze([])
 });
+
+const filledIn = (item) => Boolean(String(item?.description ?? "").trim() || String(item?.quantity ?? "").trim() || String(item?.unit ?? "").trim());
+
+export const requestedItemText = (item) => `${item.quantity ? `${item.quantity} ${item.unit || ""}`.trim() : "Quantity not given"} · ${item.description}`;
 
 export function selectServiceRequestSite(form, siteId) {
   return { ...form, mine_site_id: siteId, equipment_tag_id: "" };
@@ -66,6 +74,11 @@ export function validateServiceRequestForm(form) {
   if (need.length > SERVICE_REQUEST_LIMITS.serviceNeed) return `The description cannot be longer than ${SERVICE_REQUEST_LIMITS.serviceNeed} characters.`;
   if (form?.urgency && !SERVICE_REQUEST_URGENCY_OPTIONS.some((option) => option.value === form.urgency)) return "Choose one of the listed urgency levels.";
   if (form?.requested_date && !isRealCalendarDate(form.requested_date)) return "Enter the requested date as a valid date.";
+  for (const [index, item] of (form?.requested_items || []).entries()) {
+    if (!filledIn(item)) continue;
+    if (!String(item.description ?? "").trim()) return `Item ${index + 1}: say what you need.`;
+    if (String(item.quantity ?? "").trim() && !(Number(item.quantity) > 0)) return `Item ${index + 1}: the quantity must be more than zero.`;
+  }
   return "";
 }
 
@@ -77,10 +90,17 @@ export function buildServiceRequestPayload(form = {}) {
     service_need: String(form.service_need ?? "").trim(),
     urgency: SERVICE_REQUEST_URGENCY_OPTIONS.some((option) => option.value === form.urgency) ? form.urgency : "standard"
   };
-  for (const key of ["mine_site_id", "equipment_tag_id", "requested_date"]) {
+  for (const key of ["mine_site_id", "equipment_tag_id", "requested_date", "other_location"]) {
     const value = typeof form[key] === "string" ? form[key].trim() : "";
     if (value) payload[key] = value;
   }
+  // Rows left empty in the form are skipped.
+  const items = (form.requested_items || []).flatMap((item) => (filledIn(item) ? [{
+    description: String(item.description).trim(),
+    ...(String(item.quantity ?? "").trim() ? { quantity: Number(item.quantity) } : {}),
+    ...(String(item.unit ?? "").trim() ? { unit: String(item.unit).trim() } : {})
+  }] : []));
+  if (items.length) payload.requested_items = items;
   return payload;
 }
 

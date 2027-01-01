@@ -17,7 +17,7 @@ describe("Scoped Quotation PDF Email Action", () => {
 
   beforeEach(() => {
     process.env.COMMUNICATIONS_DRY_RUN = "true";
-    process.env.CONTROLLED_RECIPIENT_ALLOWLIST = "lupaobrian98@gmail.com,brianwabwile79@gmail.com,lupaob1@gmail.com";
+    process.env.CONTROLLED_RECIPIENT_ALLOWLIST = "pilot-admin@orac-fixture.localdomain,pilot-sales@orac-fixture.localdomain,pilot-client@orac-fixture.localdomain";
 
     auditLogs = [];
     mockStore = {
@@ -47,7 +47,7 @@ describe("Scoped Quotation PDF Email Action", () => {
         {
           id: "cli_freda",
           name: "Freda Rebecca Gold Mine",
-          email: "lupaob1@gmail.com"
+          email: "pilot-client@orac-fixture.localdomain"
         }
       ],
       quote_lines: [
@@ -162,13 +162,13 @@ describe("Scoped Quotation PDF Email Action", () => {
 
   it("permits all three approved allowlist addresses and refuses an unlisted address", async () => {
     process.env.COMMUNICATIONS_DRY_RUN = "true";
-    process.env.CONTROLLED_RECIPIENT_ALLOWLIST = "lupaobrian98@gmail.com,brianwabwile79@gmail.com,lupaob1@gmail.com";
+    process.env.CONTROLLED_RECIPIENT_ALLOWLIST = "pilot-admin@orac-fixture.localdomain,pilot-sales@orac-fixture.localdomain,pilot-client@orac-fixture.localdomain";
     const actor = { id: "usr_sales_1", role: roles.SALES, is_active: true };
 
     const approvedRecipients = [
-      "lupaobrian98@gmail.com",
-      "brianwabwile79@gmail.com",
-      "lupaob1@gmail.com"
+      "pilot-admin@orac-fixture.localdomain",
+      "pilot-sales@orac-fixture.localdomain",
+      "pilot-client@orac-fixture.localdomain"
     ];
 
     for (const recipient of approvedRecipients) {
@@ -210,7 +210,7 @@ describe("Scoped Quotation PDF Email Action", () => {
       async () => {
         await sendQuotationPdfEmail({
           quoteId: "q_test_101",
-          recipientEmail: "lupaob1@gmail.com",
+          recipientEmail: "pilot-client@orac-fixture.localdomain",
           actor,
           store: mockStore,
           db
@@ -229,7 +229,7 @@ describe("Scoped Quotation PDF Email Action", () => {
 
     const result = await sendQuotationPdfEmail({
       quoteId: "q_test_101",
-      recipientEmail: "lupaob1@gmail.com",
+      recipientEmail: "pilot-client@orac-fixture.localdomain",
       recipientName: "Freda Rebecca",
       actor,
       store: mockStore,
@@ -239,7 +239,7 @@ describe("Scoped Quotation PDF Email Action", () => {
     assert.equal(result.success, true);
     assert.equal(result.mode, "dry-run");
     assert.equal(result.quoteNumber, "QT-2026-101");
-    assert.equal(result.recipientEmail, "lupaob1@gmail.com");
+    assert.equal(result.recipientEmail, "pilot-client@orac-fixture.localdomain");
     assert.equal(result.pdfFilename, "Quotation-QT-2026-101.pdf");
     assert.ok(result.pdfSha256 && result.pdfSha256.length === 64);
 
@@ -248,7 +248,7 @@ describe("Scoped Quotation PDF Email Action", () => {
     assert.ok(evidence);
     assert.equal(evidence.business_record_type, "quote");
     assert.equal(evidence.business_record_id, "q_test_101");
-    assert.equal(evidence.recipient_email, "lupaob1@gmail.com");
+    assert.equal(evidence.recipient_email, "pilot-client@orac-fixture.localdomain");
     assert.ok(evidence.notes.includes(result.pdfSha256.slice(0, 16)));
   });
 
@@ -276,7 +276,7 @@ describe("Scoped Quotation PDF Email Action", () => {
         headers: { "Content-Type": "application/json", "x-test-role": roles.TECHNICIAN, "x-user-id": "usr_tech_1" },
         body: JSON.stringify({
           quote_id: "q_test_101",
-          recipient_email: "lupaob1@gmail.com"
+          recipient_email: "pilot-client@orac-fixture.localdomain"
         })
       });
       assert.equal(resForbidden.status, 403);
@@ -287,7 +287,7 @@ describe("Scoped Quotation PDF Email Action", () => {
         headers: { "Content-Type": "application/json", "x-test-role": roles.SALES, "x-user-id": "usr_sales_1" },
         body: JSON.stringify({
           quote_id: "q_test_101",
-          recipient_email: "lupaob1@gmail.com",
+          recipient_email: "pilot-client@orac-fixture.localdomain",
           recipient_name: "Freda Rebecca"
         })
       });
@@ -323,7 +323,7 @@ describe("Scoped Quotation PDF Email Action", () => {
       status: "accepted",
       transport_mode: "live-smtp",
       accepted_at: new Date().toISOString(),
-      recipient_email: "lupaob1@gmail.com",
+      recipient_email: "pilot-client@orac-fixture.localdomain",
       recipient_name: "Freda Rebecca",
       subject: "Quotation QT-2026-101",
       recorded_by: "usr_sales_1",

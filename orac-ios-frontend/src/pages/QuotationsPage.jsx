@@ -2,7 +2,8 @@ import RecordClientPoForm from "../components/RecordClientPoForm.jsx";
 import PastelReferenceForm from "../components/PastelReferenceForm.jsx";
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useSearchParams } from "react-router-dom";
-import { admin, assistant, collections, communications, documents, quotes as quotesApi, rateBooks } from "../api/client.js";
+import { admin, assistant, collections, communications, documents, quotes as quotesApi } from "../api/client.js";
+import { clientLabel, quotationEmailHeading } from "../clientNames.js";
 import PageHeaderBanner from "../components/PageHeaderBanner.jsx";
 import Modal from "../components/Modal.jsx";
 import RecordAnalysisModal from "../components/RecordAnalysisModal.jsx";
@@ -15,13 +16,14 @@ import { ErrorBanner, PageEmptyState, PageLoadingSkeleton } from "../components/
 import Button from "../components/ui/Button.jsx";
 import Field from "../components/ui/Field.jsx";
 import Input from "../components/ui/Input.jsx";
-import Select from "../components/ui/Select.jsx";
+import QuoteItemPicker from "../components/QuoteItemPicker.jsx";
 import { v5CommercialEnabled } from "../v5CommercialFlags.js";
 import { recordAnalysisVisible } from "../recordAnalysisFlags.js";
 import { formatDateTime } from "../lib/format.js";
 import { leadReference, leadSearchFields, leadTypeLabel, newestLeadsFirst } from "../lib/leadInbox.js";
 import {
-  EMPTY_QUOTE_LINE, formatAmount, formatUSD, buildCreateQuotePayload, buildUpdateQuotePayload, canApproveQuote, canCreateQuote, canDispatchQuote, canSendQuote,
+  EMPTY_QUOTE_LINE, formatAmount, formatUSD, buildCreateQuotePayload, buildRevisionPayload, buildUpdateQuotePayload, canApproveQuote, canCreateQuote, canDispatchQuote, canSendQuote,
+  applyQuoteItem, chooseOtherItem, clientNamed, matchRequestedItems, priceSourceLabel, unitDiffers,
   lineTotal, prefillFromLead, quoteActionsFor, quoteTotal, validateQuoteForm,
   CANONICAL_UNITS_OF_MEASURE, COST_TYPES, ITEM_TYPES, TAX_STATUSES, PROVISIONAL_VAT_NOTICE, calculateQuoteBreakdown
 } from "../quoteModel.js";
@@ -63,6 +65,22 @@ function QuoteEvidenceSummary({ quote, clientName }) {
   );
 }
 
+// Each line with its price and where that price came from, so the question can be answered from the screen.
+function QuoteLineSources({ lines }) {
+  if (!lines.length) return null;
+  return (
+    <ul aria-label="Lines and price sources" className="mb-3 divide-y divide-orac-border-default rounded-md border border-orac-border-default text-ux-body" data-evidence="quote-line-sources">
+      {lines.map((line) => (
+        <li key={line.id} className="flex flex-wrap justify-between gap-x-4 gap-y-1 px-3 py-2">
+          <span>{line.item_code && <span className="font-mono">{line.item_code} </span>}{line.description}</span>
+          <span>{line.quantity} {line.unit_of_measure}{line.unit_price === undefined ? "" : ` × ${formatUSD(line.unit_price)}`}</span>
+          {priceSourceLabel(line) && <span className="w-full text-ux-secondary text-orac-text-secondary">{priceSourceLabel(line)}</span>}
+        </li>
+      ))}
+    </ul>
+  );
+}
+
 export default function QuotationsPage({ user }) {
   const [searchParams, setSearchParams] = useSearchParams();
   const [quoteList, setQuoteList] = useState([]);
@@ -70,8 +88,9 @@ export default function QuotationsPage({ user }) {
   const [leads, setLeads] = useState([]);
   const [clients, setClients] = useState([]);
   const [companyProfile, setCompanyProfile] = useState(null);
-  const [sellingBooks, setSellingBooks] = useState([]);
-  const [sellingBookError, setSellingBookError] = useState("");
+  const [itemOptions, setItemOptions] = useState([]);
+  const [itemsLoading, setItemsLoading] = useState(false);
+  const [itemError, setItemError] = useState("");
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [leadLoadError, setLeadLoadError] = useState("");
@@ -79,14 +98,11 @@ export default function QuotationsPage({ user }) {
   const [notice, setNotice] = useState("");
   const [busyId, setBusyId] = useState("");
 
-  const [modalMode, setModalMode] = useState(""); // "" | "create" | "edit"
+  const [modalMode, setModalMode] = useState(""); // "" | "create" | "edit" | "revise"
   const [editingId, setEditingId] = useState("");
   const [form, setForm] = useState(emptyForm());
   const [formError, setFormError] = useState("");
   const [saving, setSaving] = useState(false);
-  const [revisionQuote, setRevisionQuote] = useState(null);
-  const [revisionReason, setRevisionReason] = useState("");
-  const [revisionError, setRevisionError] = useState("");
   const [acceptanceQuote, setAcceptanceQuote] = useState(null);
   const [acceptance, setAcceptance] = useState({ evidence_reference: "", evidence_channel: "amended_po", accepted_on: "", notes: "" });
   const [acceptanceError, setAcceptanceError] = useState("");
@@ -114,9 +130,8 @@ export default function QuotationsPage({ user }) {
     setLoading(true);
     setError("");
     setLeadLoadError("");
-    setSellingBookError("");
     try {
-      const [quotesData, linesData, leadsData, clientsData, profileData, bookData] = await Promise.all([
+      const [quotesData, linesData, leadsData, clientsData, profileData] = await Promise.all([
         collections.list("quotes"),
         collections.list("quote_lines"),
         collections.list("leads").catch(() => {
@@ -124,18 +139,13 @@ export default function QuotationsPage({ user }) {
           return [];
         }),
         collections.list("clients"),
-        admin.getCompanyProfile().catch(() => null),
-        rateBooks.list({ book_kind: "commercial_selling", status: "published" }).catch(() => {
-          setSellingBookError("Published selling rates could not be loaded.");
-          return [];
-        })
+        admin.getCompanyProfile().catch(() => null)
       ]);
       setQuoteList(Array.isArray(quotesData) ? quotesData : []);
       setLineItems(Array.isArray(linesData) ? linesData : []);
       setLeads(Array.isArray(leadsData) ? leadsData : []);
       setClients(Array.isArray(clientsData) ? clientsData : []);
       setCompanyProfile(profileData);
-      setSellingBooks(Array.isArray(bookData) ? bookData : []);
     } catch (err) {
       setError(err.message);
     } finally {
@@ -145,26 +155,27 @@ export default function QuotationsPage({ user }) {
 
   useEffect(() => { load(); }, [load]);
 
-  const clientName = useCallback((clientId) => clients.find((c) => c.id === clientId)?.name || clientId || "\u2014", [clients]);
+  const clientName = useCallback((clientId) => clientLabel(clients, clientId), [clients]);
   const linesFor = useCallback((quoteId) => lineItems.filter((line) => line.quotation_id === quoteId), [lineItems]);
-  const sellingRates = useMemo(() => {
-    const date = new Date().toISOString().slice(0, 10);
-    const books = sellingBooks.filter((book) =>
-      book.effective_from <= date && (!book.effective_to || book.effective_to >= date) &&
-      (book.scope !== "client" || book.client_id === form.client_id)
-    ).sort((a, b) =>
-      Number(b.scope === "client") - Number(a.scope === "client") ||
-      b.effective_from.localeCompare(a.effective_from) ||
-      b.version_number - a.version_number
-    );
-    const rates = new Map();
-    for (const book of books) {
-      for (const entry of book.entries || []) {
-        if (entry.is_active !== false && !rates.has(entry.item_key)) rates.set(entry.item_key, entry);
-      }
-    }
-    return rates;
-  }, [sellingBooks, form.client_id]);
+
+  // The item list depends on the client, because a client can have its own prices. The server works it out.
+  useEffect(() => {
+    if (!modalMode) return undefined;
+    let current = true;
+    setItemsLoading(true);
+    setItemError("");
+    quotesApi.itemOptions(form.client_id).then((items) => {
+      if (!current) return;
+      const list = Array.isArray(items) ? items : [];
+      setItemOptions(list);
+      if (modalMode === "create") setForm((draft) => ({ ...draft, lines: matchRequestedItems(draft.lines, list) }));
+    }).catch(() => {
+      if (!current) return;
+      setItemOptions([]);
+      setItemError("The item list could not be loaded. You can still choose Other and type each line.");
+    }).finally(() => { if (current) setItemsLoading(false); });
+    return () => { current = false; };
+  }, [modalMode, form.client_id]);
 
   const quoteTaxPreview = useMemo(() => {
     const configuration = companyProfile?.quotation_tax_configuration;
@@ -203,7 +214,13 @@ export default function QuotationsPage({ user }) {
     setModalMode("create");
     setEditingId("");
     if (lead) {
-      setForm({ ...emptyForm(), ...prefillFromLead(lead, { linkSource: analysisVisible }), mine_site_name: lead.mine_site || "" });
+      const matched = lead.client_id ? null : clientNamed(clients, lead.company_name);
+      setForm({
+        ...emptyForm(), ...prefillFromLead(lead, { linkSource: analysisVisible }), mine_site_name: lead.mine_site || "", request: lead,
+        ...(lead.client_id ? {} : { scope_summary: String(lead.service_need || "").slice(0, 2000) }),
+        ...(matched ? { client_id: matched.id, client_matched: true } : {}),
+        ...(analysisVisible && !lead.client_id ? { unlinked_lead_id: lead.id } : {})
+      });
     } else {
       setForm(emptyForm());
     }
@@ -233,8 +250,9 @@ export default function QuotationsPage({ user }) {
     openCreate(lead);
   }, [searchParams, setSearchParams, loading, error, leadLoadError, modalMode, userCanCreateQuote, analysisVisible, quotesByLead, openLeads, openCreate]);
 
-  function openEdit(quote) {
-    setModalMode("edit");
+  // Edit changes a draft. Revise opens the same form on a quotation already sent, and saves a new version of it.
+  function openEdit(quote, mode = "edit") {
+    setModalMode(mode);
     setEditingId(quote.id);
     const existingLines = linesFor(quote.id);
     setForm({
@@ -254,14 +272,21 @@ export default function QuotationsPage({ user }) {
         description: line.description || "",
         rate_item_key: line.rate_item_key || "",
         rate_source_line_id: line.rate_book_version_id ? line.id : "",
+        item_source_type: line.item_source_type || "other",
+        item_source_id: line.item_source_id || "",
+        item_code: line.item_code || "",
         quantity: line.quantity ?? 1,
         unit_price: line.unit_price ?? 0,
         unit_of_measure: line.unit_of_measure || "each",
         cost_type: line.cost_type || "material",
         resource_role: line.resource_role || "",
         work_package_id: line.work_package_id || "wp_01",
-        item_type: line.item_type || "standard"
-      })) : [{ ...EMPTY_QUOTE_LINE }]
+        item_type: line.item_type || "standard",
+        pricing_basis: line.pricing_basis || "",
+        planned_hours: line.planned_hours ?? null
+      })) : [{ ...EMPTY_QUOTE_LINE }],
+      revision_reason: "",
+      revising: mode === "revise" ? quote.quote_number || quote.id : ""
     });
     setFormError("");
   }
@@ -270,32 +295,6 @@ export default function QuotationsPage({ user }) {
     setModalMode("");
     setEditingId("");
     setFormError("");
-  }
-
-  function openRevision(quote) {
-    setRevisionQuote(quote);
-    setRevisionReason("");
-    setRevisionError("");
-  }
-
-  async function createRevision(event) {
-    event.preventDefault();
-    if (revisionReason.trim().length < 3) { setRevisionError("Give a short reason for the revision."); return; }
-    setSaving(true); setRevisionError("");
-    try {
-      const lines = linesFor(revisionQuote.id).map((line) => ({
-        description: line.description,
-        quantity: Number(line.quantity),
-        unit_price: Number(line.unit_price),
-        pricing_basis: line.pricing_basis || "hourly",
-        planned_hours: line.planned_hours ?? null,
-        materials_included: Boolean(line.materials_included)
-      }));
-      await quotesApi.createRevision(revisionQuote.id, { reason: revisionReason.trim(), lines });
-      setNotice("Quotation revision created as a new draft.");
-      setRevisionQuote(null);
-      await load();
-    } catch (err) { setRevisionError(err.message); } finally { setSaving(false); }
   }
 
   async function recordAcceptance(event) {
@@ -310,22 +309,8 @@ export default function QuotationsPage({ user }) {
     } catch (err) { setAcceptanceError(err.message); } finally { setSaving(false); }
   }
 
-  function selectSellingRate(index, key) {
-    const entry = sellingRates.get(key);
-    setForm((current) => ({
-      ...current,
-      lines: current.lines.map((line, i) => i !== index ? line : {
-        ...line,
-        rate_item_key: key,
-        rate_source_line_id: "",
-        unit_price: entry ? entry.unit_rate_cents / 100 : 0,
-        ...(entry ? {
-          description: entry.description,
-          cost_type: entry.pricing_basis === "material" ? "material" : "labour",
-          unit_of_measure: entry.unit_of_measure
-        } : {})
-      })
-    }));
+  function changeLine(index, change) {
+    setForm((current) => ({ ...current, lines: current.lines.map((line, i) => (i === index ? change(line) : line)) }));
   }
 
   function updateLine(index, field, value) {
@@ -370,19 +355,24 @@ export default function QuotationsPage({ user }) {
   async function submitForm(event) {
     event.preventDefault();
     if (saving) return;
-    const message = validateQuoteForm(form);
+    const message = validateQuoteForm(form)
+      || (modalMode === "revise" && String(form.revision_reason || "").trim().length < 3 ? "Say why the quotation is being revised." : "");
     if (message) { setFormError(message); return; }
     setSaving(true);
     setFormError("");
     try {
       if (modalMode === "create") {
-        const saved = await quotesApi.create(buildCreateQuotePayload(form));
-        if (form.source_lead_id && saved?.source_lead_id !== form.source_lead_id) {
+        const payload = buildCreateQuotePayload(form);
+        const saved = await quotesApi.create(payload);
+        if (payload.source_lead_id && saved?.source_lead_id !== payload.source_lead_id) {
           setNotice("");
           setLeadHandoffError("The draft was saved, but the source link could not be confirmed. Review the saved quotation before creating another.");
         } else {
-          setNotice(form.source_lead_id ? "Linked draft quotation created." : "Draft quotation created.");
+          setNotice(payload.source_lead_id ? "Linked draft quotation created." : "Draft quotation created.");
         }
+      } else if (modalMode === "revise") {
+        const saved = await quotesApi.createRevision(editingId, buildRevisionPayload(form));
+        setNotice(`Revision ${saved?.quote_number || ""} was saved as a new draft. ${form.revising} is unchanged.`);
       } else {
         await quotesApi.update(editingId, buildUpdateQuotePayload(form));
         setNotice("Draft quotation updated.");
@@ -434,9 +424,9 @@ export default function QuotationsPage({ user }) {
         throw new Error("Set a valid quotation contact on the client record before sending.");
       }
 
-      const subject = `ORAC Quotation ${quote.quote_number || quote.id} — ${clientName(quote.client_id)}`;
+      const { subject, greeting } = quotationEmailHeading(quote, client);
       const body = [
-        `Dear ${clientName(quote.client_id)},`,
+        greeting,
         "",
         `Please find attached Quotation ${quote.quote_number || quote.id} for your review.`,
         "",
@@ -590,6 +580,11 @@ export default function QuotationsPage({ user }) {
 
   const buttonClass = "inline-flex min-h-11 items-center justify-center rounded-md border px-3 py-2 text-sm font-semibold transition-colors disabled:opacity-50";
 
+  // The preview uses the same words as the email that is sent.
+  const previewHeading = emailPreviewQuote
+    ? quotationEmailHeading(emailPreviewQuote, clients.find((c) => c.id === emailPreviewQuote.client_id))
+    : null;
+
   return (
     <div className="space-y-6">
       <PageHeaderBanner
@@ -731,6 +726,7 @@ export default function QuotationsPage({ user }) {
                   <details className="mt-3 text-ux-body">
                     <summary className="min-h-11 cursor-pointer py-2.5 font-medium text-orac-text-primary">Quotation details and evidence</summary>
                     <QuoteEvidenceSummary quote={quote} clientName={clientName} />
+                    <QuoteLineSources lines={lines} />
                     {["Sales", "Admin"].includes(user.role) && quote.status !== "Cancelled" && <PastelReferenceForm quote={quote} onSaved={load} />}
                     {user.role === "Admin" && !(quote.status === "Draft" && quote.survey_id) && <QuotationEmailRecovery quote={quote} />}
                   </details>
@@ -759,7 +755,7 @@ export default function QuotationsPage({ user }) {
                         <button type="button" disabled={busy} onClick={() => requestApproval(quote)} className={`${buttonClass} border-emerald-300 text-emerald-800 hover:bg-emerald-50`}>{busy ? "Working..." : "Approve"}</button>
                       )}
                       {v5Visible && quote.status !== "Cancelled" && (
-                        <button type="button" disabled={busy} onClick={() => openRevision(quote)} className={`${buttonClass} border-orac-blue text-orac-blue hover:bg-sky-50`}>Revise quotation</button>
+                        <button type="button" disabled={busy} onClick={() => openEdit(quote, "revise")} className={`${buttonClass} border-orac-blue text-orac-blue hover:bg-sky-50`}>Revise quotation</button>
                       )}
                       {v5Visible && quote.revision_of_quote_id && (
                         <button type="button" disabled={busy} onClick={() => { setAcceptanceQuote(quote); setAcceptance({ evidence_reference: "", evidence_channel: "amended_po", accepted_on: "", notes: "" }); setAcceptanceError(""); }} className={`${buttonClass} border-amber-300 text-amber-900 hover:bg-amber-50`}>Record client acceptance</button>
@@ -782,22 +778,38 @@ export default function QuotationsPage({ user }) {
         </ul>
       )}
 
-      <Modal title={modalMode === "create" ? "New quotation" : "Edit draft quotation"} isOpen={Boolean(modalMode)} onClose={closeModal} size="xl">
+      <Modal title={modalMode === "create" ? "New quotation" : modalMode === "revise" ? `Revise ${form.revising}` : "Edit draft quotation"} isOpen={Boolean(modalMode)} onClose={closeModal} size="xl">
         <form onSubmit={submitForm} className="space-y-4">
           <div ref={formErrorRef}>{formError && <ErrorBanner message={formError} />}</div>
+
+          {modalMode === "revise" && (
+            <Field id="quote-revision-reason" label="Why is it being revised?" required hint={`This saves a new version. ${form.revising} stays exactly as it is.`}>
+              <Input id="quote-revision-reason" value={form.revision_reason || ""} maxLength={1000} onChange={(event) => setForm((current) => ({ ...current, revision_reason: event.target.value }))} />
+            </Field>
+          )}
+
+          {form.request && (
+            <section aria-label="What the client asked for" className="rounded-md border border-orac-border-default bg-orac-surface-muted p-3 text-ux-body text-orac-text-primary">
+              <h3 className="font-semibold">What the client asked for</h3>
+              <p>{[form.request.company_name, form.request.contact_name, form.request.email, form.request.phone].filter(Boolean).join(" · ")}</p>
+              <p className="mt-1 whitespace-pre-wrap">{form.request.service_need}</p>
+              <p className="mt-1 text-ux-secondary text-orac-text-secondary">Ref {leadReference(form.request)}</p>
+            </section>
+          )}
 
           <div>
             <label htmlFor="quote-client" className="mb-1 block text-sm font-semibold text-gray-700">Client</label>
             <select
               id="quote-client"
               value={form.client_id}
-              disabled={modalMode === "edit" || Boolean(form.source_lead_id)}
+              disabled={modalMode !== "create" || Boolean(form.source_lead_id)}
               onChange={(event) => {
                 const clientId = event.target.value;
                 setForm((current) => ({
-                  ...current, client_id: clientId, equipment_tag_id: "",
+                  ...current, client_id: clientId, client_matched: false, equipment_tag_id: "",
+                  // Another client can have other prices, so an approved price must be chosen again.
                   lines: current.lines.map((line) => line.rate_item_key
-                    ? { ...line, rate_item_key: "", rate_source_line_id: "", unit_price: 0 }
+                    ? { ...line, rate_item_key: "", rate_source_line_id: "", item_source_type: "", item_source_id: "", item_code: "", unit_price: 0 }
                     : line)
                 }));
               }}
@@ -806,8 +818,10 @@ export default function QuotationsPage({ user }) {
               <option value="">Select a client…</option>
               {clients.map((client) => <option key={client.id} value={client.id}>{client.name}</option>)}
             </select>
-            {modalMode === "edit" && <p className="mt-1 text-xs text-gray-500">The client cannot be changed once a quotation is created.</p>}
+            {modalMode !== "create" && <p className="mt-1 text-xs text-gray-500">The client cannot be changed once a quotation is created.</p>}
             {form.source_lead_id && <p className="mt-1 text-ux-secondary text-orac-text-secondary">This quotation uses the client from the selected lead.</p>}
+            {form.client_matched && <p className="mt-1 text-ux-secondary text-orac-text-secondary">Chosen because the company name is the same. Check that it is the right client.</p>}
+            {form.unlinked_lead_id && !form.client_id && <p className="mt-1 text-ux-secondary text-orac-text-secondary">If {form.request?.company_name || "this company"} is not in the list, it is new or belongs to another salesperson. Ask Admin or Management to register it or give you access. The enquiry stays in Ready to quote until you save a draft.</p>}
           </div>
 
           {/* Commercial & Scope Settings */}
@@ -925,25 +939,23 @@ export default function QuotationsPage({ user }) {
               <span className="text-sm font-semibold text-gray-700">Structured line items</span>
               <button type="button" onClick={() => addLine()} className="text-xs font-semibold text-orac-blue hover:underline">+ Add line</button>
             </div>
-            <p className="mb-2 text-xs text-gray-500">Choose a published selling rate or enter a custom line. Confirm the billable quantity for each line.</p>
-            {sellingBookError && <p role="status" className="mb-2 text-ux-body">{sellingBookError}</p>}
+            <p className="mb-2 text-ux-secondary text-orac-text-secondary">Choose an item to fill in its details. If it is not in the list, choose Other and type them. Check the quantity on every line.</p>
+            {itemError && <p role="status" className="mb-2 text-ux-body">{itemError}</p>}
             <div className="space-y-2">
               {form.lines.map((line, index) => (
                 <div key={index} className="grid gap-3 rounded-lg border border-gray-200 bg-white p-3 sm:grid-cols-6 sm:items-center">
-                  <Field className="sm:col-span-6" id={"quote-rate-" + index} label="Selling rate">
-                    <Select
-                      id={"quote-rate-" + index}
-                      value={line.rate_source_line_id ? "saved" : line.rate_item_key || ""}
-                      onChange={(event) => selectSellingRate(index, event.target.value)}
-                    >
-                      <option value="">Custom line</option>
-                      {line.rate_source_line_id && <option value="saved">Saved rate · {line.rate_item_key}</option>}
-                      {Array.from(sellingRates.values(), (rate) => (
-                        <option key={rate.item_key} value={rate.item_key}>
-                          {rate.description} ({rate.item_key}) · {formatUSD(rate.unit_rate_cents / 100)} / {rate.unit_of_measure}
-                        </option>
-                      ))}
-                    </Select>
+                  <Field className="sm:col-span-6" id={"quote-item-" + index} label={`Item ${index + 1}`}>
+                    <QuoteItemPicker
+                      id={"quote-item-" + index}
+                      line={line}
+                      items={itemOptions}
+                      loading={itemsLoading}
+                      onSelect={(item) => changeLine(index, (current) => applyQuoteItem(current, item))}
+                      onOther={() => changeLine(index, chooseOtherItem)}
+                    />
+                    {line.requested_text && <p className="text-ux-secondary text-orac-text-secondary">Client asked for: {line.requested_text}</p>}
+                    {unitDiffers(line) && <p role="status" className="text-ux-secondary font-medium text-orac-warning-text">The client asked in {line.requested_unit}, but this line is per {line.unit_of_measure}. Check the quantity.</p>}
+                    {line.unit_to_check && <p role="status" className="text-ux-secondary font-medium text-orac-warning-text">Stores keeps this item in {line.unit_to_check}, which ORAC cannot price by. Choose the right unit below.</p>}
                   </Field>
                   <div className="sm:col-span-2">
                     <select
@@ -1033,7 +1045,7 @@ export default function QuotationsPage({ user }) {
                     />
                   </div>
                   <div className="flex items-center justify-between sm:col-span-6 sm:justify-end sm:gap-3">
-                    <span className="text-xs font-semibold text-gray-600">Line: {form.source_lead_id && Number(line.unit_price) === 0 ? "Unpriced" : formatUSD(lineTotal(line))}</span>
+                    <span className="text-xs font-semibold text-gray-600">Line: {Number(line.unit_price) === 0 ? "no price yet" : formatUSD(lineTotal(line))}</span>
                     {form.lines.length > 1 && (
                       <button type="button" onClick={() => removeLine(index)} className="text-xs text-red-600 hover:underline">Remove</button>
                     )}
@@ -1093,7 +1105,7 @@ export default function QuotationsPage({ user }) {
 
           <div className="flex justify-end gap-2 border-t border-gray-100 pt-4">
             <button type="button" onClick={closeModal} className={`${buttonClass} border-gray-300 text-orac-slate hover:bg-gray-50`}>Cancel</button>
-            <button type="submit" disabled={saving} className={`${buttonClass} border-orac-blue bg-orac-blue text-white hover:brightness-105`}>{saving ? "Saving..." : modalMode === "create" ? "Create draft" : "Save changes"}</button>
+            <button type="submit" disabled={saving} className={`${buttonClass} border-orac-blue bg-orac-blue text-white hover:brightness-105`}>{saving ? "Saving..." : modalMode === "create" ? "Create draft" : modalMode === "revise" ? "Save as a new revision" : "Save changes"}</button>
           </div>
         </form>
       </Modal>
@@ -1110,18 +1122,6 @@ export default function QuotationsPage({ user }) {
             <button type="button" onClick={() => setApprovalExceptionQuote(null)} className={`${buttonClass} border-gray-300 text-orac-slate hover:bg-gray-50`}>Cancel</button>
             <button type="submit" className={`${buttonClass} border-emerald-300 bg-emerald-500 text-white hover:brightness-105`}>Approve with recorded fallback</button>
           </div>
-        </form>
-      </Modal>
-
-      <Modal title="Revise quotation" isOpen={Boolean(revisionQuote)} onClose={() => setRevisionQuote(null)}>
-        <form onSubmit={createRevision} className="space-y-4">
-          {revisionError && <ErrorBanner message={revisionError} />}
-          <p className="text-sm text-gray-600">A revision keeps the original quotation unchanged and creates a new commercial draft using its current line items.</p>
-          <label className="block text-sm font-semibold text-gray-700">Reason for revision
-            <textarea value={revisionReason} onChange={(event) => setRevisionReason(event.target.value)} className="mt-1 min-h-24 w-full rounded-md border border-gray-300 px-3 py-2 text-sm" />
-          </label>
-          <div className="rounded-md border border-gray-200 bg-gray-50 p-3 text-sm text-gray-700">{revisionQuote && `${linesFor(revisionQuote.id).length} existing line item(s) will be copied. Pricing basis defaults to hourly until the quotation editor is extended.`}</div>
-          <div className="flex justify-end gap-2"><button type="button" onClick={() => setRevisionQuote(null)} className={`${buttonClass} border-gray-300 text-orac-slate hover:bg-gray-50`}>Cancel</button><button type="submit" disabled={saving} className={`${buttonClass} border-orac-blue bg-orac-blue text-white hover:brightness-105`}>{saving ? "Creating..." : "Create revision"}</button></div>
         </form>
       </Modal>
 
@@ -1146,9 +1146,9 @@ export default function QuotationsPage({ user }) {
         recipientOptions={emailOptions}
         onRecipientChange={setSelectedRecipient}
         recipientMessage={recipientMessage}
-        subject={emailPreviewQuote ? `ORAC Quotation ${emailPreviewQuote.quote_number || emailPreviewQuote.id} — ${clientName(emailPreviewQuote.client_id)}` : ""}
+        subject={previewHeading?.subject || ""}
         bodyText={emailPreviewQuote ? [
-          `Dear ${clientName(emailPreviewQuote.client_id)},`,
+          previewHeading.greeting,
           "",
           `Please find attached Quotation ${emailPreviewQuote.quote_number || emailPreviewQuote.id} for your review.`,
           "",

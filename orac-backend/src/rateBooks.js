@@ -283,12 +283,10 @@ export function listVisibleRateBooks(db, actor, filters = {}) {
     .map((item) => JSON.parse(JSON.stringify(item)));
 }
 
-export function resolvePublishedRateEntry(db, { book_kind = "commercial_selling", client_id = null, item_key, as_of_date }) {
+// Published books in force on a date, best first: a client's own prices, then the newest default list.
+function booksInForce(db, { book_kind, client_id, as_of_date }) {
   const date = validIsoDate(as_of_date) ? as_of_date : new Date().toISOString().slice(0, 10);
-  const key = cleanText(item_key);
-  if (!key) throw fail(400, "RATE_RESOLVE_KEY_REQUIRED", "item_key is required to resolve a published rate.");
-
-  const matchingBooks = (db.rate_book_versions || [])
+  return (db.rate_book_versions || [])
     .filter((book) => {
       if (book.book_kind !== book_kind || book.status !== "published") return false;
       if (book.effective_from > date) return false;
@@ -303,8 +301,24 @@ export function resolvePublishedRateEntry(db, { book_kind = "commercial_selling"
       if (effCmp !== 0) return effCmp;
       return Number(b.version_number || 0) - Number(a.version_number || 0);
     });
+}
 
-  for (const book of matchingBooks) {
+// Every selling price Sales can use for a client today, one per item. It picks the same price resolvePublishedRateEntry does.
+export function publishedSellingEntries(db, { client_id = null, as_of_date } = {}) {
+  const prices = new Map();
+  for (const book of booksInForce(db, { book_kind: "commercial_selling", client_id, as_of_date })) {
+    for (const entry of book.entries || []) {
+      if (entry.is_active !== false && !prices.has(entry.item_key)) prices.set(entry.item_key, { book, entry });
+    }
+  }
+  return [...prices.values()];
+}
+
+export function resolvePublishedRateEntry(db, { book_kind = "commercial_selling", client_id = null, item_key, as_of_date }) {
+  const key = cleanText(item_key);
+  if (!key) throw fail(400, "RATE_RESOLVE_KEY_REQUIRED", "item_key is required to resolve a published rate.");
+
+  for (const book of booksInForce(db, { book_kind, client_id, as_of_date })) {
     const entry = (book.entries || []).find((row) => row.is_active !== false && row.item_key === key);
     if (entry) {
       return {

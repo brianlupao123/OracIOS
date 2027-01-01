@@ -85,7 +85,9 @@ test("Administration search is client-side only and adds no new API calls", () =
   const src = read("src/pages/AdminPage.jsx");
   assert.match(src, /useMemo/);
   const calls = (src.match(/admin\.\w+|collections\.\w+/g) || []).sort();
-  assert.deepEqual([...new Set(calls)], ["admin.createClient","admin.deactivateEntity","admin.getCompanyProfile","admin.issueStaffIdCard","admin.reactivateEntity","admin.reissueStaffIdCard","admin.updateClient","admin.updateCompanyProfile","collections.list"]);
+  // admin.listSalesPeople is loaded once with the page for the Client Directory's Salesperson column
+  // (Admin and Management only); searching by salesperson name still happens in the browser.
+  assert.deepEqual([...new Set(calls)], ["admin.createClient","admin.deactivateEntity","admin.getCompanyProfile","admin.issueStaffIdCard","admin.listSalesPeople","admin.reactivateEntity","admin.reissueStaffIdCard","admin.updateClient","admin.updateCompanyProfile","collections.list"]);
   // The user form moved into AdminUserFormModal; the set of calls it makes is unchanged.
   const modalCalls = (read("src/components/AdminUserFormModal.jsx").match(/admin\.\w+|collections\.\w+/g) || []).sort();
   assert.deepEqual([...new Set(modalCalls)], ["admin.createUser", "admin.updateUser"]);

@@ -10,7 +10,11 @@ export const NAV_ICONS = {
   "safety-assets": "M12 3l8 3v6c0 5-3.5 8-8 9-4.5-1-8-4-8-9V6z M9 12l2 2 4-4",
   inventory: "M3 8l9-5 9 5v8l-9 5-9-5z M3 8l9 5 9-5 M12 13v8",
   reports: "M5 20V10M12 20V4M19 20v-7",
-  "paper-records": "M4 7h16v13H4z M4 7l2-4h12l2 4 M9 11h6"
+  "paper-records": "M4 7h16v13H4z M4 7l2-4h12l2 4 M9 11h6",
+  office: "M4 21V5l8-3 8 3v16 M9 21v-4h6v4 M8 8h2 M14 8h2 M8 12h2 M14 12h2",
+  people: "M9 11a3 3 0 100-6 3 3 0 000 6z M3 20c0-3 2.7-5 6-5s6 2 6 5 M16 5.5a3 3 0 010 5.5 M18 15c2 .6 3 2.2 3 5",
+  requests: "M4 5h16v11H8l-4 4z M8 9h8 M8 12h5",
+  "more-tools": "M14.7 6.3a4 4 0 00-5.4 5.4L3 18l3 3 6.3-6.3a4 4 0 005.4-5.4l-2.5 2.5-2.5-.5-.5-2.5z"
 };
 
 const ITEM_ICONS = {
@@ -33,7 +37,22 @@ const ITEM_ICONS = {
   "/internal-requests": "M4 5h16v11H8l-4 4z",
   "/service-requests": "M4 4h16v16H4z M8 9h8 M8 13h5",
   "/portal": "M3 11l9-8 9 8 M5 10v10h14V10",
-  "/monthly-worksheets": "M5 4h14v17H5z M9 2v4 M15 2v4 M5 10h14"
+  "/monthly-worksheets": "M5 4h14v17H5z M9 2v4 M15 2v4 M5 10h14",
+  // Every menu page has its own picture, so the collapsed rail never shows two identical dots.
+  "/internal-meetings": NAV_ICONS.people,
+  "/employment": "M3 5h18v14H3z M8 11a2 2 0 100-4 2 2 0 000 4z M5 16c.5-1.8 1.7-3 3-3s2.5 1.2 3 3 M14 9h4 M14 13h4",
+  "/office-report": NAV_ICONS.office,
+  "/bills": "M6 3h12v18l-3-2-3 2-3-2-3 2z M9 8h6 M9 12h6 M9 16h3",
+  "/timesheet-workflow": "M4 7h11 M12 4l3 3-3 3 M20 17H9 M12 14l-3 3 3 3",
+  "/procurement": "M3 4h2l2.4 11h11.1L21 7H6.3 M9 20a1 1 0 100-2 1 1 0 000 2z M18 20a1 1 0 100-2 1 1 0 000 2z",
+  "/fleet": "M3 6h11v10H3z M14 10h4l3 3v3h-7 M7 19a2 2 0 100-4 2 2 0 000 4z M17 19a2 2 0 100-4 2 2 0 000 4z",
+  "/hse": "M12 3l9 16H3z M12 10v4 M12 17h.01",
+  "/artisans": "M12 14a5 5 0 100-10 5 5 0 000 10z M8.5 13L7 21l5-3 5 3-1.5-8",
+  "/surveys": "M12 21s-7-6-7-11a7 7 0 1114 0c0 5-7 11-7 11z M12 12a2 2 0 100-4 2 2 0 000 4z",
+  "/feedback": "M12 3l2.7 5.6 6.1.9-4.4 4.3 1 6.1L12 17l-5.4 2.9 1-6.1L3.2 9.5l6.1-.9z",
+  "/qr-tools": "M4 4h6v6H4z M14 4h6v6h-6z M4 14h6v6H4z M14 14h2v2h-2z M18 14h2 M14 18h2 M18 18h2v2",
+  "/telemetry": "M3 12h4l3-8 4 16 3-8h4",
+  "/attendance": "M9 11a4 4 0 100-8 4 4 0 000 8z M2 21c0-4 3-6 7-6s7 2 7 6 M16 11l2 2 4-4"
 };
 const DEFAULT_ICON = "M12 12m-2 0a2 2 0 104 0 2 2 0 10-4 0";
 
@@ -149,12 +168,12 @@ function SidebarGroup({ group, pathname, search, onNavigate, expanded, onToggle 
           disabled={hasActive}
           className="orac-sidebar-group-label"
         >
-          <span>{group.label}</span>
-          <Chevron open={open} />
+          <span className="min-w-0 flex-1 text-left">{group.label}</span>
+          <span className="orac-sidebar-chevron"><Chevron open={open} /></span>
         </Button>
       )}
       {(single || open) && (
-        <div id={listId} className="space-y-0.5">
+        <div id={listId} className={single ? "space-y-0.5" : "orac-sidebar-group-items"}>
           {group.items.map((item) => (
             <SidebarItem key={item.path} item={item} pathname={pathname} search={search} onNavigate={onNavigate} />
           ))}
@@ -217,7 +236,7 @@ export default function SidebarPanel({ user, navGroups, onLogout, onNavigate, on
         <div className="flex shrink-0 justify-center py-4"><BrandMark size={44} /></div>
         <nav aria-label="Primary" className="min-h-0 flex-1 overflow-y-auto px-2 pb-3">
           {navGroups.map((group) => (
-            <ul key={group.id} aria-label={group.label} className="space-y-1 border-t border-current py-2">
+            <ul key={group.id} aria-label={group.label} className="orac-sidebar-rail-group space-y-1 py-2">
               {group.items.map((item) => (
                 <li key={item.path}>
                   <NavLink
@@ -257,7 +276,7 @@ export default function SidebarPanel({ user, navGroups, onLogout, onNavigate, on
 
       <nav ref={navigationRef} aria-label="Primary" className="orac-sidebar-nav">
         {expandedGroups.length > 0 && (
-          <Button variant="bare" className="min-h-10 px-3 text-left orac-sidebar-muted" onClick={() => saveGroups([])}>
+          <Button variant="bare" className="orac-sidebar-collapse-all" onClick={() => saveGroups([])}>
             Collapse other groups
           </Button>
         )}

@@ -67,6 +67,8 @@ export function fieldForServerMessage(entity, message) {
   const m = String(message || "").toLowerCase();
   if (entity === "equipment_tags" && m.includes("tag code")) return "tag_code";
   if (entity === "catalog_items" && m.includes("unit price")) return "unit_price";
+  // Register Client's optional main salesperson (refused when not an active Sales user).
+  if (entity === "clients" && m.includes("salesperson")) return "primary_sales_owner_id";
   if (entity === "clients" && m.includes("email")) return "email";
   if (m.includes("parent") || m.includes("inactive") && m.includes("select")) return PARENT_FIELD;
   return null;

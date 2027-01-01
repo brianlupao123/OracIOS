@@ -4,6 +4,7 @@ import React, { useEffect, useState } from "react";
 import Field from "../components/ui/Field.jsx";
 import Input from "../components/ui/Input.jsx";
 import Select from "../components/ui/Select.jsx";
+import SelectOrOther from "../components/ui/SelectOrOther.jsx";
 import ErrorSummary from "../components/ui/ErrorSummary.jsx";
 import { FLEET_FIELD_IDS, validateDispatchFields, validateFuelFields, validateVehicleFields, withoutProblems } from "../fleetFormModel.js";
 import { fleet, documents } from "../api/client.js";
@@ -288,7 +289,7 @@ export default function FleetManagementPage({ user }) {
               </div>
             </div>
 
-            <RegisterTable renderFromRow
+            <RegisterTable renderFromRow download="vehicles"
               data={vehicles}
               keyField="id"
               columns={[
@@ -310,7 +311,7 @@ export default function FleetManagementPage({ user }) {
                   );
                 }},
                 { key: "insurance_expiry_date", title: "Insurance Expiry" },
-                { key: "licence_expiry_date", title: "Vehicle Licence Expiry", render: vehicle =>
+                { key: "licence_expiry_date", title: "Vehicle Licence Expiry", download: vehicle => vehicle.licence_expiry_date || "Missing", render: vehicle =>
                   ["Admin", "Fleet & Facilities"].includes(user?.role)
                     ? <form onSubmit={event => saveVehicleLicence(event, vehicle.id)} className="flex flex-wrap items-center gap-2">
                         <input aria-label="Vehicle licence expiry" name="licence" type="date" defaultValue={vehicle.licence_expiry_date || ""} required />
@@ -350,8 +351,8 @@ export default function FleetManagementPage({ user }) {
         )}
       </div>
 
-      {/* MODAL: REGISTER VEHICLE */}
-      <Modal isOpen={vehicleModalOpen} onClose={() => setVehicleModalOpen(false)} title="Register Fleet Vehicle">
+      {/* MODAL: REGISTER VEHICLE (wide enough that two-column labels stay on one line and the fields line up) */}
+      <Modal isOpen={vehicleModalOpen} onClose={() => setVehicleModalOpen(false)} title="Register Fleet Vehicle" size="xl">
         <form noValidate onSubmit={handleCreateVehicle} className="space-y-4">
           <ErrorSummary problems={fleetProblems.vehicle} fieldIds={FLEET_FIELD_IDS.vehicle} serverError={fleetServerError.vehicle} />
           <Field id="fleet-plate-number" label="Plate Number" required summary error={fleetErr('vehicleForm', 'plate_number')}>
@@ -385,16 +386,17 @@ export default function FleetManagementPage({ user }) {
 
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
             <Field id="fleet-vehicle-type" label="Vehicle Type" summary error={fleetErr('vehicleForm', 'vehicle_type')}>
-              <Select id="fleet-vehicle-type"
-                onInput={() => clearFleet('vehicleForm', 'vehicle_type')}
+              <SelectOrOther id="fleet-vehicle-type" ariaLabel="Vehicle type"
                 value={vehicleForm.vehicle_type}
-                onChange={(e) => setVehicleForm({ ...vehicleForm, vehicle_type: e.target.value })}
-              >
-                <option value="4X4_FIELD_BAKKIE">4x4 Field Bakkie</option>
-                <option value="HEAVY_HAULAGE_15T">Heavy Haulage 15T</option>
-                <option value="MOBILE_CRANE">Mobile Splicing Crane</option>
-                <option value="LIGHT_VEHICLE">Light Vehicle</option>
-              </Select>
+                onChange={(value) => { clearFleet('vehicleForm', 'vehicle_type'); setVehicleForm({ ...vehicleForm, vehicle_type: value }); }}
+                options={[
+                  { value: "4X4_FIELD_BAKKIE", label: "4x4 Field Bakkie" },
+                  { value: "HEAVY_HAULAGE_15T", label: "Heavy Haulage 15T" },
+                  { value: "MOBILE_CRANE", label: "Mobile Splicing Crane" },
+                  { value: "LIGHT_VEHICLE", label: "Light Vehicle" }
+                ]}
+                otherPlaceholder="e.g. Tipper truck" maxLength={60}
+              />
             </Field>
             <Field id="fleet-current-odometer-km" label="Current Odometer (km)" required summary error={fleetErr('vehicleForm', 'current_odometer_km')}>
               <Input id="fleet-current-odometer-km"
@@ -443,7 +445,7 @@ export default function FleetManagementPage({ user }) {
       </Modal>
 
       {/* MODAL: DISPATCH VEHICLE */}
-      <Modal isOpen={dispatchModalOpen} onClose={() => setDispatchModalOpen(false)} title="Dispatch Vehicle for Site Job">
+      <Modal isOpen={dispatchModalOpen} onClose={() => setDispatchModalOpen(false)} title="Dispatch Vehicle for Site Job" size="xl">
         <form noValidate onSubmit={handleDispatchVehicle} className="space-y-4">
           <ErrorSummary problems={fleetProblems.dispatch} fieldIds={FLEET_FIELD_IDS.dispatch} serverError={fleetServerError.dispatch} />
           <Field id="fleet-select-available-vehicle" label="Select Available Vehicle" required summary error={fleetErr('dispatchForm', 'vehicle_id')}>

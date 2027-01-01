@@ -5,7 +5,7 @@
 import { Router } from "express";
 import { validate } from "../../middleware/validate.js";
 import {
-  AdminCreateUserSchema, AdminUpdateUserSchema, AdminCreateClientSchema, AdminUpdateClientSchema,
+  AdminCreateUserSchema, AdminUpdateUserSchema, AdminRegisterClientSchema, AdminUpdateClientSchema,
   AdminCreateMineSiteSchema, AdminUpdateMineSiteSchema, AdminCreatePlantSchema, AdminUpdatePlantSchema,
   AdminCreatePlantSectionSchema, AdminUpdatePlantSectionSchema, AdminCreateEquipmentTagSchema, AdminUpdateEquipmentTagSchema,
   AdminCreateCatalogItemSchema, AdminUpdateCatalogItemSchema, AdminCompanyProfileSchema
@@ -15,7 +15,7 @@ import {
   createMineSite, updateMineSite, createPlant, updatePlant,
   createPlantSection, updatePlantSection, createEquipmentTag, updateEquipmentTag,
   createCatalogItem, updateCatalogItem, getCompanyProfile, updateCompanyProfile,
-  assignCommercialOwnership, getStaffIdDuplicates, getStaffIdNumberingPreview
+  assignCommercialOwnership, listCommercialOwnershipSalesPeople, getStaffIdDuplicates, getStaffIdNumberingPreview
 } from "../../controllers/adminController.js";
 import { approveAccessRequest, rejectAccessRequest, issueAccessRequestSetupLink, emailAccessRequestSetupLink } from "../../controllers/accessRequestsController.js";
 import { getStaffIdCard, postIssueStaffIdCard, postReissueStaffIdCard } from "../../controllers/staffIdCardController.js";
@@ -49,7 +49,8 @@ adminRouter.put("/admin/users/:id/staff-id-card/settings", saveStaffCardSettings
 adminRouter.get("/admin/users/:id/staff-id-card", getStaffIdCard);
 adminRouter.post("/admin/users/:id/staff-id-card/issue", idempotencyKeyMiddleware, postIssueStaffIdCard);
 adminRouter.post("/admin/users/:id/staff-id-card/reissue", idempotencyKeyMiddleware, postReissueStaffIdCard);
-adminRouter.post("/admin/clients", validate(AdminCreateClientSchema), createClient);
+// Register Client: AdminRegisterClientSchema adds the optional main salesperson (the import keeps AdminCreateClientSchema).
+adminRouter.post("/admin/clients", validate(AdminRegisterClientSchema), createClient);
 adminRouter.patch("/admin/clients/:id", validate(AdminUpdateClientSchema), updateClient);
 adminRouter.post("/admin/mine_sites", validate(AdminCreateMineSiteSchema), createMineSite);
 adminRouter.patch("/admin/mine_sites/:id", validate(AdminUpdateMineSiteSchema), updateMineSite);
@@ -63,6 +64,9 @@ adminRouter.post("/admin/catalog_items", validate(AdminCreateCatalogItemSchema),
 adminRouter.patch("/admin/catalog_items/:id", validate(AdminUpdateCatalogItemSchema), updateCatalogItem);
 adminRouter.get("/admin/company_profile", getCompanyProfile);
 adminRouter.patch("/admin/company_profile", validate(AdminCompanyProfileSchema), updateCompanyProfile);
+// Which salesperson looks after each client (Client Directory > Sales access). Admin and Management only.
+// The list is read-only; the assign route is the only write and keeps its own checks and audit entry.
+adminRouter.get("/admin/commercial-ownership/sales-people", listCommercialOwnershipSalesPeople);
 adminRouter.post("/admin/commercial-ownership/assign", assignCommercialOwnership);
 
 // Access Request Approval
