@@ -18,6 +18,7 @@ export function createOfficeDirectoryApi(request) {
     commitImport: (body) => send("/admin/office-imports/commit", "POST", body),
     rollbackImport: (id) => send(`/admin/office-imports/${id}/rollback`, "POST"),
     imports: () => request("/admin/office-imports"),
+    unnumbered: () => request("/staff-registers/staff-without-number"),
     employment: (query = "") => request(`/hr/employment${query}`),
     createEmployment: (b) => send("/hr/employment", "POST", b),
     updateEmployment: (id, b) => send(`/hr/employment/${id}`, "PATCH", b)

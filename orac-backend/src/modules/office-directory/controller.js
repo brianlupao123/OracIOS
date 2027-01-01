@@ -1,7 +1,7 @@
 // HTTP handlers: Admin directory, open directory read, routing offices, HR employment. Handlers only mutate req.db and
 // call req.store.audit(); persistence is the store's job, like internalWorkRequestsController.js.
 import { hasPermission } from "../../permissions.js";
-import { isStaffIdEligible, normalizeTypedStaffId } from "../../workerRef.js";
+import { assignStaffId, isStaffIdEligible, normalizeTypedStaffId } from "../../workerRef.js";
 import { harareToday } from "./model.js";
 import * as dir from "./directoryService.js";
 import * as emp from "./employmentService.js";
@@ -69,13 +69,24 @@ export const getImports = manage("view office imports", (req, res) => reply(res,
 const own = (actor, res, userId) => (userId === actor.id ? reply(res, 403, { success: false, message: "You cannot maintain your own employment record." }) : null);
 export const getEmployment = guarded("viewStaffEmployment", "view employment records", (req, res) =>
   reply(res, 200, { success: true, data: emp.listEmployment(req.db, { userId: typeof req.query?.user_id === "string" ? req.query.user_id : "", status: typeof req.query?.status === "string" ? req.query.status : "" }) }));
+function confirmEmployment(ctx, result) {
+  if (!result.ok) return result;
+  const record = result.value;
+  const person = ctx.db.users.find(u => u.id === record.user_id);
+  if (record.status === "active" && record.starts_on <= ctx.today &&
+      (!record.ends_on || record.ends_on >= ctx.today) && person && !person.worker_ref &&
+      person.role !== "Client Viewer" && person.is_active !== false && assignStaffId(ctx.db, person)) {
+    result.audit.push({ entity:"user", id:person.id, action:"STAFF_ID_ASSIGNED", before:null, after:{ assigned:true } });
+  }
+  return result;
+}
 export const postEmployment = guarded("manageStaffEmployment", "maintain employment records", (req, res, actor, ctx) => {
   const staff = dir.resolveStaff(ctx, req.body, { eligible: isStaffIdEligible });
   if (staff.ok) { const blocked = own(actor, res, staff.user.id); if (blocked) return blocked; }
-  return finish(req, res, actor, emp.createEmployment(ctx, req.body), { status: 201, view: (e) => emp.employmentView(req.db, e) });
+  return finish(req, res, actor, confirmEmployment(ctx, emp.createEmployment(ctx, req.body)), { status: 201, view: (e) => emp.employmentView(req.db, e) });
 });
 export const patchEmployment = guarded("manageStaffEmployment", "maintain employment records", (req, res, actor, ctx) => {
   const record = emp.employmentById(req.db, req.params.id);
   if (record) { const blocked = own(actor, res, record.user_id); if (blocked) return blocked; }
-  return finish(req, res, actor, emp.updateEmployment(ctx, req.params.id, req.body), { view: (e) => emp.employmentView(req.db, e) });
+  return finish(req, res, actor, confirmEmployment(ctx, emp.updateEmployment(ctx, req.params.id, req.body)), { view: (e) => emp.employmentView(req.db, e) });
 });

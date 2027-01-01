@@ -1,3 +1,4 @@
+import AssetRegister from "../components/AssetRegister.jsx";
 import React, { useEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import { collections, inventory } from "../api/client.js";
@@ -52,6 +53,7 @@ export default function InventoryPage({ user }) {
   const [suppliers, setSuppliers] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
+  const seesAssets = ["Admin","Management","Procurement & Stores"].includes(user?.role);
   const [activeTab, setActiveTab] = useState("stock");
   const [lowStockOnly, setLowStockOnly] = useState(false);
   const [showMovementForm, setShowMovementForm] = useState(false);
@@ -233,6 +235,7 @@ export default function InventoryPage({ user }) {
       {/* Tabs */}
       <TabNav
         tabs={[
+          ...(seesAssets ? [{id:"assets",label:"Assets"}] : []),
           { id: "stock", label: "Stock & movements" },
           ...(seesLedger ? [{ id: "suppliers", label: "Suppliers" }] : []),
           ...(canManage ? [{ id: "reconciliation", label: "Reconciliation" }] : []),
@@ -243,6 +246,7 @@ export default function InventoryPage({ user }) {
       />
 
       <div role="tabpanel" id={`panel-${activeTab}`} aria-labelledby={`tab-${activeTab}`} tabIndex={-1}>
+        {activeTab === "assets" && seesAssets && <AssetRegister user={user}/>}
         {/* STOCK TAB */}
         {activeTab === "stock" && (
           <div className="space-y-6">

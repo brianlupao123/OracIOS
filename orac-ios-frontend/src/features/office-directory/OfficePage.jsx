@@ -1,3 +1,5 @@
+import Reception from "./Reception.jsx";
+import TabNav from "../../components/TabNav.jsx";
 import Input from "../../components/ui/Input.jsx";
 import Select from "../../components/ui/Select.jsx";
 import Button from "../../components/ui/Button.jsx";
@@ -50,6 +52,7 @@ function Bills({ offices }) {
 }
 
 export default function OfficePage({path}) {
+  const [tab,setTab]=useState("records");
   const [offices,setOffices]=useState(null);
   const [error,setError]=useState("");
   useEffect(()=>{
@@ -59,7 +62,11 @@ export default function OfficePage({path}) {
   },[path]);
   return <section className="space-y-4 rounded-lg border bg-orac-surface p-5 text-orac-text-primary">
     <h1 className="text-xl font-bold">{{"/employment":"Employment records","/bills":"Bills due","/office-report":"Monthly office report"}[path]}</h1>
-    {path==="/employment"? <HrEmploymentPanel api={officeApi}/> : error ? <p role="alert">{error}</p> : !offices ? <p>Loading offices…</p> :
+    {path==="/employment"? <>
+      <TabNav label="Employment sections" tabs={[{id:"records",label:"Staff records"},{id:"reception",label:"Reception"}]} activeId={tab} onChange={setTab}/>
+      <div role="tabpanel" id={"panel-"+tab} aria-labelledby={"tab-"+tab}>
+        {tab==="reception" ? <Reception/> : <HrEmploymentPanel api={officeApi}/>}
+      </div></> : error ? <p role="alert">{error}</p> : !offices ? <p>Loading offices…</p> :
       path==="/bills"? <Bills offices={offices}/> : offices.length ? <OfficeMonthlyReportPanel offices={offices} load={loadReport}/> : <p>No office reports are available for your current appointments.</p>}
   </section>;
 }

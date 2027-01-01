@@ -1,3 +1,4 @@
+import staffRegisters from "./modules/staffRegisters.js";
 import { createOfficeOperationsRouter } from "./modules/office-operations/routes.js";
 import { readOfficeDirectory } from "./modules/office-directory/directoryReader.js";
 /**
@@ -50,6 +51,7 @@ import { kioskTimesheetClockHook } from "./kioskTimesheetDraft.js";
 
 const router = express.Router();
 // Office operations take their directory reader at start-up, so they are wrapped once here and mounted like any module.
+const staffRegisterRoutes = express.Router().use("/staff-registers", staffRegisters);
 const officeOperationsRoutes = express.Router().use("/office-operations", createOfficeOperationsRouter({ readDirectory: readOfficeDirectory }));
 
 // ═══════════════════════════════════════════════════════════════════
@@ -87,6 +89,7 @@ router.use(commercialRoutes);
 router.use(documentsRoutes);
 router.use(financeRoutes);
 router.use(officeOperationsRoutes);
+router.use(staffRegisterRoutes);
 router.use(fleetRoutes);
 router.use(hseRoutes);
 router.use(hrRoutes);

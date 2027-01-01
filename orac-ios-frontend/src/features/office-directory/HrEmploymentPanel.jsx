@@ -17,6 +17,7 @@ const STAFF_COLUMNS = [["Staff ID", "staff_id"], ["Name", "name"], ["Start date"
 export default function HrEmploymentPanel({ api }) {
   const [rows, setRows] = useState([]);
   const [query, setQuery] = useState("");
+  const [people, setPeople] = useState([]);
   const [loaded, setLoaded] = useState(false);
   const visibleRows = searchRegister(rows, STAFF_COLUMNS, query);
   const [msg, setMsg] = useState({ text: "", error: false });
@@ -26,13 +27,16 @@ export default function HrEmploymentPanel({ api }) {
       const records = await api.employment();
       if (!Array.isArray(records)) throw new Error("Employment records unavailable. Please retry.");
       setRows(asList(records));
-      setLoaded(true); } catch (err) { setMsg({ text: err.message, error: true }); }
+      setLoaded(true);
+      if (api.unnumbered) setPeople(await api.unnumbered()); } catch (err) { setMsg({ text: err.message, error: true }); }
   }, [api]);
   useEffect(() => { load(); }, [load]);
-  const canAdd = Boolean(form.staff_id) && isIsoDate(form.starts_on);
+  const canAdd = Boolean(form.staff_id || form.user_id) && isIsoDate(form.starts_on);
   const clean = (o) => Object.fromEntries(Object.entries(o).filter(([, v]) => v !== ""));
   async function save() {
-    try { await api.createEmployment(clean(form)); setMsg({ text: "Employment record added.", error: false }); await load(); }
+    try { const record = await api.createEmployment(clean(form));
+      setForm({staff_id:"", user_id:"", starts_on:"", ends_on:"", status:"active", employment_type:"", hr_note:""});
+      setMsg({ text: "Employment record added." + (record?.staff_id ? " Staff ID " + record.staff_id + ". Admin issues the card." : ""), error: false }); await load(); }
     catch (err) { setMsg({ text: err.message, error: true }); }
   }
   async function setStatus(row, status) {
@@ -48,9 +52,15 @@ export default function HrEmploymentPanel({ api }) {
       <div className="max-w-4xl space-y-4">
         <fieldset className="space-y-3">
           <legend className="mb-1 text-ux-label font-semibold text-orac-text-primary">Who and when</legend>
+          {people.length > 0 && <Field id="hr-new-staff" label="Employee without a Staff ID">
+            <Select id="hr-new-staff" value={form.user_id || ""} onChange={e=>setForm({...form, user_id:e.target.value,staff_id:""})}>
+              <option value="">Use an existing Staff ID</option>
+              {people.map(person=><option key={person.id} value={person.id}>{person.name} · {person.role}</option>)}
+            </Select>
+          </Field>}
           {/* Each field has a visible label: two unlabelled date boxes cannot be told apart. */}
           <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
-            <Field id="hr-employment-staff-id" label="Staff ID"><Input id="hr-employment-staff-id" value={form.staff_id} onChange={(e) => setForm({ ...form, staff_id: e.target.value })} /></Field>
+            <Field id="hr-employment-staff-id" label="Staff ID"><Input id="hr-employment-staff-id" disabled={Boolean(form.user_id)} value={form.staff_id} onChange={(e) => setForm({ ...form, staff_id: e.target.value })} /></Field>
             <Field id="hr-employment-starts-on" label="Start date"><Input id="hr-employment-starts-on" type="date" value={form.starts_on} onChange={(e) => setForm({ ...form, starts_on: e.target.value })} /></Field>
             <Field id="hr-employment-ends-on" label="End date (if known)"><Input id="hr-employment-ends-on" type="date" value={form.ends_on} onChange={(e) => setForm({ ...form, ends_on: e.target.value })} /></Field>
           </div>
