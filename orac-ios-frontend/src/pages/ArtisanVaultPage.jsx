@@ -1,3 +1,4 @@
+import { useRegisterTab } from "../lib/useRegisterTab.js";
 import React, { useEffect, useState } from "react";
 import { artisans, technicianProfiles, documents } from "../api/client.js";
 import TechnicianChooser from "../components/TechnicianChooser.jsx";
@@ -27,7 +28,7 @@ const QUALIFICATION_TYPES = named(["RED_SEAL", "JOURNEYMAN_CLASS_1", "SAFETY_PAS
 const MINE_SITES = named(["ZIMPLATS_NGEZI", "ZIMPLATS_SMC", "UNKI_CONCENTRATOR", "MIMOSA_FLOTATION", "FREDA_REBECCA"]);
 
 export default function ArtisanVaultPage({ user }) {
-  const [activeTab, setActiveTab] = useState("overview");
+  const [activeTab, setActiveTab] = useRegisterTab(TABS);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [successMsg, setSuccessMsg] = useState("");
@@ -100,18 +101,21 @@ export default function ArtisanVaultPage({ user }) {
   const [gateResult, setGateResult] = useState(null);
   const [verifyingGate, setVerifyingGate] = useState(false);
 
+  const [missingLists, setMissingLists] = useState([]);
   async function loadAll() {
     setLoading(true);
     setError("");
     try {
       const [sumRes, qualsRes, indsRes] = await Promise.all([
         artisans.getSummary().catch(() => null),
-        artisans.listQualifications().catch(() => []),
-        artisans.listInductions().catch(() => [])
+        artisans.listQualifications().catch(() => null),
+        artisans.listInductions().catch(() => null)
       ]);
+      const lists = { qualifications: qualsRes, inductions: indsRes };
+      setMissingLists(Object.keys(lists).filter(key => !Array.isArray(lists[key])));
       setSummary(sumRes);
-      setQuals(qualsRes || []);
-      setInductions(indsRes || []);
+      setQuals(Array.isArray(qualsRes) ? qualsRes : []);
+      setInductions(Array.isArray(indsRes) ? indsRes : []);
     } catch (err) {
       setError(err.message || "Failed to load artisan vault records");
     } finally {
@@ -197,6 +201,11 @@ export default function ArtisanVaultPage({ user }) {
         </div>
       )}
 
+      {(!summary || missingLists.length > 0) && <div role="status" className="flex flex-wrap items-center gap-3 text-orac-warning-text">
+        {!summary && <span>Summary unavailable.</span>}
+        {missingLists.length > 0 && <span>Could not load {missingLists.map(key => TABS.find(tab => tab.id === key)?.label || key).join(", ")}.</span>}
+        <Button type="button" variant="secondary" onClick={loadAll}>Retry loading records</Button>
+      </div>}
       <TabNav tabs={TABS} activeId={activeTab} onChange={setActiveTab} />
 
       {activeTab === "overview" && (
@@ -204,27 +213,27 @@ export default function ArtisanVaultPage({ user }) {
           <div className="grid grid-cols-1 md:grid-cols-3 lg:grid-cols-6 gap-4">
             <div className="p-4 rounded-lg border border-gray-200 dark:border-gray-800 bg-white dark:bg-gray-900">
               <div className="text-sm font-medium text-gray-500 dark:text-gray-400">Total Qualifications</div>
-              <div className="mt-2 text-2xl font-bold text-gray-900 dark:text-white">{summary?.total_qualifications || 0}</div>
+              <div className="mt-2 text-2xl font-bold text-gray-900 dark:text-white">{summary?.total_qualifications ?? "—"}</div>
             </div>
             <div className="p-4 rounded-lg border border-gray-200 dark:border-gray-800 bg-white dark:bg-gray-900">
               <div className="text-sm font-medium text-emerald-600 dark:text-emerald-400">Valid & Current</div>
-              <div className="mt-2 text-2xl font-bold text-emerald-700 dark:text-emerald-300">{summary?.valid_qualifications || 0}</div>
+              <div className="mt-2 text-2xl font-bold text-emerald-700 dark:text-emerald-300">{summary?.valid_qualifications ?? "—"}</div>
             </div>
             <div className="p-4 rounded-lg border border-gray-200 dark:border-gray-800 bg-white dark:bg-gray-900">
               <div className="text-sm font-medium text-amber-600 dark:text-amber-400">Expiring in 90d</div>
-              <div className="mt-2 text-2xl font-bold text-amber-600 dark:text-amber-300">{summary?.expiring_soon_90 || 0}</div>
+              <div className="mt-2 text-2xl font-bold text-amber-600 dark:text-amber-300">{summary?.expiring_soon_90 ?? "—"}</div>
             </div>
             <div className="p-4 rounded-lg border border-gray-200 dark:border-gray-800 bg-white dark:bg-gray-900">
               <div className="text-sm font-medium text-amber-600 dark:text-amber-400">Expiring in 60d</div>
-              <div className="mt-2 text-2xl font-bold text-amber-600 dark:text-amber-300">{summary?.expiring_soon_60 || 0}</div>
+              <div className="mt-2 text-2xl font-bold text-amber-600 dark:text-amber-300">{summary?.expiring_soon_60 ?? "—"}</div>
             </div>
             <div className="p-4 rounded-lg border border-gray-200 dark:border-gray-800 bg-white dark:bg-gray-900">
               <div className="text-sm font-medium text-red-600 dark:text-red-400">Urgent Alert (30d)</div>
-              <div className="mt-2 text-2xl font-bold text-red-700 dark:text-red-300">{summary?.expiring_urgent_30 || 0}</div>
+              <div className="mt-2 text-2xl font-bold text-red-700 dark:text-red-300">{summary?.expiring_urgent_30 ?? "—"}</div>
             </div>
             <div className="p-4 rounded-lg border border-gray-200 dark:border-gray-800 bg-white dark:bg-gray-900">
               <div className="text-sm font-medium text-red-600 dark:text-red-400">Expired (Blocked)</div>
-              <div className="mt-2 text-2xl font-bold text-red-700 dark:text-red-300">{summary?.expired_qualifications || 0}</div>
+              <div className="mt-2 text-2xl font-bold text-red-700 dark:text-red-300">{summary?.expired_qualifications ?? "—"}</div>
             </div>
           </div>
 
@@ -261,7 +270,7 @@ export default function ArtisanVaultPage({ user }) {
         </div>
       )}
 
-      {activeTab === "qualifications" && (
+      {activeTab === "qualifications" && !missingLists.includes("qualifications") && (
         <div role="tabpanel" aria-labelledby="tab-qualifications" className="space-y-4">
           <div className="flex justify-between items-center">
             <SectionTitle title="Artisan Trade Credentials Registry" />
@@ -303,7 +312,7 @@ export default function ArtisanVaultPage({ user }) {
         </div>
       )}
 
-      {activeTab === "inductions" && (
+      {activeTab === "inductions" && !missingLists.includes("inductions") && (
         <div role="tabpanel" aria-labelledby="tab-inductions" className="space-y-4">
           <div className="flex justify-between items-center">
             <SectionTitle title="Mine Site Safety Inductions Vault" />

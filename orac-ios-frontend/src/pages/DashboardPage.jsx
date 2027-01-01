@@ -1,3 +1,4 @@
+import { groupWork, quoteWorkCounts } from "../features/dashboard/workQueue.js";
 import React, { useEffect, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { attendance, collections, quotes as quotesApi } from "../api/client.js";
@@ -116,38 +117,40 @@ function ReadStatus({ read, label }) {
   return read.phase === "loading" ? <div role="status" className="text-ux-secondary text-orac-text-secondary">Loading {label}…</div> : null;
 }
 
-function TaskSection({ id, title, items, counts, prioritized = false, emptyMessage, overviewIds = [] }) {
-  if (!items.length && !emptyMessage) return null;
-  const ordered = prioritized
-    ? [...items.filter(({ count }) => counts[count] !== 0), ...items.filter(({ count }) => counts[count] === 0)]
-    : items;
+function TaskSection({ id, title, items, counts, disabled }) {
+  const { active, waiting, links, unknown, cleared } = groupWork(items, counts);
+  const shortcuts = [...links, ...cleared, ...unknown];
+  const rows = [...active, ...waiting];
+  const targetFor = (item) => EVIDENCE_TARGETS[item.count];
   return (
-    <section id={id} data-evidence-target={id} className="space-y-2">
-      <SectionTitle>{title}</SectionTitle>
-      {ordered.length > 0 ? (
-        <ul className="grid gap-2 sm:grid-cols-2 xl:grid-cols-3">
-          {ordered.map(({ id: itemId, label, route, count }) => {
-            const value = counts[count];
-            const target = prioritized && !overviewIds.includes(count) ? EVIDENCE_TARGETS[count] : undefined;
-            return (
-              <li key={itemId} id={target} data-evidence-target={target}>
-                <Link to={route} onClick={route.startsWith("/#") ? (event) => {
-                  const destination = document.getElementById(route.slice(2));
-                  if (destination) {
-                    event.preventDefault();
-                    destination.focus();
-                  }
-                } : undefined} className="flex min-h-11 items-center justify-between gap-3 rounded-lg border border-orac-border-default bg-orac-surface px-3 py-2 hover:border-orac-border-strong">
-                  <span className={value === 0 ? "text-orac-text-secondary" : "font-semibold text-orac-text-primary"}>
-                    {Number.isSafeInteger(value) && value > 0 ? `${value} ` : ""}{label}
-                  </span>
-                  {value === 0 && <span className="shrink-0 text-ux-caption text-orac-text-secondary">Nothing waiting</span>}
-                </Link>
-              </li>
-            );
-          })}
-        </ul>
-      ) : <p className="text-orac-text-secondary">{emptyMessage}</p>}
+    <section id={id} data-evidence-target={id} className="rounded-xl border border-orac-border-default bg-orac-surface shadow-sm">
+      <div className="flex flex-wrap items-center justify-between gap-2 px-4 py-3">
+        <SectionTitle>{rows.length || unknown.length || cleared.length ? title : "Quick links"}</SectionTitle>
+        {unknown.length > 0 && <span role="status" className="text-ux-caption text-orac-text-secondary">Some counts are unavailable</span>}
+      </div>
+      {disabled && <p className="px-4 pb-3">{disabled}</p>}
+      {!rows.length && !unknown.length && cleared.length > 0 && (
+        <p role="status" className="px-4 pb-3 text-orac-success-text">Nothing waiting in the tracked queues.</p>
+      )}
+      {rows.length > 0 && <ul className="divide-y divide-orac-border-default border-t border-orac-border-default">
+        {rows.map(item => (
+          <li key={item.id} id={targetFor(item)} data-evidence-target={targetFor(item)}>
+            <Link to={item.route} className="flex min-h-11 items-center gap-3 px-4 py-2 hover:bg-orac-row-hover"
+              onClick={item.route.startsWith("/#") ? event => {
+                const target = document.getElementById(item.route.slice(2));
+                if (target) { event.preventDefault(); target.focus(); target.scrollIntoView({block:"start"}); }
+              } : undefined}>
+              <span className="min-w-8 rounded-md bg-orac-info-bg px-2 py-1 text-center font-bold tabular-nums text-orac-info-text">{counts[item.count]}</span>
+              <span className="flex-1 font-medium">{item.label}</span>
+              <span className="text-ux-secondary text-orac-blue">{waiting.includes(item) && item.id === "awaiting-po" ? "Follow up" : "Open"} <span aria-hidden="true">→</span></span>
+            </Link>
+          </li>
+        ))}
+      </ul>}
+      {shortcuts.length > 0 && <div className="flex flex-wrap gap-x-5 border-t border-orac-border-default px-4 py-1 text-ux-secondary">
+        {shortcuts.map(item => <Link key={item.id} to={item.route} id={targetFor(item)} data-evidence-target={targetFor(item)}
+          className="inline-flex min-h-11 items-center font-medium text-orac-blue hover:underline">{item.label}</Link>)}
+      </div>}
     </section>
   );
 }
@@ -203,13 +206,17 @@ function DashboardContent({ user }) {
   ]));
   const technicianNames = Object.fromEntries((workerRead.value ?? []).map((worker) => [worker.id, worker.name || worker.email]));
   const counts = { ...sharedCounts };
-  if (quoteRead.phase === "ready") counts.readyToDispatch = quotes.filter((quote) => quote.status === "PO_Verified").length;
+  if (quoteRead.phase === "ready") Object.assign(counts, quoteWorkCounts(quotes, user));
+  const canOpenQuote = canAccessRoute(role, "/quotations");
   const capabilities = { attendance: attendanceRead.value?.enabled === true };
   const priorities = getDashboardActions(role, model?.needsYou ?? [], capabilities);
   const next = getDashboardActions(role, model?.next ?? [], capabilities);
   const subsystemDisabled = isSubsystemDisabledForRole(role);
   const disabledSubsystemMessage = "This workspace isn't enabled yet. Contact your administrator.";
-  const overview = (model?.overview ?? []).filter(({ id }) => Number.isSafeInteger(counts[id]) && counts[id] >= 0);
+  const work = [...priorities, ...next];
+  const overview = (model?.overview ?? []).filter(({ id }) =>
+    Number.isSafeInteger(counts[id]) && counts[id] >= 0 && !work.some(item => item.count === id && id !== "dispatches")
+  );
   const hasQuotesTable = QUOTE_DASHBOARD_ROLES.includes(role);
   const hasDispatchesTable = canLoadOperationalData;
   const canSeeQuoteTotal = ["Admin", "Management", "Finance", "Sales", "Client Viewer"].includes(role);
@@ -226,22 +233,19 @@ function DashboardContent({ user }) {
         </time>
       </header>
 
-      <TaskSection id="evidence-section-role-priorities" title="Needs you now" items={priorities}
-        counts={counts} overviewIds={overview.map(({ id }) => id)} prioritized
-        emptyMessage={subsystemDisabled ? disabledSubsystemMessage : "There are no priority actions available in your workspace."} />
+      <TaskSection id="evidence-section-role-priorities" title="Needs you now" items={work}
+        counts={counts} disabled={subsystemDisabled ? disabledSubsystemMessage : null} />
       <ReadStatus read={statsRead} label="dashboard counts" />
       <ReadStatus read={specialistRead} label="workspace counts" />
       <ReadStatus read={accessRead} label="access requests" />
-      <TaskSection title="Next" items={next} counts={counts}
-        emptyMessage={subsystemDisabled ? disabledSubsystemMessage : undefined} />
 
-      {overview.length > 0 && (
+      {overview.length > 0 && role !== "Sales" && (
         <section className="space-y-2">
           <SectionTitle>Overview</SectionTitle>
-          <dl className="grid grid-cols-2 gap-2 lg:grid-cols-4">
+          <dl className="flex flex-wrap items-center gap-x-6 gap-y-1">
             {overview.map(({ id, label }) => (
               <div key={id} id={EVIDENCE_TARGETS[id]} data-evidence-target={EVIDENCE_TARGETS[id]}
-                className="rounded-lg border border-orac-border-default bg-orac-surface p-3">
+                className="flex items-baseline gap-2">
                 <dt className="text-ux-secondary text-orac-text-secondary">{label}</dt>
                 <dd className="text-xl font-semibold tabular-nums">{counts[id]}</dd>
               </div>
@@ -254,22 +258,20 @@ function DashboardContent({ user }) {
       {canReports && stats?.status_counts && Object.keys(stats.status_counts).length > 0 && (
         <div className="rounded-xl border border-orac-border-default bg-orac-surface px-5 py-3 shadow-xs flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
           <div className="flex items-center gap-2 shrink-0">
-            <span className="text-ux-label font-semibold text-orac-text-primary">Pipeline status:</span>
+            {role === "Sales" ? <Link to="/quotations" id={EVIDENCE_TARGETS.quotes} data-evidence-target={EVIDENCE_TARGETS.quotes} className="font-semibold text-orac-blue hover:underline">Quotations · {counts.quotes}</Link>
+              : <span className="text-ux-label font-semibold text-orac-text-primary">Pipeline status</span>}
           </div>
-          <div className="flex flex-wrap items-center gap-2 flex-1">
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-1 flex-1">
             {Object.entries(stats.status_counts).map(([status, count]) => (
-              <div
+              <Link to={canOpenQuote ? "/quotations?status=" + encodeURIComponent(status) : "/reports"}
                 key={status}
                 id={`evidence-pipeline-${String(status).toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "")}`}
                 data-evidence-target={`evidence-pipeline-${String(status).toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "")}`}
-                onClick={canReports ? () => navigate("/reports") : undefined}
-                className={`inline-flex items-center gap-2 rounded-full border border-orac-border-default bg-orac-surface-muted px-3 py-1 text-ux-caption transition-colors ${
-                  canReports ? "hover:bg-orac-surface hover:border-orac-border-strong cursor-pointer" : ""
-                }`}
+                className="inline-flex min-h-11 items-center gap-1.5 rounded-md px-1 text-ux-caption hover:bg-orac-row-hover"
               >
                 <StatusBadge status={status} />
                 <span className="font-bold text-orac-text-primary tabular-nums">{count}</span>
-              </div>
+              </Link>
             ))}
           </div>
           {canReports && (
@@ -329,13 +331,15 @@ function DashboardContent({ user }) {
           <DataTable
             title="Recent quotes"
             columns={canSeeQuoteTotal ? ["Number", "Status", "Total"] : ["Number", "Status"]}
-            rows={quotes.slice(0, 8)}
+            rows={[...quotes].sort((a, b) => String(b.created_at || "").localeCompare(String(a.created_at || ""))).slice(0, 8)}
             emptyText="No quotes yet"
             renderRow={(q) => (
               <tr key={q.id} className="transition-colors hover:bg-orac-row-hover">
-                <td className="px-6 py-4 font-medium text-orac-text-primary">{q.quotation_number || q.quote_number || q.id}</td>
+                <td className="px-6 py-4 font-medium text-orac-text-primary">{canOpenQuote
+                  ? <Link className="text-orac-blue underline" to={"/quotations?record=" + encodeURIComponent(q.id)}>{q.quotation_number || q.quote_number || q.id}</Link>
+                  : q.quotation_number || q.quote_number || q.id}</td>
                 <td className="px-6 py-4"><StatusBadge status={q.status} /></td>
-                {canSeeQuoteTotal && <td className="px-6 py-4 tabular-nums text-right">{formatMoney(q.total_amount)}</td>}
+                {canSeeQuoteTotal && <td className="px-6 py-4 tabular-nums text-right">{q.currency && q.currency !== "USD" ? q.currency + " " + formatMoney(q.total_amount).replace("$","") : formatMoney(q.total_amount)}</td>}
               </tr>
             )}
           />

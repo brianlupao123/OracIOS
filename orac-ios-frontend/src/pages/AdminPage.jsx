@@ -1,3 +1,4 @@
+import { cardState } from "../lib/registerSearch.js";
 import { officeApi } from "../features/office-directory/client.js";
 import OfficeDirectoryPanel from "../features/office-directory/OfficeDirectoryPanel.jsx";
 import React, { useEffect, useMemo, useState } from "react";
@@ -186,18 +187,28 @@ export default function AdminPage({ user }) {
 
   useEffect(() => { load(); }, []);
 
+  const [cardFilter, setCardFilter] = useState("");
+  const cardCounts = useMemo(() => {
+    const totals = { "Missing staff ID": 0, "Awaiting issue": 0, Issued: 0 };
+    for (const person of users) {
+      const state = cardState(person);
+      if (state) totals[state]++;
+    }
+    return totals;
+  }, [users]);
   const filteredUsers = useMemo(() => {
     let list = users;
     // Recycle bin toggle: show inactive users when toggled, active otherwise
     list = list.filter((entry) => showInactiveUsers ? !entry.is_active : entry.is_active !== false);
+    if (cardFilter && !showInactiveUsers) list = list.filter(entry => cardState(entry) === cardFilter);
     const query = userQuery.trim().toLowerCase();
     if (!query) return list;
     return list.filter((entry) =>
-      [entry.name, entry.email, entry.role]
+      [entry.name, entry.email, entry.role, entry.worker_ref]
         .filter(Boolean)
         .some((value) => value.toLowerCase().includes(query))
     );
-  }, [users, userQuery, showInactiveUsers]);
+  }, [users, userQuery, showInactiveUsers, cardFilter]);
 
   const hasTotpColumn = useMemo(
     () => filteredUsers.some((u) => typeof u.totp_enrolled === "boolean"),
@@ -325,9 +336,16 @@ export default function AdminPage({ user }) {
         {activeTab === "offices" && canManageUsers && <OfficeDirectoryPanel api={officeApi} />}
         {activeTab === "users" && canManageUsers && (
           <div className="space-y-4">
+            {!showInactiveUsers && !loading && !loadFailed && <div role="group" aria-label="Staff ID status" className="flex flex-wrap items-center gap-2">
+              <span className="font-semibold">Staff cards</span>
+              <Button type="button" variant={cardFilter ? "ghost" : "primary"} aria-pressed={!cardFilter} onClick={() => setCardFilter("")}>All active users</Button>
+              {Object.entries(cardCounts).map(([state, count]) =>
+                <Button key={state} type="button" variant={cardFilter === state ? "primary" : "ghost"}
+                  aria-pressed={cardFilter === state} onClick={() => setCardFilter(state)}>{state} ({count})</Button>)}
+            </div>}
             <div className="flex flex-wrap items-center justify-between gap-3">
               <div className="flex flex-wrap items-center gap-3">
-                <SearchField label="Search users" value={userQuery} onChange={setUserQuery} placeholder="Search users" />
+                <SearchField label="Search users" value={userQuery} onChange={setUserQuery} placeholder="Name, email, role or Staff ID" />
                 <div className="inline-flex rounded-lg border border-orac-border-default overflow-hidden shadow-2xs">
                   <Button
                     variant="secondary"
@@ -338,7 +356,7 @@ export default function AdminPage({ user }) {
                   </Button>
                   <Button
                     variant="secondary"
-                    onClick={() => setShowInactiveUsers(true)}
+                    onClick={() => { setCardFilter(""); setShowInactiveUsers(true); }}
                     className={`rounded-none border-0 shadow-none px-3 py-1.5 text-ux-caption font-semibold transition-colors flex items-center gap-1.5 ${showInactiveUsers ? "bg-orac-warning-bg text-orac-warning-text border-l border-orac-warning-border" : "bg-orac-surface text-orac-text-muted hover:bg-orac-row-hover border-l border-orac-border-default"}`}
                   >
                     <svg className="h-3.5 w-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth="2" aria-hidden="true"><path strokeLinecap="round" strokeLinejoin="round" d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16" /></svg>

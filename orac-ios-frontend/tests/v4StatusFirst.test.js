@@ -96,10 +96,15 @@ test("Reports: categorical summaries lead with the status; numeric measures use 
   assert.doesNotMatch(page, /[^\x00-\x7F]/);
 });
 
-test("dashboard sorts known zero tasks after actionable work and uses a quiet empty label", () => {
+test("dashboard sorts known zero tasks after actionable work and uses a quiet empty label", async () => {
   const dash = read("src/pages/DashboardPage.jsx");
-  assert.match(dash, /counts\[count\] !== 0[\s\S]*counts\[count\] === 0/);
-  assert.match(dash, /value === 0[\s\S]*Nothing waiting/);
+  const { groupWork } = await import("../src/features/dashboard/workQueue.js");
+  const queue = groupWork([{count:"done"},{count:"due"},{count:"missing"}], {done:0,due:2});
+  assert.deepEqual(queue.active,[{count:"due"}]);
+  assert.deepEqual(queue.cleared,[{count:"done"}]);
+  assert.deepEqual(queue.unknown,[{count:"missing"}]);
+  assert.match(dash, /rows\.map[\s\S]*shortcuts\.map/);
+  assert.match(dash, /!rows\.length && !unknown\.length && cleared\.length > 0[\s\S]*Nothing waiting/);
   assert.match(dash, /Could not load \{label\}/);
 });
 

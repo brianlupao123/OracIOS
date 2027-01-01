@@ -1,3 +1,4 @@
+import { useRegisterTab } from "../lib/useRegisterTab.js";
 import CorrectiveActionsPanel from "../components/CorrectiveActionsPanel.jsx";
 import React, { useEffect, useState } from "react";
 import { hse, documents } from "../api/client.js";
@@ -30,7 +31,7 @@ const TABS = [
 ];
 
 export default function HseCompliancePage({ user }) {
-  const [activeTab, setActiveTab] = useState("overview");
+  const [activeTab, setActiveTab] = useRegisterTab(TABS);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [successMsg, setSuccessMsg] = useState("");
@@ -94,20 +95,23 @@ export default function HseCompliancePage({ user }) {
     corrective_preventative_action: ""
   });
 
+  const [missingLists, setMissingLists] = useState([]);
   async function loadAll() {
     setLoading(true);
     setError("");
     try {
       const [sumRes, ppeRes, talksRes, incRes] = await Promise.all([
         hse.getSummary().catch(() => null),
-        hse.listPpeChecklists().catch(() => []),
-        hse.listToolboxTalks().catch(() => []),
-        hse.listIncidents().catch(() => { setError("Incidents could not be loaded. Refresh before assigning an action."); return []; })
+        hse.listPpeChecklists().catch(() => null),
+        hse.listToolboxTalks().catch(() => null),
+        hse.listIncidents().catch(() => { setError("Incidents could not be loaded. Refresh before assigning an action."); return null; })
       ]);
+      const lists = { ppe: ppeRes, toolbox: talksRes, incidents: incRes };
+      setMissingLists(Object.keys(lists).filter(key => !Array.isArray(lists[key])));
       setSummary(sumRes);
-      setPpeList(ppeRes || []);
-      setTalks(talksRes || []);
-      setIncidents(incRes || []);
+      setPpeList(Array.isArray(ppeRes) ? ppeRes : []);
+      setTalks(Array.isArray(talksRes) ? talksRes : []);
+      setIncidents(Array.isArray(incRes) ? incRes : []);
     } catch (err) {
       setError(err.message || "Failed to load HSE compliance data");
     } finally {
@@ -222,6 +226,11 @@ export default function HseCompliancePage({ user }) {
         </div>
       )}
 
+      {(!summary || missingLists.length > 0) && <div role="status" className="flex flex-wrap items-center gap-3 text-orac-warning-text">
+        {!summary && <span>Summary unavailable.</span>}
+        {missingLists.length > 0 && <span>Could not load {missingLists.map(key => TABS.find(tab => tab.id === key)?.label || key).join(", ")}.</span>}
+        <Button type="button" variant="secondary" onClick={loadAll}>Retry loading records</Button>
+      </div>}
       <TabNav tabs={TABS} activeId={activeTab} onChange={setActiveTab} />
 
       {activeTab === "overview" && (
@@ -229,27 +238,27 @@ export default function HseCompliancePage({ user }) {
           <div className="grid grid-cols-1 md:grid-cols-3 lg:grid-cols-6 gap-4">
             <div className="p-4 rounded-lg border border-gray-200 dark:border-gray-800 bg-white dark:bg-gray-900">
               <div className="text-sm font-medium text-gray-500 dark:text-gray-400">Total PPE Inspections</div>
-              <div className="mt-2 text-2xl font-bold text-gray-900 dark:text-white">{summary?.total_ppe_inspections || 0}</div>
+              <div className="mt-2 text-2xl font-bold text-gray-900 dark:text-white">{summary?.total_ppe_inspections ?? "—"}</div>
             </div>
             <div className="p-4 rounded-lg border border-gray-200 dark:border-gray-800 bg-white dark:bg-gray-900">
               <div className="text-sm font-medium text-emerald-600 dark:text-emerald-400">Passed Inspections</div>
-              <div className="mt-2 text-2xl font-bold text-emerald-700 dark:text-emerald-300">{summary?.passed_ppe_inspections || 0}</div>
+              <div className="mt-2 text-2xl font-bold text-emerald-700 dark:text-emerald-300">{summary?.passed_ppe_inspections ?? "—"}</div>
             </div>
             <div className="p-4 rounded-lg border border-gray-200 dark:border-gray-800 bg-white dark:bg-gray-900">
               <div className="text-sm font-medium text-red-600 dark:text-red-400">Failed PPE inspections (S-11)</div>
-              <div className="mt-2 text-2xl font-bold text-red-700 dark:text-red-300">{summary?.blocked_ppe_inspections || 0}</div>
+              <div className="mt-2 text-2xl font-bold text-red-700 dark:text-red-300">{summary?.blocked_ppe_inspections ?? "—"}</div>
             </div>
             <div className="p-4 rounded-lg border border-gray-200 dark:border-gray-800 bg-white dark:bg-gray-900">
               <div className="text-sm font-medium text-gray-500 dark:text-gray-400">Toolbox Talks</div>
-              <div className="mt-2 text-2xl font-bold text-gray-900 dark:text-white">{summary?.total_toolbox_talks || 0}</div>
+              <div className="mt-2 text-2xl font-bold text-gray-900 dark:text-white">{summary?.total_toolbox_talks ?? "—"}</div>
             </div>
             <div className="p-4 rounded-lg border border-gray-200 dark:border-gray-800 bg-white dark:bg-gray-900">
               <div className="text-sm font-medium text-gray-500 dark:text-gray-400">Total Incidents</div>
-              <div className="mt-2 text-2xl font-bold text-gray-900 dark:text-white">{summary?.total_incidents || 0}</div>
+              <div className="mt-2 text-2xl font-bold text-gray-900 dark:text-white">{summary?.total_incidents ?? "—"}</div>
             </div>
             <div className="p-4 rounded-lg border border-gray-200 dark:border-gray-800 bg-white dark:bg-gray-900">
               <div className="text-sm font-medium text-amber-600 dark:text-amber-400">Open Incidents</div>
-              <div className="mt-2 text-2xl font-bold text-amber-600 dark:text-amber-300">{summary?.open_incidents || 0}</div>
+              <div className="mt-2 text-2xl font-bold text-amber-600 dark:text-amber-300">{summary?.open_incidents ?? "—"}</div>
             </div>
           </div>
 
@@ -263,7 +272,7 @@ export default function HseCompliancePage({ user }) {
         </div>
       )}
 
-      {activeTab === "ppe" && (
+      {activeTab === "ppe" && !missingLists.includes("ppe") && (
         <div role="tabpanel" aria-labelledby="tab-ppe" className="space-y-4">
           <div className="flex justify-between items-center">
             <SectionTitle title="Pre-Dispatch PPE Checklists (8-Point Safety Gate)" />
@@ -308,7 +317,7 @@ export default function HseCompliancePage({ user }) {
         </div>
       )}
 
-      {activeTab === "toolbox" && (
+      {activeTab === "toolbox" && !missingLists.includes("toolbox") && (
         <div role="tabpanel" aria-labelledby="tab-toolbox" className="space-y-4">
           <div className="flex justify-between items-center">
             <SectionTitle title="Daily Toolbox Safety Talks Register" />
@@ -345,8 +354,8 @@ export default function HseCompliancePage({ user }) {
         </div>
       )}
 
-      {activeTab === "actions" && <CorrectiveActionsPanel key={user.id} user={user} incidents={incidents} />}
-      {activeTab === "incidents" && (
+      {activeTab === "actions" && !missingLists.includes("incidents") && <CorrectiveActionsPanel key={user.id} user={user} incidents={incidents} />}
+      {activeTab === "incidents" && !missingLists.includes("incidents") && (
         <div role="tabpanel" aria-labelledby="tab-incidents" className="space-y-4">
           <div className="flex justify-between items-center">
             <SectionTitle title="HSE Incidents & Near-Misses Audit Log" />

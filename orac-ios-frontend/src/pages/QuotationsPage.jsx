@@ -1,3 +1,7 @@
+import Select from "../components/ui/Select.jsx";
+import DownloadListButton from "../components/DownloadListButton.jsx";
+import { createdDay, indexLines, quotationColumns, quoteAmount, selectQuotes } from "../lib/quotationRegister.js";
+import { QUOTE_STATUSES, quoteStatusLabel } from "../quoteModel.js";
 import RecordClientPoForm from "../components/RecordClientPoForm.jsx";
 import PastelReferenceForm from "../components/PastelReferenceForm.jsx";
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -24,7 +28,7 @@ import { leadReference, leadSearchFields, leadTypeLabel, newestLeadsFirst } from
 import {
   EMPTY_QUOTE_LINE, formatAmount, formatUSD, buildCreateQuotePayload, buildRevisionPayload, buildUpdateQuotePayload, canApproveQuote, canCreateQuote, canDispatchQuote, canSendQuote,
   applyQuoteItem, chooseOtherItem, clientNamed, matchRequestedItems, priceSourceLabel, unitDiffers,
-  lineTotal, prefillFromLead, quoteActionsFor, quoteTotal, validateQuoteForm,
+  lineTotal, prefillFromLead, quoteActionsFor, validateQuoteForm,
   CANONICAL_UNITS_OF_MEASURE, COST_TYPES, ITEM_TYPES, TAX_STATUSES, PROVISIONAL_VAT_NOTICE, calculateQuoteBreakdown
 } from "../quoteModel.js";
 
@@ -112,7 +116,35 @@ export default function QuotationsPage({ user }) {
   const [approvalExceptionQuote, setApprovalExceptionQuote] = useState(null);
   const [approvalExceptionReason, setApprovalExceptionReason] = useState("");
   const [approvalExceptionError, setApprovalExceptionError] = useState("");
-  const [filterMode, setFilterMode] = useState(() => searchParams.get("view") === "leads" ? "leads" : "all");
+  const filterMode = searchParams.get("view") || "all";
+  const record = searchParams.get("record") || "";
+  const [expanded, setExpanded] = useState(() => new Set(record ? [record] : []));
+  useEffect(() => {
+    if (record) setExpanded(new Set([record]));
+  }, [record]);
+  const [loadFailed, setLoadFailed] = useState(false);
+  const status = searchParams.get("status") || "";
+  const from = searchParams.get("from") || "";
+  const to = searchParams.get("to") || "";
+  const order = searchParams.get("order") || "newest";
+  const [dateFiltersOpen, setDateFiltersOpen] = useState(false);
+  const invalidRange = Boolean(from && to && from > to);
+  function changeCriteria(key, value) {
+    const params = new URLSearchParams(searchParams);
+    params.delete("record");
+    if (value) params.set(key, value);
+    else params.delete(key);
+    setRegisterPage(1);
+    setSearchParams(params, { replace: true });
+  }
+  function toggleRecord(id) {
+    setExpanded(previous => {
+      const updated = new Set(previous);
+      if (updated.has(id)) updated.delete(id);
+      else updated.add(id);
+      return updated;
+    });
+  }
   const [registerSearch, setRegisterSearch] = useState("");
   const [registerPage, setRegisterPage] = useState(1);
   const [emailPreviewQuote, setEmailPreviewQuote] = useState(null);
@@ -141,12 +173,15 @@ export default function QuotationsPage({ user }) {
         collections.list("clients"),
         admin.getCompanyProfile().catch(() => null)
       ]);
-      setQuoteList(Array.isArray(quotesData) ? quotesData : []);
+      if (![quotesData, linesData, clientsData].every(Array.isArray)) throw new Error("Incomplete register response. Please retry.");
+      setLoadFailed(false);
+      setQuoteList(quotesData);
       setLineItems(Array.isArray(linesData) ? linesData : []);
       setLeads(Array.isArray(leadsData) ? leadsData : []);
       setClients(Array.isArray(clientsData) ? clientsData : []);
       setCompanyProfile(profileData);
     } catch (err) {
+      setLoadFailed(true);
       setError(err.message);
     } finally {
       setLoading(false);
@@ -156,7 +191,8 @@ export default function QuotationsPage({ user }) {
   useEffect(() => { load(); }, [load]);
 
   const clientName = useCallback((clientId) => clientLabel(clients, clientId), [clients]);
-  const linesFor = useCallback((quoteId) => lineItems.filter((line) => line.quotation_id === quoteId), [lineItems]);
+  const groupedLines = useMemo(() => indexLines(lineItems), [lineItems]);
+  const linesFor = useCallback((quoteId) => groupedLines.get(quoteId) || [], [groupedLines]);
 
   // The item list depends on the client, because a client can have its own prices. The server works it out.
   useEffect(() => {
@@ -229,7 +265,7 @@ export default function QuotationsPage({ user }) {
 
   useEffect(() => {
     const leadId = searchParams.get("lead");
-    if (!leadId || loading || error || leadLoadError || modalMode) return;
+    if (!leadId || loading || error || leadLoadError || modalMode || loadFailed) return;
     const nextParams = new URLSearchParams(searchParams);
     nextParams.delete("lead");
     setSearchParams(nextParams, { replace: true });
@@ -239,6 +275,7 @@ export default function QuotationsPage({ user }) {
     }
     const existing = quotesByLead.get(leadId);
     if (existing) {
+      showSavedQuote(existing.id);
       setNotice("Quotation " + (existing.quote_number || existing.id) + " already links to this lead. Continue with that quotation below.");
       return;
     }
@@ -364,6 +401,7 @@ export default function QuotationsPage({ user }) {
       if (modalMode === "create") {
         const payload = buildCreateQuotePayload(form);
         const saved = await quotesApi.create(payload);
+        if (saved?.id) showSavedQuote(saved.id);
         if (payload.source_lead_id && saved?.source_lead_id !== payload.source_lead_id) {
           setNotice("");
           setLeadHandoffError("The draft was saved, but the source link could not be confirmed. Review the saved quotation before creating another.");
@@ -372,6 +410,7 @@ export default function QuotationsPage({ user }) {
         }
       } else if (modalMode === "revise") {
         const saved = await quotesApi.createRevision(editingId, buildRevisionPayload(form));
+        if (saved?.id) showSavedQuote(saved.id);
         setNotice(`Revision ${saved?.quote_number || ""} was saved as a new draft. ${form.revising} is unchanged.`);
       } else {
         await quotesApi.update(editingId, buildUpdateQuotePayload(form));
@@ -561,10 +600,11 @@ export default function QuotationsPage({ user }) {
   const registerQuery = registerSearch.trim().toLowerCase();
   const matchesQuery = (...fields) => !registerQuery
     || fields.some((field) => String(field ?? "").toLowerCase().includes(registerQuery));
-  const displayedQuotes = quoteList
+  const statuses = [...new Set([...QUOTE_STATUSES, ...quoteList.map(q => q.status), status].filter(Boolean))];
+  const filtered = Boolean(registerQuery || status || from || to || record || ["review","revisions"].includes(filterMode));
+  const displayedQuotes = selectQuotes(quoteList, { view: filterMode, user, status, from, to, record, order })
     .filter((quote) => !showingPendingApproval || (quote.status === "Sent" && requiresManagementApproval(quote)))
-    .filter((quote) => matchesQuery(quote.quote_number, quote.pastel_reference, quote.id, clientName(quote.client_id)))
-    .sort((a, b) => String(b.created_at || "").localeCompare(String(a.created_at || "")));
+    .filter((quote) => matchesQuery(quote.quote_number, quote.pastel_reference, quote.id, clientName(quote.client_id)));
   // Newest first; a customer's reference, contact name or request text finds the lead.
   const displayedLeads = newestLeadsFirst(openLeads).filter((lead) => matchesQuery(clientName(lead.client_id), ...leadSearchFields(lead)));
   const resultCount = showingLeads ? displayedLeads.length : displayedQuotes.length;
@@ -572,8 +612,15 @@ export default function QuotationsPage({ user }) {
   const page = Math.min(registerPage, pageCount);
   const offset = (page - 1) * QUOTATION_PAGE_SIZE;
 
+  function showSavedQuote(id) {
+    setExpanded(new Set([id]));
+    setRegisterSearch("");
+    setRegisterPage(1);
+    setSearchParams({ record: id }, { replace: true });
+  }
+
   function selectRegisterView(view) {
-    setFilterMode(view);
+    setSearchParams(view === "all" ? {} : { view }, { replace: true });
     setRegisterSearch("");
     setRegisterPage(1);
   }
@@ -586,13 +633,13 @@ export default function QuotationsPage({ user }) {
     : null;
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-3">
       <PageHeaderBanner
         eyebrow={userCanCreateQuote ? "Sales" : "Management"}
-        title="Quotations"
+        title="Quotation management"
         subtitle={userCanCreateQuote
-          ? "Create, edit and send quotations. Once a quote is sent, only Management, an independent Sales colleague, or Admin fallback can approve it."
-          : "Review quotations and respond to those awaiting your approval. Admin and Sales create, edit and send quotations."}
+          ? "Open a quotation to edit, send or record a client purchase order."
+          : "Review sent quotations and check supporting documents before approval."}
         iconPath={ICONS.document}
         aside={userCanCreateQuote
           ? <button type="button" onClick={() => openCreate()} className="inline-flex min-h-11 items-center justify-center rounded-md border border-orac-blue bg-orac-blue px-3 py-2 text-sm font-semibold text-white hover:brightness-105">New quotation</button>
@@ -610,23 +657,21 @@ export default function QuotationsPage({ user }) {
       {analysisError && <ErrorBanner message={analysisError} />}
       {notice && <p role="status" className="rounded-lg border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-800">{notice}</p>}
 
-      <div className="space-y-3 rounded-lg border border-orac-border-default bg-orac-surface p-4">
-        <div role="group" aria-label="Quotation views" className="flex flex-wrap gap-2" data-testid={isManagement ? "management-quote-filter" : undefined}>
-          <Button type="button" variant={!showingLeads && !showingPendingApproval ? "primary" : "secondary"} aria-pressed={!showingLeads && !showingPendingApproval} onClick={() => selectRegisterView("all")}>
-            Quotation register
-          </Button>
-          {userCanCreateQuote && (
-            <Button type="button" variant={showingLeads ? "primary" : "secondary"} aria-pressed={showingLeads} onClick={() => selectRegisterView("leads")}>
-              Ready to quote
-            </Button>
-          )}
-          {isManagement && (
-            <Button type="button" variant={showingPendingApproval ? "primary" : "secondary"} aria-pressed={showingPendingApproval} onClick={() => selectRegisterView("pending_management")}>
-              Pending Management approval
-            </Button>
-          )}
+      <div className="space-y-2 rounded-lg border border-orac-border-default bg-orac-surface px-4 pb-2">
+        <div role="group" aria-label="Quotation views" className="flex flex-wrap gap-x-5 border-b border-orac-border-default" data-testid={isManagement ? "management-quote-filter" : undefined}>
+          {[
+            ["all", "Quotation register"],
+            ...(userCanCreateQuote ? [["leads", "Ready to quote"]] : []),
+            ["review", "For my review"],
+            ["revisions", "Revisions"],
+            ...(isManagement ? [["pending_management", "Pending Management approval"]] : [])
+          ].map(([view,label]) => (
+            <button key={view} type="button" aria-pressed={filterMode === view} onClick={() => selectRegisterView(view)}
+              className={"min-h-11 border-b-2 text-ux-label hover:text-orac-blue " + (filterMode === view ? "border-orac-blue font-bold text-orac-blue" : "border-transparent text-orac-text-secondary")}>{label}</button>
+          ))}
         </div>
-        <Field id="quotation-register-search" label={showingLeads ? "Search by client, contact, reference or work requested" : "Search by quotation number or client"} className="max-w-lg">
+        <div className="grid grid-cols-2 items-end gap-2 xl:grid-cols-5">
+        <Field id="quotation-register-search" label={showingLeads ? "Search by client, contact, reference or work requested" : "Search by quotation number or client"} className="min-w-0 col-span-2">
           <Input
             id="quotation-register-search"
             type="search"
@@ -637,21 +682,39 @@ export default function QuotationsPage({ user }) {
             }}
           />
         </Field>
+        {!showingLeads && <>
+          <Field id="quote-status-filter" label="Status">
+            <Select id="quote-status-filter" className="min-h-11 w-full rounded-md border border-orac-border-default bg-orac-surface px-2 text-sm" value={status} onChange={e => changeCriteria("status", e.target.value)}>
+              <option value="">All statuses</option>
+              {statuses.map(value => <option key={value} value={value}>{quoteStatusLabel(value)}</option>)}
+            </Select>
+          </Field>
+          <button type="button" className="min-h-11 font-medium text-orac-blue xl:hidden" aria-expanded={dateFiltersOpen}
+            onClick={() => setDateFiltersOpen(open => !open)}>{dateFiltersOpen ? "Hide dates" : from || to ? "Dates applied" : "Filter dates"}</button>
+          <Field id="quote-created-from" label="Created from" className={dateFiltersOpen ? "min-w-0" : "hidden min-w-0 xl:block"}><Input type="date" id="quote-created-from" value={from} onChange={e => changeCriteria("from",e.target.value)} /></Field>
+          <Field id="quote-created-to" label="Created through" className={dateFiltersOpen ? "min-w-0" : "hidden min-w-0 xl:block"}><Input type="date" id="quote-created-to" value={to} onChange={e => changeCriteria("to",e.target.value)} /></Field>
+        </>}
+        </div>
+        {invalidRange && <p role="alert" className="text-orac-danger-text">The end date must be on or after the start date.</p>}
+        {!loading && !loadFailed && <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-ux-secondary">
+          <span role="status" className="font-medium">
+            {resultCount ? (offset + 1) + "–" + Math.min(offset + QUOTATION_PAGE_SIZE, resultCount) + " of " : ""}{resultCount} {showingLeads ? "leads" : "quotations"}
+          </span>
+          {!showingLeads && <>
+            <div className="w-44"><Select aria-label="Sort quotations" value={order} onChange={e => changeCriteria("order",e.target.value)}>
+              <option value="newest">Newest first</option><option value="oldest">Oldest first</option><option value="number">Quotation number</option>
+            </Select></div>
+            {(filtered || showingPendingApproval || order !== "newest") && <Button type="button" variant="link" onClick={() => selectRegisterView("all")}>{record ? "Show all quotations" : "Clear filters"}</Button>}
+            <div className="ml-auto [&>div]:mb-0"><DownloadListButton name="quotations" rows={displayedQuotes} columns={quotationColumns(clientName,linesFor)} /></div>
+          </>}
+          {pageCount > 1 && <nav aria-label={showingLeads ? "Lead pages" : "Quotation pages"} className="flex items-center gap-1">
+            <Button type="button" variant="ghost" size="sm" disabled={page === 1} onClick={() => setRegisterPage(page - 1)}>Previous</Button>
+            <Button type="button" variant="ghost" size="sm" disabled={page === pageCount} onClick={() => setRegisterPage(page + 1)}>Next</Button>
+          </nav>}
+        </div>}
       </div>
 
-      {!loading && pageCount > 1 && (
-        <nav aria-label={showingLeads ? "Lead pages" : "Quotation pages"} className="flex flex-wrap items-center justify-between gap-3">
-          <p role="status" className="text-ux-secondary text-orac-text-secondary">
-            {offset + 1}–{Math.min(offset + QUOTATION_PAGE_SIZE, resultCount)} of {resultCount} {showingLeads ? "leads" : "quotations"}
-          </p>
-          <div className="flex items-center gap-2">
-            <Button type="button" variant="secondary" disabled={page === 1} onClick={() => setRegisterPage(page - 1)}>Previous</Button>
-            <Button type="button" variant="secondary" disabled={page === pageCount} onClick={() => setRegisterPage(page + 1)}>Next</Button>
-          </div>
-        </nav>
-      )}
-
-      {showingLeads && !loading && !leadLoadError && (
+      {showingLeads && !loading && !loadFailed && !leadLoadError && (
         <section aria-label="Ready to quote" className="rounded-lg border border-orac-border-default bg-orac-surface p-4 shadow-sm">
           <h2 className="text-base font-semibold text-orac-text-primary">Leads ready to quote</h2>
           {resultCount === 0 && <p className="mt-3 text-ux-secondary text-orac-text-secondary">{registerQuery ? "No leads match your search." : "No leads are ready to quote."}</p>}
@@ -679,14 +742,14 @@ export default function QuotationsPage({ user }) {
 
       {loading ? (
         <PageLoadingSkeleton label={showingLeads ? "Loading leads" : "Loading quotations"} />
-      ) : showingLeads ? null : displayedQuotes.length === 0 ? (
+      ) : loadFailed ? <Button type="button" variant="secondary" onClick={load}>Retry loading quotations</Button> : showingLeads ? null : displayedQuotes.length === 0 ? (
         !error && (
           <div className="rounded-lg border border-orac-border-default bg-orac-surface shadow-sm">
             <PageEmptyState
               iconPath={ICONS.document}
-              title={registerQuery ? "No matching quotations" : showingPendingApproval ? "No quotations awaiting Management approval" : "No quotations yet"}
-              subtitle={registerQuery
-                ? "Try another quotation number or client."
+              title={record ? "Quotation unavailable" : filtered ? "No matching quotations" : showingPendingApproval ? "No quotations awaiting Management approval" : "No quotations yet"}
+              subtitle={filtered
+                ? "Clear filters to see the quotations available to you."
                 : showingPendingApproval
                   ? "Sent quotations over USD 5,000 or with a discount appear here."
                   : userCanCreateQuote
@@ -696,33 +759,53 @@ export default function QuotationsPage({ user }) {
           </div>
         )
       ) : (
-        <ul className="space-y-3">
+        <div className="rounded-xl border border-orac-border-default bg-orac-surface shadow-sm">
+          <table aria-label="Quotation register" className="block w-full text-left text-sm lg:table lg:table-fixed">
+            <thead className="hidden border-b border-orac-border-default text-orac-text-secondary lg:table-header-group">
+              <tr>{["Quotation", "Client", "Lines", "Amount", "Status", "Actions"].map((label,i) =>
+                <th key={label} scope="col" className={["w-[19%]", "w-[22%]", "w-[9%]", "w-[17%] text-right", "w-[18%]", "w-[15%] text-right"][i] + " px-3 py-3 font-medium"}>{label}</th>
+              )}</tr>
+            </thead>
+            <tbody className="block divide-y divide-orac-border-default lg:table-row-group">
           {displayedQuotes.slice(offset, offset + QUOTATION_PAGE_SIZE).map((quote) => {
-              const actions = quoteActionsFor(quote);
+              const actions = userCanCreateQuote ? quoteActionsFor(quote) : {};
               const lines = linesFor(quote.id);
-              const total = quoteTotal(lines);
+              const total = quoteAmount(quote, lines);
               const busy = busyId === quote.id;
               const showApprove = canApproveQuote(quote, user);
               const showDispatch = canDispatchQuote(quote, user);
+              const opened = expanded.has(quote.id);
+              const ref = quote.quote_number || quote.id;
+              const detailId = "quote-details-" + encodeURIComponent(quote.id);
+              const actionLabel = showApprove ? "Review" : actions.canEdit ? "Open draft" :
+                userCanCreateQuote && quote.status === "Approved_Pending_PO" && (!quote.currency || quote.currency === "USD") ? "PO details" : "View";
               return (
-                <li key={quote.id} className="rounded-lg border border-orac-border-default bg-orac-surface p-5 shadow-sm">
-                  <div className="flex flex-wrap items-start justify-between gap-3">
-                    <div>
-                      <h2 className="text-base font-semibold text-orac-slate">{quote.quote_number || quote.id}</h2>
+                <React.Fragment key={quote.id}>
+                  <tr className={"grid grid-cols-2 items-center gap-y-1 py-2 [overflow-wrap:anywhere] lg:table-row " + (opened ? "bg-orac-surface-muted" : "hover:bg-orac-row-hover")}>
+                    <td className="px-3 py-2">
+                      <h2 className="font-bold text-orac-text-primary">{quote.quote_number || quote.id}</h2>
                       {quote.pastel_reference && <p data-evidence="quote-pastel-reference" className="text-ux-body font-medium text-orac-text-primary">Pastel {quote.pastel_reference}</p>}
-                      <p className="text-sm text-orac-text-secondary">{clientName(quote.client_id)} · {lines.length} line{lines.length === 1 ? "" : "s"} · USD {formatAmount(quote.total_amount ?? total)}</p>
-                    </div>
-                    <div className="flex items-center gap-2">
-                      <button
-                        type="button"
-                        onClick={() => documents.download("quotes", quote.id)}
-                        className="inline-flex min-h-11 items-center justify-center rounded border border-gray-300 bg-white px-3 py-2 text-sm font-semibold text-orac-slate hover:bg-gray-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
-                      >
-                        Download PDF
+                      <span className="text-ux-caption text-orac-text-secondary">{createdDay(quote) || "Date unavailable"}</span>
+                    </td>
+                    <td className="px-3 py-2">{clientName(quote.client_id)}</td>
+                    <td className="px-3 py-2 tabular-nums">{lines.length ? <>{lines.length}<span className="lg:hidden">{lines.length === 1 ? " line" : " lines"}</span></> :
+                      <span className="text-orac-warning-text">No lines</span>}</td>
+                    <td className="px-3 py-2 text-right font-medium tabular-nums">{total == null ? "—" : (quote.currency || "USD") + " " + formatAmount(total)}</td>
+                    <td className="px-3 py-2"><StatusBadge status={quote.status} /></td>
+                    <td className="px-3 text-right">
+                      <button type="button" aria-expanded={opened} aria-controls={detailId} aria-label={(opened ? "Close" : "Open") + " quotation " + ref}
+                        onClick={() => toggleRecord(quote.id)} className="min-h-11 px-1 font-semibold text-orac-blue hover:underline">
+                        {opened ? "Close" : actionLabel} <span aria-hidden="true">{opened ? "−" : "+"}</span>
                       </button>
-                      <StatusBadge status={quote.status} />
-                    </div>
-                  </div>
+                    </td>
+                  </tr>
+                  <tr hidden={!opened} id={detailId} className={opened ? "block lg:table-row" : "hidden"}>
+                    <td colSpan={6} className="block p-4 lg:table-cell">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <strong>{ref} · {clientName(quote.client_id)}</strong>
+                        <Button type="button" variant="secondary" onClick={() => documents.download("quotes", quote.id)}>Download PDF</Button>
+                      </div>
+                      {!lines.length && <p className="mt-2 text-orac-warning-text">No lines are visible. Check the original quotation before proceeding.</p>}
                   <details className="mt-3 text-ux-body">
                     <summary className="min-h-11 cursor-pointer py-2.5 font-medium text-orac-text-primary">Quotation details and evidence</summary>
                     <QuoteEvidenceSummary quote={quote} clientName={clientName} />
@@ -772,10 +855,14 @@ export default function QuotationsPage({ user }) {
                       )}
                     </div>
                   )}
-                </li>
+                    </td>
+                  </tr>
+                </React.Fragment>
               );
             })}
-        </ul>
+            </tbody>
+          </table>
+        </div>
       )}
 
       <Modal title={modalMode === "create" ? "New quotation" : modalMode === "revise" ? `Revise ${form.revising}` : "Edit draft quotation"} isOpen={Boolean(modalMode)} onClose={closeModal} size="xl">

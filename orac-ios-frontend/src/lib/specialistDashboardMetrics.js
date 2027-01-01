@@ -5,7 +5,7 @@ const SUMMARY_BY_ROLE = {
   },
   "Fleet & Facilities": {
     path: "/fleet",
-    metrics: { fleetVehicles: "total_vehicles" }
+    metrics: { fleetVehicles: "total_vehicles", maintenanceVehicles: "maintenance_vehicles", activeTrips: "active_trips" }
   },
   "HSE & Quality": {
     path: "/hse",

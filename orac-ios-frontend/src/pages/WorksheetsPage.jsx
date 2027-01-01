@@ -1,3 +1,6 @@
+import RegisterSearch from "../components/RegisterSearch.jsx";
+import { searchRegister } from "../lib/registerSearch.js";
+import Input from "../components/ui/Input.jsx";
 import React, { useEffect, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { assistant, collections, worksheets, dispatch, documents } from "../api/client.js";
@@ -120,9 +123,9 @@ export default function WorksheetsPage({ user }) {
     }
   }
 
+  const dispatchNumbers = new Map(dispatches.map(d => [d.id, d.dispatch_number]));
   function dispatchLabel(id) {
-    const d = dispatches.find((item) => item.id === id);
-    return d?.dispatch_number || id;
+    return dispatchNumbers.get(id) || id;
   }
 
   const canSubmit = SUBMIT_ROLES.includes(user.role);
@@ -162,7 +165,8 @@ export default function WorksheetsPage({ user }) {
         collections.list("field_worksheets"),
         collections.list("dispatch_cards").catch(() => [])
       ]);
-      setItems(wsData || []);
+      if (!Array.isArray(wsData)) throw new Error("Incomplete timesheet response. Retry loading timesheets.");
+      setItems(wsData);
       if (dcData) { setDispatches(dcData); cacheDispatchOptions(localStore(), user.id, dcData); }
     } catch (err) {
       setLoadError(err.message || "Unable to load timesheets.");
@@ -243,7 +247,29 @@ export default function WorksheetsPage({ user }) {
   const tradeOptions = [...new Set(items.map((ws) => displayTrade(ws.technician_trade)))].sort();
   const urlTrade = searchParams.get("trade");
   const tradeFilter = tradeOptions.includes(urlTrade) ? urlTrade : "all";
-  const tradeItems = tradeFilter === "all" ? items : items.filter((ws) => displayTrade(ws.technician_trade) === tradeFilter);
+  const [findSheet, setFindSheet] = useState("");
+  const [fromDay, setFromDay] = useState("");
+  const [toDay, setToDay] = useState("");
+  function changeSheetFilter(set, value) {
+    set(value);
+    if (searchParams.has("page")) setPage(1);
+  }
+  const timesheetColumns = [
+    {title: "Timesheet", value: ws => ws.id},
+    {title: "Job Card", value: ws => dispatchLabel(ws.dispatch_card_id)},
+    {title: "Work date", value: ws => ws.work_date},
+    {title: "Worker", value: ws => ws.worker_name || ws.technician_name},
+    {title: "Trade", value: ws => displayTrade(ws.technician_trade)},
+    {title: "Hours recorded", value: hoursSummary},
+    {title: "Status", value: ws => TIMESHEET_STATUS_FILTERS.find(option => option.key === ws.status)?.label || ws.status},
+    {title: "Replaced", value: ws => ws.superseded_by ? "Yes" : "No"}
+  ];
+  const tradeItems = searchRegister(items.filter(ws => {
+    if (tradeFilter !== "all" && displayTrade(ws.technician_trade) !== tradeFilter) return false;
+    if (!fromDay && !toDay) return true;
+    const date = String(ws.work_date || "").slice(0,10);
+    return Boolean(date && (!fromDay || date >= fromDay) && (!toDay || date <= toDay));
+  }), timesheetColumns, findSheet);
   const submissionQueue = technician
     ? tradeItems.filter((ws) => ws.technician_id === user.id && !ws.superseded_by && canEditWorksheet(user.role, ws))
     : [];
@@ -342,7 +368,13 @@ export default function WorksheetsPage({ user }) {
               </Select>
             </Field>
           )}
+          <Field id="sheet-from" label="Worked from"><Input type="date" id="sheet-from" value={fromDay} onChange={e => changeSheetFilter(setFromDay,e.target.value)} /></Field>
+          <Field id="sheet-to" label="Worked through"><Input type="date" id="sheet-to" value={toDay} onChange={e => changeSheetFilter(setToDay,e.target.value)} /></Field>
         </div>
+        {fromDay && toDay && fromDay > toDay && <p role="alert">Choose an end date on or after the start date.</p>}
+        {showCounts && <RegisterSearch name="timesheets" columns={timesheetColumns} rows={filtered} total={items.length}
+          query={findSheet} onChange={value => changeSheetFilter(setFindSheet,value)} />}
+        <p className="text-ux-caption text-orac-text-secondary">Search by worker, trade, Job Card or timesheet. The list includes all matching pages and marks replaced records. Use the approved Worksheet for pay.</p>
       </div>
 
       {showCounts && pageCount > 1 && (
@@ -424,6 +456,8 @@ export default function WorksheetsPage({ user }) {
                   </div>
                   <div data-evidence="timesheet-record-context" className="flex flex-wrap items-center gap-3 text-xs text-orac-text-muted mb-2">
                     <span>Timesheet {ws.id}</span>
+                    {ws.work_date && <span>Worked {ws.work_date}</span>}
+                    {ws.superseded_by && <span>Replaced</span>}
                     {canAccessRoute(user.role, "/job-cards") ? (
                       <Link to={`/job-cards/${encodeURIComponent(ws.dispatch_card_id)}`} className="text-orac-blue hover:underline">
                         Dispatch {dispatchLabel(ws.dispatch_card_id)}

@@ -2,7 +2,8 @@ import Field from "../../components/ui/Field.jsx";
 import Input from "../../components/ui/Input.jsx";
 import Select from "../../components/ui/Select.jsx";
 import Button from "../../components/ui/Button.jsx";
-import DownloadListButton from "../../components/DownloadListButton.jsx";
+import RegisterSearch from "../../components/RegisterSearch.jsx";
+import { searchRegister } from "../../lib/registerSearch.js";
 import React, { useCallback, useEffect, useState } from "react";
 import { asList, isIsoDate } from "./model.js";
 
@@ -15,10 +16,17 @@ const STAFF_COLUMNS = [["Staff ID", "staff_id"], ["Name", "name"], ["Start date"
 // Scoped HR employment records. Rendered only for HR/Admin (the server enforces it); personal values never appear in open lists.
 export default function HrEmploymentPanel({ api }) {
   const [rows, setRows] = useState([]);
+  const [query, setQuery] = useState("");
+  const [loaded, setLoaded] = useState(false);
+  const visibleRows = searchRegister(rows, STAFF_COLUMNS, query);
   const [msg, setMsg] = useState({ text: "", error: false });
   const [form, setForm] = useState({ staff_id: "", starts_on: "", ends_on: "", status: "active", employment_type: "", hr_note: "" });
   const load = useCallback(async () => {
-    try { setRows(asList(await api.employment())); } catch (err) { setMsg({ text: err.message, error: true }); }
+    try { setLoaded(false);
+      const records = await api.employment();
+      if (!Array.isArray(records)) throw new Error("Employment records unavailable. Please retry.");
+      setRows(asList(records));
+      setLoaded(true); } catch (err) { setMsg({ text: err.message, error: true }); }
   }, [api]);
   useEffect(() => { load(); }, [load]);
   const canAdd = Boolean(form.staff_id) && isIsoDate(form.starts_on);
@@ -60,9 +68,10 @@ export default function HrEmploymentPanel({ api }) {
           {!canAdd && <p id="hr-employment-add-hint" className="text-ux-secondary text-orac-text-muted">Enter a Staff ID and a start date to add the record.</p>}
         </div>
       </div>
-      <DownloadListButton name="staff" rows={rows} columns={STAFF_COLUMNS} />
+      {!loaded && msg.error && <Button type="button" variant="secondary" onClick={load}>Retry employment records</Button>}
+      {loaded && <RegisterSearch name="staff" query={query} onChange={setQuery} rows={visibleRows} total={rows.length} columns={STAFF_COLUMNS} />}
       <ul className="space-y-2 text-ux-body">
-        {rows.map((r) => (
+        {loaded && visibleRows.map((r) => (
           <li key={r.id} className="flex flex-wrap items-center gap-3 rounded-lg border border-orac-border-default bg-orac-surface p-3">
             <span>{r.name} ({r.staff_id}) · {r.starts_on} to {r.ends_on || "open"} · {r.status}{r.employment_type ? ` · ${r.employment_type}` : ""}</span>
             <Select aria-label={`Status for ${r.name}`} value={r.status} onChange={(e) => setStatus(r, e.target.value)} className={field}>{STATUSES.map((s) => <option key={s} value={s}>{s}</option>)}</Select>

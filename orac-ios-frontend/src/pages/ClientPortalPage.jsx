@@ -1,3 +1,4 @@
+import { useSearchParams } from "react-router-dom";
 import React, { useEffect, useState } from "react";
 import { collections, quotes as quotesApi, documents } from "../api/client.js";
 import DataTable from "../components/DataTable.jsx";
@@ -32,6 +33,8 @@ const ACTIVE_UNPAID_INVOICE_STATUSES = new Set([
 // Server already scopes these collections to the caller's client_id
 // (src/middleware/clientScope.js) — no client-side filtering needed here.
 export default function ClientPortalPage() {
+  const [params] = useSearchParams();
+  const section = params.get("section");
   const [quotes, setQuotes] = useState([]);
   const [invoices, setInvoices] = useState([]);
   const [error, setError] = useState("");
@@ -60,6 +63,13 @@ export default function ClientPortalPage() {
   }
 
   useEffect(() => { load(); }, []);
+
+  useEffect(() => {
+    if (loading || !["quotes","time","requests","orders"].includes(section)) return;
+    const target = document.getElementById("client-" + section);
+    target?.focus({preventScroll:true});
+    target?.scrollIntoView({block:"start"});
+  }, [loading,section]);
 
   async function submitPo(e) {
     e.preventDefault();
@@ -122,13 +132,15 @@ export default function ClientPortalPage() {
 
       <ClientInvoicePacks />
 
-      <ClientAcknowledgementPanel />
+      <div id="client-time" tabIndex={-1} className="scroll-mt-24"><ClientAcknowledgementPanel /></div>
 
-      <ServiceRequestPanel />
+      <div id="client-requests" tabIndex={-1} className="scroll-mt-24"><ServiceRequestPanel /></div>
 
       <div className="grid gap-6 lg:grid-cols-3">
         {/* Left Column: PO Form + Invoices */}
         <div className="min-w-0 space-y-6 lg:col-span-1">
+          <div id="client-orders" tabIndex={-1} className="scroll-mt-24">
+          {!loading && !error && !pendingPo.length && section === "orders" && <p role="status">No quotations are awaiting your purchase order.</p>}
           {pendingPo.length > 0 && (
             <form onSubmit={submitPo} className="rounded-lg border border-amber-200 bg-amber-50 p-5 shadow-sm dark:border-amber-900/50 dark:bg-amber-950/20">
               <h2 className="mb-4 text-sm font-semibold text-amber-900 dark:text-amber-300">Submit Purchase Order</h2>
@@ -206,6 +218,7 @@ export default function ClientPortalPage() {
               </div>
             </form>
           )}
+          </div>
 
           {loading ? null : (
             <DataTable
@@ -225,7 +238,7 @@ export default function ClientPortalPage() {
         </div>
 
         {/* Right Column: Quotes List */}
-        <div className="min-w-0 lg:col-span-2">
+        <div id="client-quotes" tabIndex={-1} className="scroll-mt-24 min-w-0 lg:col-span-2">
           {loading ? (
             <PageLoadingSkeleton label="Loading your portal" />
           ) : (

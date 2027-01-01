@@ -67,7 +67,7 @@ export default function StaffIdCardPrintPage() {
       <div className="px-4 py-6">
         {error && <ErrorBanner message={error} />}
         {pending && <PageEmptyState iconPath={ICONS.users} title="Your Staff ID card is not ready yet"
-          subtitle={`${pending} Ask Administration (Admin or HR) to issue your card. It will then appear here to view and print.`} />}
+          subtitle={`${pending} Ask Admin to check your Staff ID and issue the card. You can view and print it here once issued.`} />}
         {printError && <ErrorBanner message={printError} />}
         {!error && !pending && !card && <PageLoadingSkeleton label="Loading Staff ID card" rows={1} />}
         {card && <>

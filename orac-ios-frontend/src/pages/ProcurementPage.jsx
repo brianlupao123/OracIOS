@@ -1,3 +1,4 @@
+import { useRegisterTab } from "../lib/useRegisterTab.js";
 import React, { useEffect, useState } from "react";
 import { procurement, inventory, documents } from "../api/client.js";
 import RegisterTable from "../components/RegisterTable.jsx";
@@ -36,7 +37,7 @@ function formatCurrency(val) {
 }
 
 export default function ProcurementPage({ user }) {
-  const [activeTab, setActiveTab] = useState("overview");
+  const [activeTab, setActiveTab] = useRegisterTab(TABS);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [successMsg, setSuccessMsg] = useState("");
@@ -126,28 +127,31 @@ export default function ProcurementPage({ user }) {
 
   const canApprove = ["Admin", "Management", "Procurement & Stores"].includes(user?.role);
 
+  const [missingLists, setMissingLists] = useState([]);
   async function loadAll() {
     setLoading(true);
     setError("");
     try {
       const [sumRes, prsRes, posRes, grnsRes, sivsRes, supsRes, stocksRes] = await Promise.all([
         procurement.getSummary().catch(() => null),
-        procurement.listRequests().catch(() => []),
-        procurement.listSupplierPos().catch(() => []),
+        procurement.listRequests().catch(() => null),
+        procurement.listSupplierPos().catch(() => null),
         procurement.listGrns().catch(() => null),
-        procurement.listStoreIssueVouchers().catch(() => []),
-        inventory.listSuppliers().catch(() => []),
-        inventory.listStockItems().catch(() => [])
+        procurement.listStoreIssueVouchers().catch(() => null),
+        inventory.listSuppliers().catch(() => null),
+        inventory.listStockItems().catch(() => null)
       ]);
 
+      const lists = { prs: prsRes, pos: posRes, grns: grnsRes, sivs: sivsRes, suppliers: supsRes, inventory: stocksRes };
+      setMissingLists(Object.keys(lists).filter(key => !Array.isArray(lists[key])));
       setSummary(sumRes);
-      setPrs(prsRes || []);
-      setPos(posRes || []);
-      setGrns(grnsRes || []);
+      setPrs(Array.isArray(prsRes) ? prsRes : []);
+      setPos(Array.isArray(posRes) ? posRes : []);
+      setGrns(Array.isArray(grnsRes) ? grnsRes : []);
       setGrnsAvailable(Array.isArray(grnsRes));
-      setSivs(sivsRes || []);
-      setSuppliers(supsRes || []);
-      setStockItems(stocksRes || []);
+      setSivs(Array.isArray(sivsRes) ? sivsRes : []);
+      setSuppliers(Array.isArray(supsRes) ? supsRes : []);
+      setStockItems(Array.isArray(stocksRes) ? stocksRes : []);
     } catch (err) {
       setError(err.message || "Failed to load procurement data");
     } finally {
@@ -321,6 +325,11 @@ export default function ProcurementPage({ user }) {
         </div>
       )}
 
+      {(!summary || missingLists.length > 0) && <div role="status" className="flex flex-wrap items-center gap-3 text-orac-warning-text">
+        {!summary && <span>Summary unavailable.</span>}
+        {missingLists.length > 0 && <span>Could not load {missingLists.map(key => TABS.find(tab => tab.id === key)?.label || key).join(", ")}.</span>}
+        <Button type="button" variant="secondary" onClick={loadAll}>Retry loading records</Button>
+      </div>}
       <TabNav tabs={TABS} activeId={activeTab} onChange={setActiveTab} />
 
       <div role="tabpanel" aria-labelledby={`tab-${activeTab}`} className="space-y-6">
@@ -330,27 +339,27 @@ export default function ProcurementPage({ user }) {
             <div className="grid grid-cols-1 md:grid-cols-3 lg:grid-cols-6 gap-4">
               <div className="p-4 bg-white border border-gray-200 rounded-lg shadow-sm">
                 <span className="text-xs font-semibold text-gray-500">Pending PRs</span>
-                <p className="text-2xl font-bold text-amber-600 mt-1">{summary?.pending_prs ?? 0}</p>
+                <p className="text-2xl font-bold text-amber-600 mt-1">{summary?.pending_prs ?? "—"}</p>
               </div>
               <div className="p-4 bg-white border border-gray-200 rounded-lg shadow-sm">
                 <span className="text-xs font-semibold text-gray-500">Approved PRs</span>
-                <p className="text-2xl font-bold text-emerald-600 mt-1">{summary?.approved_prs ?? 0}</p>
+                <p className="text-2xl font-bold text-emerald-600 mt-1">{summary?.approved_prs ?? "—"}</p>
               </div>
               <div className="p-4 bg-white border border-gray-200 rounded-lg shadow-sm">
                 <span className="text-xs font-semibold text-gray-500">Active Supplier POs</span>
-                <p className="text-2xl font-bold text-orac-blue mt-1">{summary?.active_pos ?? 0}</p>
+                <p className="text-2xl font-bold text-orac-blue mt-1">{summary?.active_pos ?? "—"}</p>
               </div>
               <div className="p-4 bg-white border border-gray-200 rounded-lg shadow-sm">
                 <span className="text-xs font-semibold text-gray-500">GRNs Logged</span>
-                <p className="text-2xl font-bold text-gray-900 mt-1">{summary?.total_grns ?? 0}</p>
+                <p className="text-2xl font-bold text-gray-900 mt-1">{summary?.total_grns ?? "—"}</p>
               </div>
               <div className="p-4 bg-white border border-gray-200 rounded-lg shadow-sm">
                 <span className="text-xs font-semibold text-gray-500">Store Issues (SIV)</span>
-                <p className="text-2xl font-bold text-gray-900 mt-1">{summary?.total_sivs ?? 0}</p>
+                <p className="text-2xl font-bold text-gray-900 mt-1">{summary?.total_sivs ?? "—"}</p>
               </div>
               <div className="p-4 bg-white border border-gray-200 rounded-lg shadow-sm">
                 <span className="text-xs font-semibold text-gray-500">PO Committed Spend</span>
-                <p className="text-2xl font-bold text-emerald-700 mt-1">{formatCurrency(summary?.po_committed_usd ?? 0)}</p>
+                <p className="text-2xl font-bold text-emerald-700 mt-1">{summary?.po_committed_usd == null ? "—" : formatCurrency(summary.po_committed_usd)}</p>
               </div>
             </div>
 
@@ -367,7 +376,7 @@ export default function ProcurementPage({ user }) {
         )}
 
         {/* TAB 2: PROCUREMENT REQUESTS (PR) */}
-        {activeTab === "prs" && (
+        {activeTab === "prs" && !missingLists.includes("prs") && (
           <div className="space-y-4">
             <div className="flex justify-between items-center">
               <SectionTitle title="Procurement Requests" />
@@ -406,7 +415,7 @@ export default function ProcurementPage({ user }) {
         )}
 
         {/* TAB 3: SUPPLIER PURCHASE ORDERS (PO) */}
-        {activeTab === "pos" && (
+        {activeTab === "pos" && !missingLists.includes("pos") && (
           <div className="space-y-4">
             <div className="flex justify-between items-center">
               <SectionTitle title="Supplier Purchase Orders" />
@@ -439,7 +448,7 @@ export default function ProcurementPage({ user }) {
         )}
 
         {/* TAB 4: GOODS RECEIVED NOTES (GRN) */}
-        {activeTab === "grns" && (
+        {activeTab === "grns" && !missingLists.includes("grns") && (
           <div className="space-y-4">
             <SectionTitle title="Goods Received Notes (GRN)" />
             <RegisterTable renderFromRow download="goods-received" downloadExtra={[{ title: "Items", value: (row) => itemsText(row.items) }]}
@@ -462,7 +471,7 @@ export default function ProcurementPage({ user }) {
         )}
 
         {/* TAB 5: STORE ISSUE VOUCHERS (SIV) */}
-        {activeTab === "sivs" && (
+        {activeTab === "sivs" && !missingLists.includes("sivs") && (
           <div className="space-y-4">
             <div className="flex justify-between items-center">
               <SectionTitle title="Store Issue Vouchers (SIV)" />

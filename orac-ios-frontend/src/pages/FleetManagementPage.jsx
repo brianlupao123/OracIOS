@@ -1,3 +1,4 @@
+import { useRegisterTab } from "../lib/useRegisterTab.js";
 import { request } from "../api/client.js";
 import TransportRequestsPanel from "../components/TransportRequestsPanel.jsx";
 import React, { useEffect, useState } from "react";
@@ -30,7 +31,8 @@ function formatCurrency(val) {
 }
 
 export default function FleetManagementPage({ user }) {
-  const [activeTab, setActiveTab] = useState("overview");
+  const [activeTab, setActiveTab] = useRegisterTab(TABS);
+  const [vehiclesUnavailable, setVehiclesUnavailable] = useState(false);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [successMsg, setSuccessMsg] = useState("");
@@ -125,10 +127,11 @@ export default function FleetManagementPage({ user }) {
     try {
       const [sumRes, vehsRes] = await Promise.all([
         fleet.getSummary().catch(() => null),
-        fleet.listVehicles().catch(() => [])
+        fleet.listVehicles().catch(() => null)
       ]);
       setSummary(sumRes);
-      setVehicles(vehsRes || []);
+      setVehiclesUnavailable(!Array.isArray(vehsRes));
+      setVehicles(Array.isArray(vehsRes) ? vehsRes : []);
     } catch (err) {
       setError(err.message || "Failed to load fleet data");
     } finally {
@@ -232,6 +235,11 @@ export default function FleetManagementPage({ user }) {
         </div>
       )}
 
+      {(!summary || vehiclesUnavailable) && <div role="status" className="flex flex-wrap items-center gap-3 text-orac-warning-text">
+        {!summary && <span>Fleet totals unavailable.</span>}
+        {vehiclesUnavailable && <span>Vehicle list unavailable.</span>}
+        <Button variant="secondary" onClick={loadAll}>Retry fleet data</Button>
+      </div>}
       <TabNav tabs={TABS} activeId={activeTab} onChange={setActiveTab} />
 
       <div role="tabpanel" aria-labelledby={`tab-${activeTab}`} className="space-y-6">
@@ -241,27 +249,27 @@ export default function FleetManagementPage({ user }) {
             <div className="grid grid-cols-1 md:grid-cols-3 lg:grid-cols-6 gap-4">
               <div className="p-4 bg-white border border-gray-200 rounded-lg shadow-sm">
                 <span className="text-xs font-semibold text-gray-500">Total Fleet Vehicles</span>
-                <p className="text-2xl font-bold text-gray-900 mt-1">{summary?.total_vehicles ?? 0}</p>
+                <p className="text-2xl font-bold text-gray-900 mt-1">{summary?.total_vehicles ?? "—"}</p>
               </div>
               <div className="p-4 bg-white border border-gray-200 rounded-lg shadow-sm">
                 <span className="text-xs font-semibold text-gray-500">Available Vehicles</span>
-                <p className="text-2xl font-bold text-emerald-600 mt-1">{summary?.available_vehicles ?? 0}</p>
+                <p className="text-2xl font-bold text-emerald-600 mt-1">{summary?.available_vehicles ?? "—"}</p>
               </div>
               <div className="p-4 bg-white border border-gray-200 rounded-lg shadow-sm">
                 <span className="text-xs font-semibold text-gray-500">Currently Dispatched</span>
-                <p className="text-2xl font-bold text-orac-blue mt-1">{summary?.dispatched_vehicles ?? 0}</p>
+                <p className="text-2xl font-bold text-orac-blue mt-1">{summary?.dispatched_vehicles ?? "—"}</p>
               </div>
               <div className="p-4 bg-white border border-gray-200 rounded-lg shadow-sm">
                 <span className="text-xs font-semibold text-gray-500">Grounded / Maintenance</span>
-                <p className="text-2xl font-bold text-red-600 mt-1">{summary?.maintenance_vehicles ?? 0}</p>
+                <p className="text-2xl font-bold text-red-600 mt-1">{summary?.maintenance_vehicles ?? "—"}</p>
               </div>
               <div className="p-4 bg-white border border-gray-200 rounded-lg shadow-sm">
                 <span className="text-xs font-semibold text-gray-500">Active Field Trips</span>
-                <p className="text-2xl font-bold text-amber-600 mt-1">{summary?.active_trips ?? 0}</p>
+                <p className="text-2xl font-bold text-amber-600 mt-1">{summary?.active_trips ?? "—"}</p>
               </div>
               <div className="p-4 bg-white border border-gray-200 rounded-lg shadow-sm">
                 <span className="text-xs font-semibold text-gray-500">Fuel Spend (USD)</span>
-                <p className="text-2xl font-bold text-emerald-700 mt-1">{formatCurrency(summary?.total_fuel_usd ?? 0)}</p>
+                <p className="text-2xl font-bold text-emerald-700 mt-1">{summary?.total_fuel_usd == null ? "—" : formatCurrency(summary.total_fuel_usd)}</p>
               </div>
             </div>
 
@@ -279,7 +287,7 @@ export default function FleetManagementPage({ user }) {
         )}
 
         {/* TAB 2: VEHICLES REGISTRY */}
-        {activeTab === "vehicles" && (
+        {activeTab === "vehicles" && !vehiclesUnavailable && (
           <div className="space-y-4">
             <div className="flex justify-between items-center">
               <SectionTitle title="Vehicle Fleet Registry" />

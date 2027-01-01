@@ -1,3 +1,4 @@
+import { useRegisterTab } from "../lib/useRegisterTab.js";
 import { paperFiles as poFiles } from "../api/client.js";
 import { clientLabel } from "../clientNames.js";
 import PaymentAllocationPreview from "../components/PaymentAllocationPreview.jsx";
@@ -72,7 +73,6 @@ export default function FinanceCommercialPage({ user }) {
   const [invoiceList, setInvoiceList] = useState([]);
   const [bankProposals, setBankProposals] = useState([]);
   const [openOrdersRefreshKey, setOpenOrdersRefreshKey] = useState(0);
-  const [workView, setWorkView] = useState("open-orders");
   const isAdmin = user?.role === ROLES.ADMIN;
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
@@ -137,6 +137,7 @@ export default function FinanceCommercialPage({ user }) {
     { key: "rates", label: "Rates & costing", controls: "finance-rates" },
     ...(isAdmin ? [{ key: "bank-changes", label: "Bank detail changes", controls: "finance-bank-changes" }] : []),
   ];
+  const [workView, setWorkView] = useRegisterTab(workViews.map(({ key }) => ({ id: key })));
   const currentView = workViews.some(({ key }) => key === workView) ? workView : "open-orders";
 
   function openVerify(po) {
