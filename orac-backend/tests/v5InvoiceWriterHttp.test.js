@@ -243,7 +243,7 @@ test("V5 invoice-writer API creates a non-consuming draft and lets a different a
       });
       assert.equal(issueResponse.status, 201);
       const invoice = (await issueResponse.json()).data;
-      assert.equal(invoice.invoice_number, "V5-INV-2026-00001");
+      assert.equal(invoice.invoice_number, "V5-INV-" + new Intl.DateTimeFormat("en", { timeZone: "Africa/Harare", year: "numeric" }).format(new Date(invoice.issued_at)) + "-00001");
       const draftRead = await fetch(`${baseUrl}/v5-invoice-drafts/${draft.id}`, {
         headers: { Authorization: `Bearer ${generateToken(finance)}` }
       });

@@ -455,7 +455,7 @@ test("C3-03: Account without name returns 400 ACCOUNT_NAME_REQUIRED", () => {
     dispatch_card_id: "disp-001",
     granted_by_id: "u-admin",
     grant_start: new Date().toISOString().slice(0, 10),
-    grant_end: "2026-12-31",
+    grant_end: new Date(Date.now() + 20 * 86400000).toISOString().slice(0, 10),
     status: "active"
   });
 
@@ -812,7 +812,7 @@ test("C3-16: Dispatch freeze: acknowledge on invoiced dispatch returns 409 DISPA
     client_id: "c-zimplats",
     dispatch_card_id: "disp-invoiced",
     grant_start: new Date().toISOString().slice(0, 10),
-    grant_end: "2026-12-31",
+    grant_end: new Date(Date.now() + 20 * 86400000).toISOString().slice(0, 10),
     status: "active"
   });
 
@@ -1153,7 +1153,7 @@ test("C3-33: Router-level regression: Batch confirm checks invoice freeze when c
     client_id: "c-zimplats",
     dispatch_card_id: "disp-invoiced",
     grant_start: new Date().toISOString().slice(0, 10),
-    grant_end: "2026-12-31",
+    grant_end: new Date(Date.now() + 20 * 86400000).toISOString().slice(0, 10),
     status: "active"
   });
 
@@ -1225,7 +1225,7 @@ test("C3-34: Router-level regression: Single acknowledge verifies client scope a
     client_id: "c-zimplats",
     dispatch_card_id: "disp-invoiced",
     grant_start: new Date().toISOString().slice(0, 10),
-    grant_end: "2026-12-31",
+    grant_end: new Date(Date.now() + 20 * 86400000).toISOString().slice(0, 10),
     status: "active"
   });
   const reqWithGrant = {
@@ -1303,7 +1303,7 @@ test("C3-36: Router-level regression: Batch where authorised items span two disp
     client_id: "c-zimplats",
     dispatch_card_id: "disp-002",
     grant_start: new Date().toISOString().slice(0, 10),
-    grant_end: "2026-12-31",
+    grant_end: new Date(Date.now() + 20 * 86400000).toISOString().slice(0, 10),
     status: "active"
   });
 

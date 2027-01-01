@@ -168,7 +168,7 @@ test("V5 writer drafts consume nothing and a second authorised user issues atomi
     params: { id: draftResponse.body.data.id }, body: { idempotency_key: "v5-issue-0001" }
   });
   assert.equal(issueResponse.statusCode, 201);
-  assert.equal(issueResponse.body.data.invoice_number, "V5-INV-2026-00001");
+  assert.equal(issueResponse.body.data.invoice_number, "V5-INV-" + new Intl.DateTimeFormat("en", { timeZone: "Africa/Harare", year: "numeric" }).format(new Date(issueResponse.body.data.issued_at)) + "-00001");
   assert.equal(db.v5_invoices.length, 1);
   assert.equal(db.v5_invoice_lines.length, 1);
   assert.equal(db.v5_invoice_source_consumption[0].quantity_micro_units, 9000000);
