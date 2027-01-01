@@ -77,3 +77,15 @@ export function amendmentFormErrors(form) {
 export const amendmentPayload = (form) => ({
   po_reference: form.po_reference.trim(), new_amount: Number(form.new_amount), received_on: form.received_on, reason: form.reason.trim(), document_content: form.file
 });
+
+export function paymentFollowUp(settlement) {
+  const approval = "The client approved this invoice for payment.";
+  const balance = settlement?.outstanding_amount;
+  const paid = settlement?.paid_amount;
+  if (balance === 0) return approval + " There is no outstanding balance.";
+  if (!Number.isFinite(balance) || balance < 0 || !Number.isFinite(paid) || paid < 0) {
+    return approval + " Check the current balance with Finance.";
+  }
+  if (paid > 0) return approval + " Finance recorded a partial payment. Follow up on the remaining balance.";
+  return approval + " Finance can record the receipt when payment arrives.";
+}

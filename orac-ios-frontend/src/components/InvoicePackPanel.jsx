@@ -1,3 +1,4 @@
+import { paymentFollowUp } from "../lib/invoicePackLogic.js";
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import { documents, invoicePacks } from "../api/client.js";
@@ -230,7 +231,7 @@ export default function InvoicePackPanel({ jobId, user }) {
       )}
 
       {latest?.status === "Approved_To_Invoice" && <Notice variant="info">The signed work is approved for invoicing. Finance can record the Pastel invoice.</Notice>}
-      {latest?.status === "Payment_Approved" && <Notice variant="success">The client approved the invoice for payment. Finance can record the receipt when payment arrives.</Notice>}
+      {latest?.status === "Payment_Approved" && <Notice variant="success">{paymentFollowUp(invoice?.settlement)}</Notice>}
         {latest?.status === "Payment_Query" && <Notice variant="warning">The client queried the invoice by email. Sales should review the saved reply and contact the client.</Notice>}
 
       {can.record_sent && <div className="space-y-4 border-t border-orac-border-default pt-4">

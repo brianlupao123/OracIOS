@@ -46,7 +46,7 @@ export default function InvoiceReadinessPage({ user }) {
     <PageHeaderBanner
       eyebrow="From finished work to invoice"
       title={job.dispatch_number || job.id}
-      subtitle="Send the evidence to the client, then record the invoice issued in Pastel. This page never creates an invoice."
+      subtitle="Check the signed work and materials, then prepare the pack. Finance records the Pastel invoice. Sales sends the invoice and evidence for client approval. This page never creates an invoice."
       iconPath={ICONS.money}
       meta={[`Currency: ${commercial.currency || "USD"}`, String(job.status || "Dispatch status not recorded").replace(/_/g, " ")]}
     />

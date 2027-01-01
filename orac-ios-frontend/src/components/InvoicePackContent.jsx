@@ -56,7 +56,7 @@ export default function InvoicePackContent({ content }) {
 
       {time.length > 0 && (
         <div>
-          <h4 className="text-ux-label font-semibold text-orac-text-primary">Approved time: {hours.total} hours, {hours.workers} {hours.workers === 1 ? "worker" : "workers"}</h4>
+          <h4 className="text-ux-label font-semibold text-orac-text-primary">Approved time: {hours.total} {Number(hours.total) === 1 ? "hour" : "hours"}, {hours.workers} {hours.workers === 1 ? "worker" : "workers"}</h4>
           {papers.length > 0 && (
             <div className="mt-2 flex flex-wrap gap-2">
               {papers.map((paper) => <StoredFileButton key={paper.id} fileId={paper.id} title={`Signed paper ${paper.reference}`}>Open {paper.reference}</StoredFileButton>)}

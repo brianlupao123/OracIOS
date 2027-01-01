@@ -1,3 +1,4 @@
+import { quotationPreview, draftTaxNote } from "../lib/quotationPreview.js";
 import Select from "../components/ui/Select.jsx";
 import DownloadListButton from "../components/DownloadListButton.jsx";
 import { createdDay, indexLines, quotationColumns, quoteAmount, selectQuotes } from "../lib/quotationRegister.js";
@@ -213,21 +214,7 @@ export default function QuotationsPage({ user }) {
     return () => { current = false; };
   }, [modalMode, form.client_id]);
 
-  const quoteTaxPreview = useMemo(() => {
-    const configuration = companyProfile?.quotation_tax_configuration;
-    if (configuration?.approved) {
-      return {
-        status: configuration.tax_status,
-        rate: configuration.applied_tax_rate,
-        approved: true
-      };
-    }
-    return {
-      status: form.tax_status || "provisional",
-      rate: form.applied_tax_rate,
-      approved: false
-    };
-  }, [companyProfile, form.applied_tax_rate, form.tax_status]);
+  const quoteTaxPreview = quotationPreview(companyProfile, form, import.meta.env.PROD);
 
   const quotesByLead = useMemo(() => {
     const linked = new Map();
@@ -392,6 +379,9 @@ export default function QuotationsPage({ user }) {
   async function submitForm(event) {
     event.preventDefault();
     if (saving) return;
+    const draft = quoteTaxPreview.controlled
+      ? { ...form, tax_status: quoteTaxPreview.status, applied_tax_rate: quoteTaxPreview.rate }
+      : form;
     const message = validateQuoteForm(form)
       || (modalMode === "revise" && String(form.revision_reason || "").trim().length < 3 ? "Say why the quotation is being revised." : "");
     if (message) { setFormError(message); return; }
@@ -399,7 +389,7 @@ export default function QuotationsPage({ user }) {
     setFormError("");
     try {
       if (modalMode === "create") {
-        const payload = buildCreateQuotePayload(form);
+        const payload = buildCreateQuotePayload(draft);
         const saved = await quotesApi.create(payload);
         if (saved?.id) showSavedQuote(saved.id);
         if (payload.source_lead_id && saved?.source_lead_id !== payload.source_lead_id) {
@@ -413,7 +403,7 @@ export default function QuotationsPage({ user }) {
         if (saved?.id) showSavedQuote(saved.id);
         setNotice(`Revision ${saved?.quote_number || ""} was saved as a new draft. ${form.revising} is unchanged.`);
       } else {
-        await quotesApi.update(editingId, buildUpdateQuotePayload(form));
+        await quotesApi.update(editingId, buildUpdateQuotePayload(draft));
         setNotice("Draft quotation updated.");
       }
       closeModal();
@@ -436,7 +426,7 @@ export default function QuotationsPage({ user }) {
       try {
         const options = await communications.quotationRecipients(quote.id);
         setEmailOptions(options);
-        if (!options.length) setRecipientMessage("No valid allowlisted client or request contact is available for this quotation.");
+        if (!options.length) setRecipientMessage("No eligible recipient is available. Ask Admin to check the client contact and approved pilot recipients.");
       } catch (err) {
         setError(err.message || "Could not verify the quotation recipient.");
         return;
@@ -775,6 +765,7 @@ export default function QuotationsPage({ user }) {
               const showApprove = canApproveQuote(quote, user);
               const showDispatch = canDispatchQuote(quote, user);
               const opened = expanded.has(quote.id);
+              const taxNote = draftTaxNote(quote, quoteTaxPreview, pendingQuoteStatus.current.has(quote.id));
               const ref = quote.quote_number || quote.id;
               const detailId = "quote-details-" + encodeURIComponent(quote.id);
               const actionLabel = showApprove ? "Review" : actions.canEdit ? "Open draft" :
@@ -820,6 +811,9 @@ export default function QuotationsPage({ user }) {
                   )}
 
                   {["Sales", "Admin"].includes(user.role) && ["Sent", "Approved_Pending_PO"].includes(quote.status) && (!quote.currency || quote.currency === "USD") && <RecordClientPoForm quoteId={quote.id} onSaved={load} />}
+                  {taxNote && actions.canSend && !quote.survey_id && (
+                    <p className="mt-2 text-ux-body text-orac-warning-text">{taxNote}</p>
+                  )}
                   {(actions.canEdit || actions.canSend || actions.canCancel || showApprove || showDispatch) && (
                     <div className="mt-4 flex flex-wrap gap-2 border-t border-orac-border-default pt-4">
                       {actions.canEdit && (
@@ -972,21 +966,25 @@ export default function QuotationsPage({ user }) {
                 id="quote-tax"
                 value={quoteTaxPreview.status}
                 onChange={(e) => setForm((cur) => ({ ...cur, tax_status: e.target.value }))}
-                disabled={quoteTaxPreview.approved}
+                disabled={quoteTaxPreview.controlled}
                 className="w-full rounded-md border border-gray-300 bg-white px-2.5 py-1.5 text-xs"
               >
-                <option value="provisional">Provisional development fixture (15%)</option>
+                {!quoteTaxPreview.controlled && <option value="provisional">Provisional development fixture (15%)</option>}
                 <option value="taxable" disabled>Taxable (rate set by approved company configuration)</option>
                 <option value="zero-rated">Zero-Rated (0%)</option>
                 <option value="exempt">Exempt (0%)</option>
-                <option value="unconfigured">Unconfigured</option>
+                <option value="unconfigured">Awaiting tax confirmation</option>
               </select>
             </div>
           </div>
 
           {quoteTaxPreview.approved ? (
             <div className="rounded-md border border-sky-200 bg-sky-50 px-3 py-1.5 text-xs text-sky-900">
-              <span className="font-semibold">Controlled tax preview:</span> using the current approved company configuration. The server recalculates it immediately before issue.
+              The preview uses the approved company tax setting. ORAC checks it again before issue.
+            </div>
+          ) : quoteTaxPreview.controlled ? (
+            <div role="status" className="rounded-md border border-orac-warning-border px-3 py-2 text-ux-body text-orac-warning-text">
+              {quoteTaxPreview.message} You can save a draft. Review the total after the tax setting is confirmed.
             </div>
           ) : (
             <div className="rounded-md border border-amber-200 bg-amber-50 px-3 py-1.5 text-xs text-amber-800">
@@ -1040,7 +1038,10 @@ export default function QuotationsPage({ user }) {
                       onSelect={(item) => changeLine(index, (current) => applyQuoteItem(current, item))}
                       onOther={() => changeLine(index, chooseOtherItem)}
                     />
-                    {line.requested_text && <p className="text-ux-secondary text-orac-text-secondary">Client asked for: {line.requested_text}</p>}
+                    {line.cost_type === "labour" && line.unit_of_measure === "each" && (
+                    <p role="status" className="text-ux-secondary font-medium text-orac-warning-text">This labour line is priced per item. For hourly work, select hours under Unit of measure and check the quantity.</p>
+                  )}
+                  {line.requested_text && <p className="text-ux-secondary text-orac-text-secondary">Client asked for: {line.requested_text}</p>}
                     {unitDiffers(line) && <p role="status" className="text-ux-secondary font-medium text-orac-warning-text">The client asked in {line.requested_unit}, but this line is per {line.unit_of_measure}. Check the quantity.</p>}
                     {line.unit_to_check && <p role="status" className="text-ux-secondary font-medium text-orac-warning-text">Stores keeps this item in {line.unit_to_check}, which ORAC cannot price by. Choose the right unit below.</p>}
                   </Field>
@@ -1164,6 +1165,9 @@ export default function QuotationsPage({ user }) {
                         </div>
                       </>
                     )}
+                    {quoteTaxPreview.pending ? (
+                      <div className="flex justify-between text-gray-600"><span>VAT</span><span>Pending</span></div>
+                    ) : (
                     <div className="flex justify-between text-gray-600">
                       <span>
                         VAT {quoteTaxPreview.status === "provisional"
@@ -1175,8 +1179,9 @@ export default function QuotationsPage({ user }) {
                       </span>
                       <span className="font-medium text-gray-800">{formatUSD(breakdown.tax)}</span>
                     </div>
+                    )}
                     <div className="flex justify-between border-t border-gray-300 pt-1 text-sm font-bold text-orac-slate">
-                      <span>Grand Total (USD):</span>
+                      <span>{quoteTaxPreview.pending ? "Draft subtotal before VAT (USD)" : "Grand Total (USD)"}</span>
                       <span>{formatUSD(breakdown.grandTotal)}</span>
                     </div>
                   </div>
