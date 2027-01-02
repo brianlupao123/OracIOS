@@ -23,25 +23,31 @@ export default function LoginPage({ onLogin, sessionExpired = false }) {
   const [problems, setProblems] = useState([]); // Batch 5.3: field problems in a linked summary
   const [busy, setBusy] = useState(false);
   const [pendingDemo, setPendingDemo] = useState(null);
+  const [retryRole, setRetryRole] = useState("");
+
+  function resetDemoForm() {
+    setPendingDemo(null);
+    setRetryRole("");
+    setPassword("");
+    setError("");
+    resetMask(k => k + 1);
+  }
   const [challenge, setChallenge] = useState(null);
   const [factorValue, setFactorValue] = useState("");
   const [recoveryMode, setRecoveryMode] = useState(false);
 
   function chooseRole(address) {
-    const account = practiceChoice(address, email, password);
+    const account = practiceChoice(address, "", "");
     if (!account || busy) return;
     const saved = demoSession.password(address);
-    if (saved) resetMask(k => k + 1);
-    const selectedPassword = saved || account.password;
+    if (!saved) { setRetryRole(address); return; }
+    setRetryRole("");
+    resetMask(k => k + 1);
     setEmail(account.email);
-    setPassword(selectedPassword);
+    setPassword(saved);
     setError("");
     setProblems([]);
-    if (selectedPassword) {
-      setPendingDemo({ email: account.email, password: selectedPassword });
-    } else {
-      document.getElementById("login-password")?.focus();
-    }
+    setPendingDemo({ email: account.email, password: saved });
   }
 
   // Commit the populated form to the screen before starting demo sign-in.
@@ -79,8 +85,15 @@ export default function LoginPage({ onLogin, sessionExpired = false }) {
       onLogin(user);
       navigate("/", { replace: true });
     } catch (err) {
-      // Keep the populated fields available for a visible retry.
-      setError(signInErrorText(err));
+      if (demoAvailable(window.location.origin) && err?.status === 401 &&
+          (directEmail || pendingDemo || demoSession.matches(targetEmail, targetPassword))) {
+        demoSession.clear();
+        setPassword("");
+        setRetryRole(targetEmail);
+        setError("Demo sign-in was rejected. Enter the current demo code to retry this role.");
+      } else {
+        setError(signInErrorText(err));
+      }
       setBusy(false);
     }
   }
@@ -240,7 +253,8 @@ export default function LoginPage({ onLogin, sessionExpired = false }) {
 
                 <div className="text-right text-ux-secondary">
                   {demoAvailable(window.location.origin) && (
-                    <DemoRoles busy={busy} select={chooseRole} onError={setError} />
+                    <DemoRoles key={retryRole || "roles"} busy={busy} select={chooseRole}
+                      retryRole={retryRole} resetForm={resetDemoForm} />
                   )}
                   <Link to="/forgot-password" className="font-semibold text-orac-accent hover:underline transition-colors">
                     Forgot password?

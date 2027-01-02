@@ -37,3 +37,16 @@ test("demo code stays in memory and can be cleared", () => {
   demoSession.clear();
   assert.equal(demoSession.active(), false);
 });
+
+test("demo rejection recovery recognizes only the active code and a demo address", () => {
+  demoSession.load("  practice-only  ");
+  try {
+    assert.equal(demoSession.matches(demoRoles[0].email, "practice-only"), true);
+    assert.equal(demoSession.matches(demoRoles[0].email, "unrelated"), false);
+    assert.equal(demoSession.matches("other@example.test", "practice-only"), false);
+  } finally {
+    demoSession.clear();
+  }
+  assert.equal(demoSession.matches(demoRoles[1].email, "practice-only"), false);
+  assert.equal(demoSession.password(), "");
+});

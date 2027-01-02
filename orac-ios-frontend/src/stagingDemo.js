@@ -25,5 +25,8 @@ export const demoSession = {
   load(code) { accessCode = code.trim(); expires = Date.now() + 15 * 60_000; },
   clear() { accessCode = ""; expires = 0; },
   active() { if (Date.now() >= expires) this.clear(); return Boolean(accessCode); },
+  matches(email, password) {
+    return this.active() && password === accessCode && demoRoles.some(role => role.email === email);
+  },
   password() { return this.active() ? accessCode : ""; }
 };
